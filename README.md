@@ -83,6 +83,8 @@ bunx eas-cli build --platform ios --profile production --local
 bunx eas-cli build --platform android --profile production --local
 ```
 
+On Xcode 27, put `/usr/bin` before Homebrew in `PATH` for local iOS builds. Xcode's IPA export calls Apple's `rsync`, which fails if its child process resolves Homebrew's `rsync` instead. For example, run `PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH eas build --platform ios --profile production --local`.
+
 See Expo's [build profiles](https://docs.expo.dev/build/eas-json/) and [programmatic access](https://docs.expo.dev/accounts/programmatic-access/) documentation for profile behavior and token setup.
 
 ## macOS client

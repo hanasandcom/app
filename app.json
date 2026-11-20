@@ -36,6 +36,8 @@
       }
     },
     "plugins": [
+      ["expo-build-properties", { "ios": { "deploymentTarget": "15.1" } }],
+      "./plugins/withIosPodDeploymentTarget",
       "expo-camera",
       "expo-media-library",
       "expo-secure-store",
