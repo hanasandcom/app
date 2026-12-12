@@ -546,7 +546,10 @@ export async function loginToHanasand(settings: AppSettings, username: string, p
     if (!id || !password) {
         throw new Error('Enter username and password.')
     }
-    const response = await apiFetch(settings, identityUrl(settings, 'auth/mobile/login'), {
+    // Password sign-in is anonymous; a stale token must not be sent with the new
+    // device key being bound to the session returned by Identity.
+    const anonymousSettings = { ...settings, authToken: '', userId: '', impersonationToken: '' }
+    const response = await apiFetch(anonymousSettings, identityUrl(settings, 'auth/mobile/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ id, password }),
