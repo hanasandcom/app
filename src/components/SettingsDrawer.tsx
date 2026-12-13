@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type KeyboardTypeOptions } from 'react-native'
+import { Alert, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type KeyboardTypeOptions } from 'react-native'
 import { ArrowLeft, CircleDot, Cog, Monitor, Palette, SlidersHorizontal } from 'lucide-react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { AppSettings } from '../types'
@@ -34,16 +34,30 @@ export function SettingsDrawer({
     onSave: (next: AppSettings) => Promise<void> | void
     onThemeChange: (mode: ThemeMode) => Promise<void> | void
 }) {
-    const { width } = useWindowDimensions()
+    const { width, height } = useWindowDimensions()
     const insets = useSafeAreaInsets()
     const [section, setSection] = useState<SettingsSection>('appearance')
     const [draft, setDraft] = useState(settings)
     const [saving, setSaving] = useState(false)
     const settingsRef = useRef(settings)
+    const contentScrollOffset = useRef(0)
     settingsRef.current = settings
     const compactDrawer = width < 760
     const drawerWidth = compactDrawer ? Math.max(width - 24, 280) : Math.min(width * 0.88, 1040)
+    const drawerTopInset = safeAreaDrawerTopInset(insets.top, Platform.OS)
+    const drawerVerticalPadding = compactDrawer ? drawerTopInset + insets.bottom + spacing.sm * 2 : spacing.lg * 2
+    const drawerMaxHeight = Math.max(0, height - drawerVerticalPadding)
+    const themeOptionsFit = drawerMaxHeight >= 660
     const theme = useMemo(() => getThemePalette(draft.themeMode), [draft.themeMode])
+    const dismissPan = useMemo(() => PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponderCapture: (_, gesture) => contentScrollOffset.current <= 0 && gesture.dy > 0
+            && (gesture.dy >= 120 || (gesture.dy >= 48 && gesture.vy >= 1.15)),
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderRelease: (_, gesture) => {
+            if (gesture.dy >= 120 || (gesture.dy >= 48 && gesture.vy >= 1.15)) onClose()
+        },
+    }), [onClose])
 
     useEffect(() => {
         if (open) {
@@ -75,11 +89,13 @@ export function SettingsDrawer({
     return (
         <Modal visible={open} animationType='fade' transparent onRequestClose={onClose}>
             <View style={[styles.overlay, compactDrawer && {
-                paddingTop: safeAreaDrawerTopInset(insets.top, Platform.OS),
+                paddingTop: drawerTopInset,
                 paddingBottom: insets.bottom + spacing.sm,
+                alignItems: 'center',
+                justifyContent: 'center',
             }]}>
                 <Pressable style={styles.backdrop} onPress={onClose} />
-                <View style={[styles.drawer, compactDrawer && styles.drawerCompact, { width: drawerWidth, backgroundColor: theme.backgroundAlt, borderColor: theme.surfaceBorder }, compactDrawer && { marginVertical: 0 }]}>
+                <View {...dismissPan.panHandlers} style={[styles.drawer, compactDrawer && styles.drawerCompact, { width: drawerWidth, maxHeight: compactDrawer ? drawerMaxHeight : undefined, backgroundColor: theme.backgroundAlt, borderColor: theme.surfaceBorder }, compactDrawer && { marginVertical: 0, alignSelf: 'center' }]}>
                     <View style={[
                         styles.sidebar,
                         compactDrawer && styles.sidebarCompact,
@@ -113,7 +129,12 @@ export function SettingsDrawer({
                             })}
                         </View>
                     </View>
-                    <ScrollView contentContainerStyle={[styles.content, compactDrawer && styles.contentCompact]}>
+                    <ScrollView
+                        scrollEnabled={section !== 'appearance' || !themeOptionsFit}
+                        onScroll={event => { contentScrollOffset.current = event.nativeEvent.contentOffset.y }}
+                        scrollEventThrottle={16}
+                        contentContainerStyle={[styles.content, compactDrawer && styles.contentCompact]}
+                    >
                         {section === 'general' && (
                             <View style={styles.sectionColumn}>
                                 <Text style={[styles.sectionTitle, { color: theme.text }]}>General</Text>
@@ -212,14 +233,14 @@ export function SettingsDrawer({
                             </View>
                         )}
 
-                        <View style={styles.footerActions}>
+                        {section !== 'appearance' && <View style={styles.footerActions}>
                             <Pressable disabled={saving} onPress={onClose} style={({ pressed }) => [styles.secondaryButton, saving && styles.disabled, { borderColor: theme.surfaceBorderSoft, backgroundColor: theme.surfaceStrong }, pressed && !saving && styles.pressed]}>
                                 <Text style={[styles.secondaryLabel, { color: theme.text }]}>Close</Text>
                             </Pressable>
                             <Pressable disabled={saving} onPress={() => void handleSave()} style={({ pressed }) => [styles.primaryButton, saving && styles.disabled, { backgroundColor: theme.surfaceStrong, borderColor: theme.surfaceBorder }, pressed && !saving && styles.pressed]}>
                                 <Text style={[styles.primaryLabel, { color: theme.accent }]}>{saving ? 'Saving...' : 'Save changes'}</Text>
                             </Pressable>
-                        </View>
+                        </View>}
                     </ScrollView>
                 </View>
             </View>
@@ -368,7 +389,8 @@ const styles = StyleSheet.create({
     },
     drawerCompact: {
         flexDirection: 'column',
-        height: '100%',
+        width: '100%',
+        flexShrink: 1,
     },
     sidebar: {
         width: 250,
