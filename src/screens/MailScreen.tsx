@@ -7,6 +7,7 @@ import { addMailFolder, canSendMail, createMailComposer, editMailComposer, hasMa
 import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
 import { spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
+import { useRefreshOnReentry } from '../hooks/useRefreshOnReentry'
 
 const recipients = (items: MailMessage['from']) => items.map(item => item.name ? `${item.name} <${item.email}>` : item.email).join(', ')
 const errorMessage = (cause: unknown) => {
@@ -132,6 +133,10 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
             if (requestId === sequence.current) { setLoading(false); setPullRefreshing(false) }
         }
     }
+
+    useRefreshOnReentry(() => {
+        if (view === 'list' && !busyRef.current) void refresh()
+    }, view === 'list')
 
     function currentScope(): MailScope {
         return { mailboxUser: overview?.mailboxUser, mailboxId: overview?.selectedMailboxId }

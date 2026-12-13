@@ -44,7 +44,10 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
     useFocusEffect(useCallback(() => {
         mounted.current = true; focused.current = true; ops.visible = foreground.current; setVisible(ops.visible)
         if (ops.visible) void refresh(ops.generation, false)
-        return () => { focused.current = false; ops.hide(); setVisible(false); publish() }
+        const timer = setInterval(() => {
+            if (focused.current && foreground.current && ops.visible && !ops.reading && !ops.writing) void refresh(ops.generation, false)
+        }, 30_000)
+        return () => { clearInterval(timer); focused.current = false; ops.hide(); setVisible(false); publish() }
     }, [ops, refresh]))
     useEffect(() => {
         const sub = AppState.addEventListener('change', state => {

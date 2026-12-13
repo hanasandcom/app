@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Animated, Dimensions, FlatList, Image, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { Alert, Animated, Dimensions, FlatList, Image, Linking, Modal, PanResponder, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native'
 import { File as LocalFile } from 'expo-file-system'
 import * as MediaLibrary from 'expo-media-library'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -11,6 +11,7 @@ import { DropdownMenu, GlassCard, InlineNotice, PillButton, Screen, SectionTitle
 import { spacing } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
 import { safeAreaTopInset } from '../lib/safe-area'
+import { useRefreshOnReentry } from '../hooks/useRefreshOnReentry'
 
 const CARD_WIDTH = Dimensions.get('window').width - 48
 const SWIPE_THRESHOLD = 110
@@ -89,6 +90,7 @@ function CloudLibrary({ settings }: { settings: AppSettings }) {
             if (request === sequence.current) setError(cause instanceof Error ? cause.message : 'Unable to load images.')
         } finally { if (request === sequence.current) setLoading(false) }
     }
+    useRefreshOnReentry(() => { void load(false); void loadAlbums() })
     async function toggleFavorite(file: GalleryFile) {
         if (favoriteBusy) return
         setFavoriteBusy(file.id)
@@ -118,7 +120,7 @@ function CloudLibrary({ settings }: { settings: AppSettings }) {
         void loadAlbums()
     }} />
     return <Screen title='Images' subtitle='Your Hanasand library' scroll={false} contentStyle={{ paddingHorizontal: 0, paddingBottom: 0, gap: 0 }}>
-        <FlatList data={gridEntries} keyExtractor={entry => entry.key} style={{ flex: 1 }}
+        <FlatList data={gridEntries} keyExtractor={entry => entry.key} style={{ flex: 1 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => { void load(false); void loadAlbums() }} tintColor={theme.text} colors={[theme.accent]} />}
             initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7}
             contentContainerStyle={{ paddingBottom: 168 }}
             ListHeaderComponent={<View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.xs, paddingBottom: spacing.sm, gap: spacing.sm }}>

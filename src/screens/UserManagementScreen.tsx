@@ -44,7 +44,10 @@ function Users({ settings, onSelectOrganization }: Props) {
     useFocusEffect(useCallback(() => {
         mounted.current = true; focused.current = true
         if (foreground.current) void refresh(false)
-        return () => { focused.current = false; hide() }
+        const timer = setInterval(() => {
+            if (visible() && !operations.current.pending) void refresh(false)
+        }, 30_000)
+        return () => { clearInterval(timer); focused.current = false; hide() }
     }, []))
     useEffect(() => {
         mounted.current = true
@@ -114,7 +117,7 @@ function Users({ settings, onSelectOrganization }: Props) {
         setSearchOpen(value => !value)
     }} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><Search color={theme.text} size={21} /></Pressable>} refreshing={refreshing} onRefresh={() => { if (usable()) void refresh(true, true) }}>
         <InlineNotice message={error} /><InlineNotice tone='success' message={notice} />
-        {operations.current.locked && <InlineNotice message='Changes are locked. Refresh users manually and review the account before another action.' />}
+        {operations.current.locked && <InlineNotice message='Changes are locked. Pull down to review users before another action.' />}
         {busy && <Text style={{ color: theme.textMuted }}>Loading…</Text>}
         {snapshot && <View style={{ flexDirection: 'row', gap: 8 }}>
             <StatChip label='Registered accounts' value={String(snapshot.users.length)} />

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ScrollView, View } from 'react-native'
+import { Pressable, ScrollView, View } from 'react-native'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
+import { useAppTheme } from '../theme/context'
 import { vmServices, type VmServices } from '../features/virtual-machines/services'
 import { useVmWorkspace } from '../features/virtual-machines/useWorkspace'
 import { vmScope, ownAccount } from '../features/virtual-machines/transport'
@@ -13,6 +14,7 @@ import { VmRow, VmText } from '../features/virtual-machines/ui'
 export type VirtualMachinesScreenProps = { settings: AppSettings; onOpenCheckout: (url: string) => void | Promise<void>; services?: VmServices }
 export function VirtualMachinesScreen(props: VirtualMachinesScreenProps) { return <VmWorkspaceScreen key={vmScope(props.settings)} {...props} /> }
 function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: VirtualMachinesScreenProps) {
+    const theme = useAppTheme()
     const services = useMemo(() => injected || vmServices, [injected])
     const w = useVmWorkspace(settings, services)
     const scrollViewRef = useRef<ScrollView>(null)
@@ -21,10 +23,9 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     const filtered = rows ? filterVms(rows, filter) : []
     const input = (change: () => void) => { if (w.ops.idle(g)) change() }
     useEffect(() => { if (w.channel) scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }, [w.channel])
-    return <Screen scrollViewRef={scrollViewRef} title='Virtual machines' subtitle={settings.selectedOrganizationId && settings.selectedOrganizationId !== 'personal' ? 'Organization workspace' : 'Personal workspace'}>
+    return <Screen scrollViewRef={scrollViewRef} title='Virtual machines' subtitle={settings.selectedOrganizationId && settings.selectedOrganizationId !== 'personal' ? 'Organization workspace' : 'Personal workspace'} refreshing={w.ops.reading} onRefresh={() => { if (!w.ops.writing) void w.refresh(g, true) }}>
         <View style={{ gap: 12 }}>
             <VmRow>
-                <PillButton label={w.ops.reading ? 'Refreshing…' : 'Refresh current state'} disabled={!w.visible || w.ops.reading || w.ops.writing} onPress={() => { void w.refresh(g, true) }} />
                 <PillButton label={mode === 'details' ? 'Back to inventory' : 'Inventory'} disabled={!w.ops.idle(g)} onPress={() => { if (w.ops.context(g)) { setMode('inventory'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() } }} />
                 <PillButton label='Create VM' disabled={!w.writable} onPress={() => { if (w.ops.context(g)) { setMode('create'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() } }} />
             </VmRow>
@@ -55,14 +56,12 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                 {!rows ? <VmText>{w.ops.reading ? 'Loading VM inventory…' : 'Inventory unavailable.'}</VmText> : <>
                     <VmText>{filtered.length} matching / {rows.length} loaded VMs{w.snapshot.reads.inventory ? '' : ' · partial inventory; actions remain locked until a complete refresh'}.</VmText>
                     {!filtered.length && <VmText>No loaded VMs match these filters.</VmText>}
-                    <View style={{ gap: 12 }}>
-                        {filtered.slice(0, limit).map(vm => <GlassCard key={vm.name}>
-                            <View style={{ gap: 12 }}>
-                                <VmText strong>{vm.name}</VmText><VmText>{vm.deleted_at ? 'Scheduled deletion' : vm.status || 'Status unavailable'} · {vm.limits_cpu || '?'} CPU · {vm.limits_memory || 'Memory unavailable'}</VmText>
-                                <VmText>{vm.organization_name || vm.organization_id || 'Personal'} · Owner {vm.owner}</VmText>
-                                <PillButton label={`Open ${vm.name}`} disabled={!w.visible || w.ops.writing || !w.snapshot.reads.inventory} onPress={() => { w.select(g, vm.name); setMode('details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }} />
-                            </View>
-                        </GlassCard>)}
+                    <View>
+                        {filtered.slice(0, limit).map(vm => <Pressable key={vm.name} accessibilityRole='button' accessibilityLabel={`Open ${vm.name}`} disabled={!w.visible || w.ops.writing || !w.snapshot.reads.inventory} onPress={() => { w.select(g, vm.name); setMode('details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }} style={({ pressed }) => ({ gap: 3, paddingVertical: 10, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: theme.surfaceBorderSoft, backgroundColor: pressed ? theme.accentSoft : 'transparent', opacity: !w.visible || w.ops.writing || !w.snapshot.reads.inventory ? 0.55 : 1 })}>
+                            <VmText strong>{vm.name}</VmText>
+                            <VmText>{vm.deleted_at ? 'Scheduled deletion' : vm.status || 'Status unavailable'} · {vm.limits_cpu || '?'} CPU · {vm.limits_memory || 'Memory unavailable'}</VmText>
+                            <VmText>{vm.organization_name || vm.organization_id || 'Personal'} · Owner {vm.owner}</VmText>
+                        </Pressable>)}
                     </View>
                     {limit < filtered.length && <PillButton label='Show more loaded VMs' onPress={() => input(() => setLimit(n => n + 30))} />}
                 </>}
