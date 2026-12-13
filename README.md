@@ -64,26 +64,33 @@ The VM workspace uses Core's owned and accessible inventory, resource filters, s
 
 ## Mobile releases
 
-Mobile builds use [EAS Build](https://docs.expo.dev/build/introduction/) and the manual GitHub Actions workflow at **Actions → Mobile EAS build → Run workflow**. It supports iOS, Android, or both, with a `preview` (internal distribution) or `production` (store-signed artifact) profile. The workflow only builds artifacts; it does not submit them to either app store or publish an update. Preview builds are the default.
+Build every platform locally with [EAS Build](https://docs.expo.dev/build/introduction/) by including `--local`. Do not start an EAS hosted build. Local builds use the Mac's Xcode and Android SDK; build iOS and Android separately. The manual GitHub Actions workflow at **Actions → Mobile EAS build → Run workflow** follows the same rule on a macOS runner and uploads its artifacts. Builds create app binaries only; they do not submit to an app store or publish an update.
 
 ### One-time setup
 
 1. Install dependencies with `bun install`, authenticate to the intended Expo account with `bunx eas-cli login`, and link this app to an EAS project by running `bunx eas-cli init`. Commit the resulting `expo.extra.eas.projectId` entry in `app.json`. The project ID is public configuration, not a credential.
 2. Add an Expo access token as the GitHub Actions repository secret `EXPO_TOKEN`. Keep this token in GitHub Secrets; do not put it in source, workflow variables, or app configuration. EAS also needs signing credentials for the selected platforms. Configure these for the EAS project before requesting builds; iOS device distribution requires Apple provisioning, and production store builds require the corresponding store signing setup.
-3. Run the workflow manually. Use `preview` to create installable internal builds (Android APK; iOS ad hoc distribution) or select `production` for App Store / Google Play artifacts. Store submission and release remain a separate, deliberate step.
+3. Run the workflow manually. Use `preview` to create installable internal builds (Android APK; iOS ad hoc distribution) or select `production` for App Store / Google Play artifacts. All workflow builds run locally on the macOS runner.
 
-For an iOS Simulator artifact, run EAS Build on your Mac with `bunx eas-cli build --platform ios --profile simulator --local`. Local EAS builds require Expo authentication and the platform's local build tools. They do not use an EAS hosted build worker. The `preview` iOS profile targets registered physical devices.
+Local EAS builds require Expo authentication and the platform's local build tools. The `preview` iOS profile targets registered physical devices. The `simulator` profile is iOS-only.
 
 Local EAS builds support one platform per command. After linking the project and signing in, run:
 
 ```sh
-bunx eas-cli build --platform ios --profile preview --local
-bunx eas-cli build --platform android --profile preview --local
-bunx eas-cli build --platform ios --profile production --local
-bunx eas-cli build --platform android --profile production --local
+PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH eas build --platform ios --profile preview --local
+eas build --platform android --profile preview --local
+PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH eas build --platform ios --profile production --local
+eas build --platform android --profile production --local
+PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH eas build --platform ios --profile simulator --local
 ```
 
-On Xcode 27, put `/usr/bin` before Homebrew in `PATH` for local iOS builds. Xcode's IPA export calls Apple's `rsync`, which fails if its child process resolves Homebrew's `rsync` instead. For example, run `PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH eas build --platform ios --profile production --local`.
+On Xcode 27, put `/usr/bin` before Homebrew in `PATH` for local iOS builds. Xcode's IPA export calls Apple's `rsync`, which fails if its child process resolves Homebrew's `rsync` instead. Keep the system paths first for every local iOS profile.
+
+### TestFlight submission and encryption compliance
+
+Build the production IPA locally, then upload that IPA with EAS Submit or Apple's Transporter. EAS Submit needs the App Store Connect app ID (`ascAppId`) and valid App Store Connect credentials in its submit profile. Do not submit a superseded build when a newer local build is intended for testers.
+
+After upload, wait for App Store Connect processing, open the build under **TestFlight → iOS Builds**, and complete any **Export Compliance** questions shown for that build. This app declares `ITSAppUsesNonExemptEncryption` as `false`; confirm the answers accurately reflect the app's encryption. Verify App Store Connect reports compliance complete (or no compliance response required) and that the processed build is available to the intended TestFlight testers before calling the release done.
 
 See Expo's [build profiles](https://docs.expo.dev/build/eas-json/) and [programmatic access](https://docs.expo.dev/accounts/programmatic-access/) documentation for profile behavior and token setup.
 

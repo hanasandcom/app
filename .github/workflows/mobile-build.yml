@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -65,4 +65,33 @@ jobs:
         env:
           BUILD_PLATFORM: ${{ inputs.platform }}
           BUILD_PROFILE: ${{ inputs.profile }}
-        run: eas build --platform "$BUILD_PLATFORM" --profile "$BUILD_PROFILE" --non-interactive
+        run: |
+          if [ "$BUILD_PROFILE" = "simulator" ] && [ "$BUILD_PLATFORM" != "ios" ]; then
+            echo "The simulator profile is iOS-only. Select ios as the platform." >&2
+            exit 1
+          fi
+          mkdir -p artifacts
+          build_one() {
+            platform="$1"
+            if [ "$platform" = "ios" ]; then
+              if [ "$BUILD_PROFILE" = "simulator" ]; then extension="tar.gz"; else extension="ipa"; fi
+              PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH eas build --platform ios --profile "$BUILD_PROFILE" --local --non-interactive --output "artifacts/hanasand-ios-$BUILD_PROFILE.$extension"
+            else
+              if [ "$BUILD_PROFILE" = "preview" ]; then extension="apk"; else extension="aab"; fi
+              eas build --platform android --profile "$BUILD_PROFILE" --local --non-interactive --output "artifacts/hanasand-android-$BUILD_PROFILE.$extension"
+            fi
+          }
+          if [ "$BUILD_PLATFORM" = "all" ]; then
+            build_one ios
+            build_one android
+          else
+            build_one "$BUILD_PLATFORM"
+          fi
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hanasand-mobile-${{ inputs.platform }}-${{ inputs.profile }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 14
