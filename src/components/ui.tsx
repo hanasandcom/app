@@ -94,7 +94,7 @@ export function Screen({
                 </View>
             </View>}
             <View style={styles.rootEdges}>
-                <View style={[styles.header, compactHeader && styles.compactHeader, { paddingTop: safeAreaTopInset(insets.top, Platform.OS) + spacing.sm }]}>
+                <View style={[styles.header, compactHeader && styles.compactHeader, { paddingTop: Math.max(0, safeAreaTopInset(insets.top, Platform.OS) - spacing.xl) + spacing.sm }]}>
                     {left ? <View style={styles.headerLeft}>{left}</View> : null}
                     <View style={{ flex: 1, minWidth: 112 }}>
                         <Text style={[styles.title, compactHeader && styles.compactTitle]}>{title}</Text>

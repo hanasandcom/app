@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, BackHandler, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
-import { ChevronDown, Mail, Paperclip, RefreshCw, Search, Star } from 'lucide-react-native'
+import { ChevronDown, Mail, Paperclip, Search, Star } from 'lucide-react-native'
 import * as Sharing from 'expo-sharing'
 import type { AppSettings } from '../types'
 import { addMailFolder, canSendMail, createMailComposer, editMailComposer, hasMailDraftContent, pickMailAttachments, loadMail, loadMailPage, saveMailAttachment, searchMail, sendMail, updateMail, type MailAction, type MailAttachment, type MailDraft, type MailMessage, type MailOverview, type MailScope } from '../lib/mail-api'
@@ -57,8 +57,10 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const [view, setView] = useState<'list' | 'message' | 'compose'>('list')
     const [loading, setLoading] = useState(false)
     const [busy, setBusy] = useState(false)
+    const [pullRefreshing, setPullRefreshing] = useState(false)
     const [error, setError] = useState('')
     const [query, setQuery] = useState('')
+    const [searchOpen, setSearchOpen] = useState(false)
     const [activeQuery, setActiveQuery] = useState('')
     const [folderName, setFolderName] = useState('')
     const [showAccounts, setShowAccounts] = useState(false)
@@ -110,10 +112,11 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         setSelectedMessage(null)
     }
 
-    async function refresh(after?: string) {
+    async function refresh(after?: string, pull = false) {
         const requestId = ++sequence.current
         if (!authenticated) { setLoading(false); return }
         setLoading(true)
+        setPullRefreshing(pull)
         setError('')
         try {
             const page = activeQuery && scope.mailboxUser && scope.mailboxId
@@ -126,7 +129,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         } catch (cause) {
             if (requestId === sequence.current) setError(errorMessage(cause))
         } finally {
-            if (requestId === sequence.current) setLoading(false)
+            if (requestId === sequence.current) { setLoading(false); setPullRefreshing(false) }
         }
     }
 
@@ -272,6 +275,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         setCursor(null)
         setQuery('')
         setActiveQuery('')
+        setSearchOpen(false)
         setShowAccounts(false)
     }
     function selectFolder(mailboxId: string) {
@@ -287,7 +291,13 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const field = (name: keyof Omit<MailDraft, 'mailboxUser' | 'attachments'>, placeholder: string, multiline = false) => <TextInput accessibilityLabel={placeholder} value={draft[name]} onChangeText={value => { setComposer(current => editMailComposer(current, { [name]: value })) }} editable={!busy} placeholder={placeholder} placeholderTextColor={theme.textSoft} autoCapitalize={['to', 'cc', 'bcc'].includes(name) ? 'none' : 'sentences'} autoCorrect={!['to', 'cc', 'bcc'].includes(name)} multiline={multiline} style={[styles.input, multiline && { minHeight: 240, paddingTop: 14, textAlignVertical: 'top' }]} />
 
     return (
-        <Screen key={view} appearance='quiet' compactHeader={view === 'list'} contentStyle={view === 'list' ? { gap: spacing.sm } : undefined} title={view === 'compose' ? 'New message' : view === 'message' ? 'Message' : (selectedFolder?.name || 'Inbox')} subtitle={view === 'list' ? overview?.mailboxAddress : undefined} left={view !== 'list' ? <PillButton label='Back' small onPress={closeView} disabled={busy} /> : undefined} right={view === 'list' ? <PillButton label='Create' small tone='accent' onPress={() => compose('new')} disabled={!overview || loading || busy || !overview.canSend} /> : undefined}>
+        <Screen key={view} appearance='quiet' compactHeader={view === 'list'} contentStyle={view === 'list' ? { gap: spacing.sm } : undefined} title={view === 'compose' ? 'New message' : view === 'message' ? 'Message' : (selectedFolder?.name || 'Inbox')} subtitle={view === 'list' ? overview?.mailboxAddress : undefined} left={view !== 'list' ? <PillButton label='Back' small onPress={closeView} disabled={busy} /> : undefined} right={view === 'list' ? <View style={styles.headerActions}>
+            <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close mail search' : 'Search mail'} onPress={() => {
+                if (searchOpen) { setQuery(''); setActiveQuery('') }
+                setSearchOpen(value => !value)
+            }} style={styles.headerIconButton}><Search color={theme.text} size={20} /></Pressable>
+            <Pressable accessibilityRole='button' accessibilityLabel='Create message' onPress={() => compose('new')} disabled={!overview || loading || busy || !overview.canSend} style={({ pressed }) => [styles.createButton, pressed && { opacity: 0.82 }]}><Text style={styles.createLabel}>Create</Text></Pressable>
+        </View> : undefined} refreshing={pullRefreshing} onRefresh={view === 'list' ? () => { if (!busy && !busyRef.current) void refresh(undefined, true) } : undefined}>
             {!!error && (view !== 'list' || messages.length > 0) && <InlineNotice message={error} />}
             {!!overview?.notice && <InlineNotice message={overview.notice} />}
             {!authenticated && <InlineNotice message='Sign in to load your mail.' />}
@@ -305,21 +315,18 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
             </GlassCard>}
             {view === 'list' && <>
                 <View style={styles.mailControls}>
-                    <View style={styles.searchField}>
+                    {searchOpen && <View style={styles.searchField}>
                         <Search color={theme.textMuted} size={19} />
                         <TextInput accessibilityLabel='Search this folder' value={query} onChangeText={setQuery} onSubmitEditing={() => { setScope(currentScope()); setActiveQuery(query.trim()) }} placeholder='Search mail' placeholderTextColor={theme.textSoft} style={styles.searchInput} returnKeyType='search' editable={!busy} />
                         {!!query.trim() && <Pressable accessibilityRole='button' accessibilityLabel='Search mail' onPress={() => { setScope(currentScope()); setActiveQuery(query.trim()) }} disabled={loading || !overview}><Text style={styles.searchAction}>Search</Text></Pressable>}
                         {!!query && <Pressable accessibilityRole='button' accessibilityLabel='Clear search' onPress={() => { setQuery(''); setActiveQuery('') }} hitSlop={10}><Text style={styles.clearSearch}>×</Text></Pressable>}
-                    </View>
+                    </View>}
                     <View style={styles.mailToolbar}>
                         <Pressable accessibilityRole='button' accessibilityLabel={`Choose mailbox, currently ${overview?.accessibleAccounts.find(account => account.id === overview.mailboxUser)?.name || overview?.mailboxAddress || 'mailbox'}`} accessibilityState={{ expanded: showAccounts }} style={styles.selectorButton} onPress={() => { setShowAccounts(value => !value); setShowFolders(false) }} disabled={!overview || busy}>
                             <Text numberOfLines={1} style={styles.folderLabel}>{overview?.accessibleAccounts.find(account => account.id === overview.mailboxUser)?.name || overview?.mailboxAddress || 'Mailbox'}</Text><ChevronDown color={theme.textMuted} size={16} />
                         </Pressable>
                         <Pressable accessibilityRole='button' accessibilityLabel={`Choose mailbox folder, currently ${selectedFolder?.name || 'Inbox'}`} accessibilityState={{ expanded: showFolders }} style={styles.selectorButton} onPress={() => { setShowFolders(value => !value); setShowAccounts(false) }} disabled={!overview || busy}>
                             <Text numberOfLines={1} style={styles.folderLabel}>{selectedFolder?.name || 'Inbox'}</Text><ChevronDown color={theme.textMuted} size={16} />
-                        </Pressable>
-                        <Pressable accessibilityRole='button' accessibilityLabel={loading ? 'Refreshing mail' : 'Refresh mail'} onPress={() => void refresh()} disabled={loading || busy} style={styles.iconButton}>
-                            <RefreshCw color={loading ? theme.textSoft : theme.textMuted} size={18} />
                         </Pressable>
                     </View>
                     {showAccounts && <View style={styles.folderPanel}>
@@ -402,6 +409,10 @@ function createStyles(theme: ThemePalette) {
         row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md } as const,
         message: { gap: 5, paddingVertical: spacing.md, borderBottomWidth: 1, borderColor: theme.surfaceBorderSoft },
         mailControls: { gap: 7, marginBottom: 2 },
+        headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+        headerIconButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
+        createButton: { paddingHorizontal: 18, paddingVertical: 11, borderRadius: 999, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.surfaceStrong },
+        createLabel: { color: '#fff', fontSize: 14, fontWeight: '500' },
         searchField: { minHeight: 50, borderRadius: 25, backgroundColor: theme.surfaceStrong, borderWidth: 1, borderColor: theme.surfaceBorderSoft, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 11 },
         searchInput: { flex: 1, minHeight: 48, color: theme.text, fontSize: 15, paddingVertical: 0 },
         searchAction: { color: theme.accent, fontSize: 13, fontWeight: '700', paddingVertical: 8 },
@@ -409,7 +420,6 @@ function createStyles(theme: ThemePalette) {
         mailToolbar: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 },
         selectorButton: { minHeight: 34, maxWidth: '46%', borderRadius: 18, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: theme.surfaceStrong },
         folderLabel: { color: theme.text, fontSize: 12, fontWeight: '600', flexShrink: 1 },
-        iconButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19 },
         folderPanel: { padding: 8, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.surface },
         folderOption: { minHeight: 42, borderRadius: 11, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
         folderOptionSelected: { backgroundColor: theme.surfaceStrong },
