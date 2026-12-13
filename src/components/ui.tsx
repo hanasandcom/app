@@ -122,12 +122,12 @@ export function GlassCard({ children, style }: { children: ReactNode; style?: ob
     )
 }
 
-export function SectionTitle({ eyebrow, title, body }: { eyebrow: string; title: string; body?: string }) {
+export function SectionTitle({ eyebrow, title, body }: { eyebrow?: string; title: string; body?: string }) {
     const theme = useAppTheme()
     const styles = useMemo(() => createStyles(theme), [theme])
     return (
         <View style={{ gap: 6 }}>
-            <Text style={styles.eyebrow}>{eyebrow}</Text>
+            {!!eyebrow && <Text style={styles.eyebrow}>{eyebrow}</Text>}
             <Text style={styles.sectionTitle}>{title}</Text>
             {!!body && <Text style={styles.body}>{body}</Text>}
         </View>

@@ -43,10 +43,10 @@ export function UserManagementDetail({ settings, user, snapshot, profile, profil
             </View>)}
         </GlassCard>
         <GlassCard style={{ gap: 10 }}>
-            <SectionTitle eyebrow='Account administration' title='Actions' />
+            <SectionTitle title='Actions' />
             {!snapshot.access.canWrite && <Text style={meta}>Changes require verified Hanasand editing access in your own account.</Text>}
-            <PillButton label={user.active ? 'Review deactivation' : 'Review activation'} disabled={disabled} onPress={() => onAction(user.active ? 'deactivate' : 'activate')} />
-            <PillButton label='Review scheduled deletion' tone='danger' disabled={disabled} onPress={() => onAction('delete')} />
+            <PillButton label={user.active ? 'Deactivate' : 'Activate'} disabled={disabled} onPress={() => onAction(user.active ? 'deactivate' : 'activate')} />
+            <PillButton label='Delete' tone='danger' disabled={disabled} onPress={() => onAction('delete')} />
             <PillButton label='Impersonation unavailable' disabled onPress={() => {}} />
             <Text style={meta}>Impersonation requires compatible Core and Identity services.</Text>
         </GlassCard>
