@@ -270,6 +270,11 @@ export function toggleNavigationGroup(expanded: Record<string, boolean>, key: st
 }
 
 export function siteNavigation(userId: string, access?: Omit<NavigationAccess, 'id'>): SiteNavigationItem[] {
+    const fullAccess = { canManageOrganizations: true, canViewInternalPages: true, hasContentOrganization: true, hasHanasandOrganization: true, hasVMs: true, canReviewIntel: true }
+    return siteNavigationFromSections(userId, getDashboardNavigation({ id: userId, ...(access ?? fullAccess) }))
+}
+
+export function siteNavigationFromSections(userId: string, sections: NavigationItem[]): SiteNavigationItem[] {
     const tabs: Record<string, keyof RootTabParamList> = { '/': 'Home', '/mail': 'Mail', '/notes': 'Notes', '/gallery': 'Images', '/upload': 'Images', '/vms': 'VirtualMachines', '/system/virtual-machines': 'VirtualMachines', '/scan': 'Scan', '/organizations': 'Organizations', '/organizations/team': 'Organizations', '/organizations/settings': 'Organizations', '/automation/health': 'Automations', '/automation/cron': 'Automations' }
     const convert = (item: NavigationItem): SiteNavigationItem => {
         if (item.items) return { label: item.label, items: item.items.map(convert) }
@@ -278,9 +283,8 @@ export function siteNavigation(userId: string, access?: Omit<NavigationAccess, '
         const supported = tab || workspacePageDefinition(path)
         return { label: item.label, path, ...(tab ? { tab } : {}), ...(!supported ? { opensWebsite: true } : {}) }
     }
-    const fullAccess = { canManageOrganizations: true, canViewInternalPages: true, hasContentOrganization: true, hasHanasandOrganization: true, hasVMs: true, canReviewIntel: true }
     return [
         { label: 'Workspace', items: [{ label: 'Home', path: '/', tab: 'Home' }, { label: 'Scan documents', path: '/scan', tab: 'Scan' }, { label: 'Service status', path: '/status' }] },
-        ...getDashboardNavigation({ id: userId, ...(access ?? fullAccess) }).map(convert),
+        ...sections.map(convert),
     ]
 }
