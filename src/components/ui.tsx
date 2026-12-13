@@ -1,6 +1,6 @@
 import { LinearGradient } from 'expo-linear-gradient'
 import { createContext, type ReactNode, type Ref, useContext, useMemo, useState } from 'react'
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type KeyboardTypeOptions } from 'react-native'
+import { Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, type KeyboardTypeOptions } from 'react-native'
 import { AlertCircle, CheckCircle2, ChevronDown, Info, Settings2, X } from 'lucide-react-native'
 import Svg, { Circle, Line, Path } from 'react-native-svg'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -37,6 +37,8 @@ export function Screen({
     scroll = true,
     contentStyle,
     scrollViewRef,
+    refreshing = false,
+    onRefresh,
     appearance = 'quiet',
     compactHeader = false,
 }: {
@@ -48,6 +50,8 @@ export function Screen({
     scroll?: boolean
     contentStyle?: object
     scrollViewRef?: Ref<ScrollView>
+    refreshing?: boolean
+    onRefresh?: () => void
     appearance?: 'ambient' | 'quiet'
     compactHeader?: boolean
 }) {
@@ -56,7 +60,7 @@ export function Screen({
     const insets = useSafeAreaInsets()
     const styles = useMemo(() => createStyles(theme), [theme])
     const body = scroll
-        ? <ScrollView ref={scrollViewRef} keyboardShouldPersistTaps='handled' contentContainerStyle={[styles.content, contentStyle]}>{children}</ScrollView>
+        ? <ScrollView ref={scrollViewRef} keyboardShouldPersistTaps='handled' refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.accent} colors={[theme.accent]} /> : undefined} contentContainerStyle={[styles.content, contentStyle]}>{children}</ScrollView>
         : <View style={[styles.content, styles.staticContent, contentStyle]}>{children}</View>
 
     return (

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, AppState, Text, View } from 'react-native'
+import { Alert, AppState, Pressable, Text, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
+import { Search } from 'lucide-react-native'
 import type { AppSettings } from '../types'
-import { GlassCard, InlineNotice, LabeledInput, PillButton, Screen, StatChip } from '../components/ui'
+import { InlineNotice, LabeledInput, PillButton, Screen, StatChip } from '../components/ui'
 import { UserManagementDetail } from '../components/UserManagementDetail'
 import { useAppTheme } from '../theme/context'
 import { changeManagedUser, isReservedUser, loadManagedProfile, loadUserManagement, mayOpenUserOrganization, UserManagementError, UserManagementOperations, userManagementScope, visibleManagedUsers, type ManagedProfile, type ManagedUser, type UserAction, type UserOrganization, type UserSnapshot } from '../lib/user-management'
@@ -12,7 +13,8 @@ export function UserManagementScreen(props: Props) { return <Users key={userMana
 function Users({ settings, onSelectOrganization }: Props) {
     const theme = useAppTheme(), [snapshot, setSnapshot] = useState<UserSnapshot | null>(null)
     const [selected, setSelected] = useState(''), [profile, setProfile] = useState<ManagedProfile | null>(null), [profileError, setProfileError] = useState('')
-    const [query, setQuery] = useState(''), [showReserved, setShowReserved] = useState(false), [shown, setShown] = useState(30)
+    const [query, setQuery] = useState(''), [searchOpen, setSearchOpen] = useState(false), [showReserved, setShowReserved] = useState(false), [shown, setShown] = useState(30)
+    const [refreshing, setRefreshing] = useState(false)
     const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [boundary, setBoundary] = useState(0)
     const operations = useRef(new UserManagementOperations()), mounted = useRef(true), focused = useRef(false), foreground = useRef(AppState.currentState === 'active')
     const latest = useRef({ snapshot, selected }); latest.current = { snapshot, selected }
@@ -25,19 +27,19 @@ function Users({ settings, onSelectOrganization }: Props) {
         ops.visible = false; ops.pending = false; ops.invalidate()
         setBusy(false); setProfile(null); setSnapshot(null); setError(''); setProfileError(''); publishBoundary()
     }
-    async function refresh(explicit = true) {
+    async function refresh(explicit = true, pull = false) {
         const ops = operations.current
         if (!visible() || ops.pending) return
         ops.visible = true
         const read = ops.beginRead(explicit)
-        setBusy(true); setError(''); publishBoundary()
+        setBusy(true); setRefreshing(pull); setError(''); publishBoundary()
         try {
             const result = await loadUserManagement(settings, read.controller.signal)
             if (!ops.finishRead(read.ticket)) return
             setSnapshot(result); setSelected(''); ops.selection = ''; setProfile(null); setProfileError('')
         } catch (cause) {
             if (ops.current(read.ticket.generation) && !read.controller.signal.aborted) { ops.failRead(read.ticket); setError(message(cause)) }
-        } finally { if (ops.current(read.ticket.generation)) { setBusy(false); publishBoundary() } }
+        } finally { if (ops.current(read.ticket.generation)) { setBusy(false); setRefreshing(false); publishBoundary() } }
     }
     useFocusEffect(useCallback(() => {
         mounted.current = true; focused.current = true
@@ -107,7 +109,10 @@ function Users({ settings, onSelectOrganization }: Props) {
     }
     const user = snapshot?.users.find(user => user.id === selected)
     const rows = visibleManagedUsers(snapshot?.users || [], query, showReserved)
-    return <Screen title='Users' subtitle='Account administration' right={<PillButton key={`refresh:${boundary}`} small label='Refresh users' disabled={busy} onPress={() => { if (usable()) void refresh(true) }} />}>
+    return <Screen title='Users' right={<Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search users'} onPress={() => {
+        if (searchOpen) { setQuery(''); setShown(30) }
+        setSearchOpen(value => !value)
+    }} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><Search color={theme.text} size={21} /></Pressable>} refreshing={refreshing} onRefresh={() => { if (usable()) void refresh(true, true) }}>
         <InlineNotice message={error} /><InlineNotice tone='success' message={notice} />
         {operations.current.locked && <InlineNotice message='Changes are locked. Refresh users manually and review the account before another action.' />}
         {busy && <Text style={{ color: theme.textMuted }}>Loading…</Text>}
@@ -120,15 +125,14 @@ function Users({ settings, onSelectOrganization }: Props) {
             onBack={() => { if (usable() && !busy) { operations.current.invalidate(); operations.current.selection = ''; setSelected(''); setProfile(null); publishBoundary() } }}
             onAction={review} onOrganization={org => void openOrganization(org)} /> : <>
             <View key={`directory:${boundary}`} style={{ gap: 10 }}>
-                <LabeledInput label='Search loaded users' value={query} onChangeText={value => { if (usable()) { setQuery(value); setShown(30) } }} autoCapitalize='none' autoCorrect={false} placeholder='Name, username, account ID or email' />
+                {searchOpen && <LabeledInput label='Search' value={query} onChangeText={value => { if (usable()) { setQuery(value); setShown(30) } }} autoCapitalize='none' autoCorrect={false} placeholder='Name, username, account ID or email' />}
                 <PillButton label={showReserved ? 'Hide reserved placeholders' : 'Show reserved placeholders'} disabled={busy} onPress={() => { if (usable()) { setShowReserved(!showReserved); setShown(30) } }} />
             </View>
-            {snapshot && <Text style={{ color: theme.textMuted }}>{Math.min(shown, rows.length)} shown of {rows.length} matching loaded accounts · Name order</Text>}
-            {rows.slice(0, shown).map(user => <GlassCard key={user.id} style={{ gap: 8 }}>
+            {snapshot && <Text style={{ color: theme.textMuted }}>{rows.length} matches</Text>}
+            {rows.slice(0, shown).map(user => <Pressable key={user.id} accessibilityRole='button' accessibilityLabel={`Open ${user.username}`} disabled={busy} onPress={() => void select(user)} style={({ pressed }) => ({ gap: 4, paddingVertical: 11, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: theme.surfaceBorderSoft, backgroundColor: pressed ? theme.accentSoft : 'transparent' })}>
                 <Text style={{ color: theme.text, fontWeight: '600' }}>{user.name} · @{user.username}</Text>
-                <Text style={{ color: theme.textMuted }}>{user.email || 'Email not available'} · {user.active ? 'Active' : 'Inactive'} · {user.organizations.length} organizations</Text>
-                <PillButton label={`Open ${user.username}`} disabled={busy} onPress={() => void select(user)} />
-            </GlassCard>)}
+                <Text style={{ color: theme.textMuted, fontSize: 13 }}>{user.email || 'Email not available'} · {user.active ? 'Active' : 'Inactive'} · {user.organizations.length} organizations</Text>
+            </Pressable>)}
             {snapshot && !rows.length && <Text style={{ color: theme.textMuted }}>No loaded accounts match these filters.</Text>}
             {rows.length > shown && <PillButton label='Show 30 more users' disabled={busy} onPress={() => { if (usable()) setShown(shown + 30) }} />}
         </>}
