@@ -10,11 +10,12 @@ export type VmSnapshot = {
     platform: Awaited<ReturnType<typeof api.loadPlatformAccess>> | null
     products: Awaited<ReturnType<typeof api.loadProducts>> | null; productsPending: boolean
     details: Scoped<VmDetails | null> | null; metrics: Scoped<VmMetric[]> | null
-    organizations: ToolOrganization[] | null; errors: string[]; reads: VmReadSet
+    organizations: ToolOrganization[] | null; errors: string[]; reads: VmReadSet; accessDenied: boolean
 }
 export const emptySnapshot = (): VmSnapshot => ({ inventory: null, vm: null, management: null, platform: null, products: null, productsPending: false, details: null, metrics: null, organizations: null, errors: [],
-    reads: { inventory: false, target: false, management: false, platform: false, products: false, details: false, services: false } })
+    reads: { inventory: false, target: false, management: false, platform: false, products: false, details: false, services: false }, accessDenied: false })
 export function preserveVmSnapshot(previous: VmSnapshot, partial: VmSnapshot): VmSnapshot {
+    if (partial.accessDenied || partial.platform?.value.canRead === false) return { ...partial, inventory: null, vm: null, management: null, details: null, metrics: null }
     return {
         ...partial,
         inventory: partial.inventory ?? previous.inventory,
@@ -34,25 +35,32 @@ function canReuseWorkspaceReads(settings: AppSettings, previous: VmSnapshot | un
     return true
 }
 export const safeVmMessage = (error: unknown) => error instanceof VmError && error.name !== 'AbortError' ? error.message : 'This VM information is unavailable. Refresh to try again.'
-function mergeVmRecord(current: Vm, incoming: Vm): Vm {
+function mergeVmRecord(current: Vm, incoming: Vm, preferIncoming = false): Vm {
     const merged = { ...current }
     for (const key of Object.keys(merged) as (keyof Vm)[]) {
         const currentValue = current[key], incomingValue = incoming[key]
         const currentHasValue = currentValue !== null && currentValue !== '' && (!Array.isArray(currentValue) || currentValue.length > 0)
         const incomingHasValue = incomingValue !== null && incomingValue !== '' && (!Array.isArray(incomingValue) || incomingValue.length > 0)
-        if (!currentHasValue && incomingHasValue) Object.assign(merged, { [key]: incomingValue })
+        if (incomingHasValue && (!currentHasValue || preferIncoming)) Object.assign(merged, { [key]: incomingValue })
     }
     return merged
 }
 // A failed supplemental read stays unavailable. It never becomes a fabricated empty list or permission.
 export async function readVmWorkspace(settings: AppSettings, read: VmRead, services: VmServices, onProgress?: (snapshot: VmSnapshot) => void, previous?: VmSnapshot): Promise<VmSnapshot> {
     const result = emptySnapshot(), signal = read.signal
+    let deniedInventoryReads = 0, failedInventoryReads = 0
     const publish = () => {
+        if (result.platform?.value.canRead === false || deniedInventoryReads === 2 && result.inventory === null) result.accessDenied = true
         if (!signal.aborted) onProgress?.({ ...result, errors: [...result.errors], reads: { ...result.reads } })
     }
-    const take = async <T>(run: () => Promise<T>, accept: (value: T) => void) => {
+    const take = async <T>(run: () => Promise<T>, accept: (value: T) => void, onDenied?: () => void) => {
         try { const value = await run(); if (!signal.aborted) accept(value) }
-        catch (error) { if (!signal.aborted) result.errors.push(safeVmMessage(error)) }
+        catch (error) {
+            if (!signal.aborted) {
+                if (error instanceof VmError && (error.status === 401 || error.status === 403)) onDenied?.()
+                result.errors.push(safeVmMessage(error))
+            }
+        }
         publish()
     }
     const hasTarget = !!read.target && read.kind !== 'stop_all' && read.kind !== 'setup_plan'
@@ -74,16 +82,23 @@ export async function readVmWorkspace(settings: AppSettings, read: VmRead, servi
             const inventory = await load()
             if (!signal.aborted) inventories[source] = inventory
         } catch (error) {
-            if (!signal.aborted) result.errors.push(safeVmMessage(error))
+            if (!signal.aborted) {
+                if (error instanceof VmError && (error.status === 401 || error.status === 403)) deniedInventoryReads++
+                else failedInventoryReads++
+                result.errors.push(safeVmMessage(error))
+            }
         } finally {
             inventoryRequestsSettled++
             if (!signal.aborted) {
                 const available = [inventories.owned, inventories.accessible].filter((inventory): inventory is Scoped<Vm[]> => inventory !== null)
                 if (available.length) {
                     const rows = new Map<string, Vm>()
+                    if (failedInventoryReads > 0 && deniedInventoryReads === 0 && previous?.inventory?.scope === vmScope(settings)) {
+                        for (const vm of previous.inventory.value) rows.set(vm.name.toLowerCase(), vm)
+                    }
                     for (const inventory of available) for (const vm of inventory.value) {
                         const identity = vm.name.toLowerCase(), current = rows.get(identity)
-                        rows.set(identity, current ? mergeVmRecord(current, vm) : vm)
+                        rows.set(identity, current ? mergeVmRecord(current, vm, failedInventoryReads > 0) : vm)
                     }
                     result.inventory = { ...(inventories.owned ?? inventories.accessible!), value: [...rows.values()] }
                 }
@@ -109,7 +124,11 @@ export async function readVmWorkspace(settings: AppSettings, read: VmRead, servi
         ...(!reuseWorkspace ? [
             takeInventory('owned', () => services.loadInventory(settings, signal)),
             takeInventory('accessible', () => services.loadAccessibleInventory(settings, signal)),
-            take(() => services.loadPlatformAccess(settings, signal), value => { result.platform = value; result.reads.platform = value.value.canEdit }),
+            take(() => services.loadPlatformAccess(settings, signal), value => {
+                result.platform = value
+                result.reads.platform = value.value.canEdit
+                if (!value.value.canRead) result.accessDenied = true
+            }, () => { result.accessDenied = true }),
             take(() => services.organizations(settings, signal), value => { result.organizations = value }),
         ] : []),
         ...(hasTarget ? [
@@ -122,5 +141,6 @@ export async function readVmWorkspace(settings: AppSettings, read: VmRead, servi
     // take() handles errors and publishes the result when pricing arrives.
     // Do not wait for it here; checkout performs its own fresh eligibility read.
     void productsPending
+    if (result.platform?.value.canRead === false || deniedInventoryReads === 2 && result.inventory === null) result.accessDenied = true
     return result
 }

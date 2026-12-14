@@ -34,6 +34,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
             {!!w.error && <InlineNotice message={w.error} tone='error' />}
             {!!w.message && <InlineNotice message={w.message} />}
             {w.snapshot.errors.map((error, index) => <InlineNotice key={index} message={error} tone='error' />)}
+            {w.snapshot.accessDenied && <InlineNotice message='Access to this VM workspace is no longer available. Its cached inventory has been cleared.' tone='error' />}
             {w.ops.unknown && w.ops.unknown.kind !== 'console' && <GlassCard>
                 <VmText strong>Review an uncertain operation</VmText>
                 <VmText>{w.ops.unknown.kind.replaceAll('_', ' ')} · {w.ops.unknown.target}. No automatic retry was made. Refresh reads its exact current target and authority. Acknowledging only permits a new reviewed action; it does not establish the prior outcome.</VmText>
@@ -53,7 +54,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                     <VmField label='Minimum CPU cores' value={filter.cpu} onChange={cpu => input(() => { setFilter(v => ({ ...v, cpu })); setLimit(30) })} max={5} />
                     <VmField label='Minimum memory (GiB)' value={filter.memory} onChange={memory => input(() => { setFilter(v => ({ ...v, memory })); setLimit(30) })} max={8} />
                 </View>}
-                {!rows ? <VmText>{w.ops.reading ? 'Loading VM inventory…' : 'Inventory unavailable.'}</VmText> : <>
+                {!rows ? <VmText>{w.snapshot.accessDenied ? 'No accessible VMs in this workspace.' : w.ops.reading ? 'Loading VM inventory…' : 'Inventory unavailable.'}</VmText> : <>
                     <VmText>{filtered.length} matching / {rows.length} loaded VMs{w.snapshot.reads.inventory ? '' : ' · partial inventory; actions remain locked until a complete refresh'}.</VmText>
                     {!filtered.length && <VmText>No loaded VMs match these filters.</VmText>}
                     <View>
@@ -63,12 +64,14 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                             <VmText>{vm.organization_name || vm.organization_id || 'Personal'} · Owner {vm.owner}</VmText>
                         </Pressable>)}
                     </View>
-                    {limit < filtered.length && <PillButton label='Show more loaded VMs' onPress={() => input(() => setLimit(n => n + 30))} />}
+                    <View style={{ gap: 8 }}>
+                        {limit < filtered.length && <PillButton label='Show more loaded VMs' onPress={() => input(() => setLimit(n => n + 30))} />}
+                        <PillButton label='Review stop all VMs' disabled={!w.writable || w.snapshot.platform?.value.canEdit !== true} tone='danger' onPress={() => w.request(g, 'stop_all', 'all-vms', 'Schedule all VM shutdowns?', 'This queues shutdowns for all VMs in 20 minutes. It is a global action, not limited by this list or workspace filter.', async (op, grant) => {
+                            const receipt = await services.stopAll(settings, grant.platform!, op.signal)
+                            return `${receipt.message} · ${receipt.vms.length} VMs in the receipt. Shutdown is queued, not completed.`
+                        })} />
+                    </View>
                 </>}
-                <PillButton label='Review stop all VMs' disabled={!w.writable || w.snapshot.platform?.value.canEdit !== true} tone='danger' onPress={() => w.request(g, 'stop_all', 'all-vms', 'Schedule all VM shutdowns?', 'This queues shutdowns for all VMs in 20 minutes. It is a global action, not limited by this list or workspace filter.', async (op, grant) => {
-                    const receipt = await services.stopAll(settings, grant.platform!, op.signal)
-                    return `${receipt.message} · ${receipt.vms.length} VMs in the receipt. Shutdown is queued, not completed.`
-                })} />
             </GlassCard>}
         </View>
         {mode === 'create' && <CreatePanel workspace={w} settings={settings} services={services} />}

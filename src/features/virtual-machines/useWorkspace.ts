@@ -13,6 +13,7 @@ import type { VmServices } from './services'
 export function useVmWorkspace(settings: AppSettings, services: VmServices) {
     const ops = useRef(new VmController(settings)).current
     const [snapshot, setSnapshot] = useState(emptySnapshot), [selected, setSelected] = useState('')
+    const snapshotRef = useRef(snapshot); snapshotRef.current = snapshot
     const [message, setMessage] = useState(''), [error, setError] = useState(''), [visible, setVisible] = useState(false)
     const [secret, setSecret] = useState(''), [connection, setConnection] = useState(''), [channel, setChannel] = useState<VmConsole | null>(null)
     const [boot, setBoot] = useState(''), [bootStatus, setBootStatus] = useState('')
@@ -22,7 +23,7 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
     useEffect(() => ops.onClearPrivate(() => {
         privateEpoch.current++; setSecret(''); setConnection(''); setChannel(null); setBoot(''); setBootStatus('')
     }), [ops])
-    const refresh = useCallback(async (generation: number, manual: boolean, target = selection.current, previous?: ReturnType<typeof emptySnapshot>) => {
+    const refresh = useCallback(async (generation: number, manual: boolean, target = selection.current, previous = snapshotRef.current) => {
         const read = ops.beginRead(generation, manual, target)
         if (!read) return
         setError(''); publish()
@@ -31,7 +32,7 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
                 if (ops.current(read.generation)) setSnapshot(previous => preserveVmSnapshot(previous, partial))
             }, previous)
             if (!ops.current(read.generation)) return
-            setSnapshot(value)
+            setSnapshot(current => preserveVmSnapshot(current, value))
             if (read.intent && value.vm) { selection.current = read.target; setSelected(read.target) }
             ops.finishRead(read, { target: read.target, authorized: value.reads.inventory && (!read.kind || !['create', 'reprovision', 'setup_plan'].includes(read.kind) || canCreateVm(settings, value.organizations)), reads: value.reads })
         } catch {
@@ -52,7 +53,7 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
     useEffect(() => {
         const sub = AppState.addEventListener('change', state => {
             foreground.current = state === 'active'
-            if (state !== 'active') { ops.hide(); setVisible(false); setSnapshot(emptySnapshot()); publish() }
+            if (state !== 'active') { ops.hide(); setVisible(false); publish() }
             else if (focused.current) { ops.visible = true; setVisible(true); void refresh(ops.generation, false) }
         })
         return () => { mounted.current = false; ops.hide(); sub.remove() }
