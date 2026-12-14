@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Animated, Dimensions, FlatList, Image, Linking, Modal, PanResponder, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native'
+import { Alert, Animated, Dimensions, FlatList, Image, Linking, Modal, PanResponder, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native'
+import { MoreHorizontal, Search, Upload } from 'lucide-react-native'
 import { File as LocalFile } from 'expo-file-system'
 import * as MediaLibrary from 'expo-media-library'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ImageReviewAsset, SwipeDecision } from '../types'
 import type { AppSettings } from '../types'
-import { favoriteGalleryFile, loadGalleryAlbums, loadGalleryPage, uploadGalleryPhoto, workspaceAccountKey, type GalleryAlbum, type GalleryFile, type GalleryFilter } from '../lib/workspace-data'
+import { favoriteGalleryFile, loadGalleryAlbums, loadGalleryPage, uploadGalleryPhoto, workspaceAccountKey, WorkspaceRequestError, type GalleryAlbum, type GalleryFile, type GalleryFilter } from '../lib/workspace-data'
 import { GalleryAlbumImage, GalleryAlbumsScreen } from './GalleryAlbumsScreen'
 import { DropdownMenu, GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
 import { spacing } from '../theme/tokens'
@@ -13,16 +14,20 @@ import { useAppTheme } from '../theme/context'
 import { safeAreaTopInset } from '../lib/safe-area'
 import { useRefreshOnReentry } from '../hooks/useRefreshOnReentry'
 
-const CARD_WIDTH = Dimensions.get('window').width - 48
 const SWIPE_THRESHOLD = 110
+const CARD_WIDTH = Dimensions.get('window').width - 48
 type GalleryGridEntry = { key: string, month?: string, files?: GalleryFile[] }
+function galleryErrorMessage(cause: unknown, fallback: string) {
+    if (cause instanceof WorkspaceRequestError && cause.status === 401) return 'Your CDN library access could not be verified. Sign in again, then retry.'
+    return cause instanceof Error ? cause.message : fallback
+}
 
-function galleryGridEntries(files: GalleryFile[]): GalleryGridEntry[] {
+function galleryGridEntries(files: GalleryFile[], columns: number): GalleryGridEntry[] {
     const groups = new Map<string, { label: string, files: GalleryFile[] }>()
     const dated = [...files].sort((left, right) => {
         const leftDate = Date.parse(left.photo_taken_at || left.uploaded_at || '')
         const rightDate = Date.parse(right.photo_taken_at || right.uploaded_at || '')
-        return (Number.isFinite(rightDate) ? rightDate : 0) - (Number.isFinite(leftDate) ? leftDate : 0)
+        return (Number.isFinite(leftDate) ? leftDate : 0) - (Number.isFinite(rightDate) ? rightDate : 0)
     })
     for (const file of dated) {
         const timestamp = Date.parse(file.photo_taken_at || file.uploaded_at || '')
@@ -35,20 +40,21 @@ function galleryGridEntries(files: GalleryFile[]): GalleryGridEntry[] {
     }
     return [...groups.entries()].flatMap(([key, group]) => [
         { key: `month:${key}`, month: group.label },
-        ...Array.from({ length: Math.ceil(group.files.length / 3) }, (_, row) => ({
+        ...Array.from({ length: Math.ceil(group.files.length / columns) }, (_, row) => ({
             key: `photos:${key}:${row}`,
-            files: group.files.slice(row * 3, row * 3 + 3),
+            files: group.files.slice(row * columns, row * columns + columns),
         })),
     ])
 }
 
-export function ImagesScreen({ settings }: { settings: AppSettings }) {
-    return <CloudLibrary key={`${workspaceAccountKey(settings)}/${settings.cdnBaseUrl}`} settings={settings} />
+export function ImagesScreen({ settings, onRefreshSession }: { settings: AppSettings, onRefreshSession?: () => Promise<AppSettings> }) {
+    return <CloudLibrary key={`${workspaceAccountKey(settings)}/${settings.cdnBaseUrl}`} settings={settings} onRefreshSession={onRefreshSession} />
 }
 
-function CloudLibrary({ settings }: { settings: AppSettings }) {
+function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, onRefreshSession?: () => Promise<AppSettings> }) {
     const theme = useAppTheme()
     const insets = useSafeAreaInsets()
+    const { width: screenWidth } = useWindowDimensions()
     const [device, setDevice] = useState(false)
     const [uploadOpen, setUploadOpen] = useState(false)
     const [albumsOpen, setAlbumsOpen] = useState(false)
@@ -61,9 +67,32 @@ function CloudLibrary({ settings }: { settings: AppSettings }) {
     const [hasMore, setHasMore] = useState(false)
     const [favoriteBusy, setFavoriteBusy] = useState('')
     const [preview, setPreview] = useState<GalleryFile | null>(null)
-    const gridEntries = useMemo(() => galleryGridEntries(files), [files])
+    const [columns, setColumns] = useState(3)
+    const [searchOpen, setSearchOpen] = useState(false)
+    const pinchStart = useRef<{ distance: number, columns: number } | null>(null)
+    const gridEntries = useMemo(() => galleryGridEntries(files, columns), [files, columns])
     const sequence = useRef(0)
     const offset = useRef(0)
+    const sessionRefresh = useRef<Promise<AppSettings> | null>(null)
+    const pinchResponder = useMemo(() => PanResponder.create({
+        onStartShouldSetPanResponderCapture: event => event.nativeEvent.touches.length >= 2,
+        onMoveShouldSetPanResponderCapture: event => event.nativeEvent.touches.length >= 2,
+        onPanResponderGrant: event => {
+            const [first, second] = event.nativeEvent.touches
+            if (first && second) pinchStart.current = { distance: Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY), columns }
+        },
+        onPanResponderMove: event => {
+            const [first, second] = event.nativeEvent.touches
+            const start = pinchStart.current
+            if (!first || !second || !start) return
+            const distance = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY)
+            const delta = Math.round((start.distance - distance) / 24)
+            setColumns(Math.max(3, Math.min(30, start.columns + delta)))
+        },
+        onPanResponderRelease: () => { pinchStart.current = null },
+        onPanResponderTerminate: () => { pinchStart.current = null },
+        onPanResponderTerminationRequest: () => false,
+    }), [columns])
     useEffect(() => () => { sequence.current += 1 }, [])
     useEffect(() => {
         const timer = setTimeout(() => { void load(false) }, 250)
@@ -71,23 +100,38 @@ function CloudLibrary({ settings }: { settings: AppSettings }) {
     }, [filter, settings.authToken])
     useEffect(() => { void loadAlbums() }, [settings.authToken])
 
+    async function refreshSessionAfterUnauthorized(cause: unknown) {
+        if (!(cause instanceof WorkspaceRequestError) || cause.status !== 401 || !onRefreshSession) throw cause
+        const pending = sessionRefresh.current || onRefreshSession().finally(() => { sessionRefresh.current = null })
+        sessionRefresh.current = pending
+        return pending
+    }
     async function loadAlbums() {
         setAlbumError('')
-        try { setAlbums(await loadGalleryAlbums(settings)) }
-        catch (cause) { setAlbumError(cause instanceof Error ? cause.message : 'Unable to load albums.') }
+        try {
+            try { setAlbums(await loadGalleryAlbums(settings)) }
+            catch (cause) { setAlbums(await loadGalleryAlbums(await refreshSessionAfterUnauthorized(cause))) }
+        }
+        catch (cause) { setAlbumError(galleryErrorMessage(cause, 'Unable to load albums.')) }
     }
-    async function load(more: boolean) {
+    async function load(more: boolean, refreshedSettings = settings) {
         const request = ++sequence.current
         setLoading(true)
         setError('')
         try {
-            const page = await loadGalleryPage(settings, filter, more ? offset.current : 0)
+            let page: Awaited<ReturnType<typeof loadGalleryPage>>
+            try {
+                page = await loadGalleryPage(refreshedSettings, filter, more ? offset.current : 0)
+            } catch (cause) {
+                const nextSettings = await refreshSessionAfterUnauthorized(cause)
+                page = await loadGalleryPage(nextSettings, filter, more ? offset.current : 0)
+            }
             if (request !== sequence.current) return
             setFiles(current => more ? [...current, ...page.files.filter(file => !current.some(item => item.id === file.id))] : page.files)
             offset.current = page.nextOffset
             setHasMore(page.hasMore)
         } catch (cause) {
-            if (request === sequence.current) setError(cause instanceof Error ? cause.message : 'Unable to load images.')
+            if (request === sequence.current) setError(galleryErrorMessage(cause, 'Unable to load images.'))
         } finally { if (request === sequence.current) setLoading(false) }
     }
     useRefreshOnReentry(() => { void load(false); void loadAlbums() })
@@ -119,36 +163,41 @@ function CloudLibrary({ settings }: { settings: AppSettings }) {
         changeFilter({ search: '', favorites: false, albumId })
         void loadAlbums()
     }} />
+    const changeCollection = (collection: 'all' | 'favorites') => changeFilter({ ...filter, favorites: collection === 'favorites', albumId: '' })
     return <Screen title='Images' subtitle='Your Hanasand library' scroll={false} contentStyle={{ paddingHorizontal: 0, paddingBottom: 0, gap: 0 }}>
         <FlatList data={gridEntries} keyExtractor={entry => entry.key} style={{ flex: 1 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => { void load(false); void loadAlbums() }} tintColor={theme.text} colors={[theme.accent]} />}
+            {...pinchResponder.panHandlers}
             initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7}
-            contentContainerStyle={{ paddingBottom: 168 }}
+            contentContainerStyle={{ paddingBottom: 168, rowGap: 0 }}
             ListHeaderComponent={<View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.xs, paddingBottom: spacing.sm, gap: spacing.sm }}>
-                <TextInput accessibilityLabel='Search images' autoCorrect={false} autoCapitalize='none' placeholder='Search photos or places' placeholderTextColor={theme.textSoft} value={filter.search} onChangeText={search => changeFilter({ ...filter, search })} style={{ color: theme.text, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: theme.ambientNeutral }} />
-                <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm }}>
-                    <DropdownMenu label={filter.albumId ? albums.find(album => album.id === filter.albumId)?.name || 'Album' : filter.favorites ? 'Favorites' : 'All images'} title='Choose image collection' items={[
-                        { label: 'All images', selected: !filter.favorites && !filter.albumId, onPress: () => changeFilter({ ...filter, favorites: false, albumId: '' }) },
-                        { label: 'Favorites', selected: filter.favorites, onPress: () => changeFilter({ ...filter, favorites: true, albumId: '' }) },
-                        ...albums.map(album => ({ label: `${album.name} (${album.photo_count})`, selected: filter.albumId === album.id, onPress: () => changeFilter({ ...filter, albumId: album.id, favorites: false }) })),
-                    ]} />
-                    <PillButton label='Upload' tone='accent' small onPress={() => setUploadOpen(true)} />
-                    <DropdownMenu label='More' title='Image actions' disabled={loading} items={[
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+                    {searchOpen && <TextInput accessibilityLabel='Search images' autoFocus autoCorrect={false} autoCapitalize='none' placeholder='Search photos or places' placeholderTextColor={theme.textSoft} value={filter.search} onChangeText={search => changeFilter({ ...filter, search })} style={{ flex: 1, color: theme.text, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, backgroundColor: theme.ambientNeutral }} />}
+                    <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close image search' : 'Search images'} onPress={() => { setSearchOpen(value => !value); if (searchOpen) changeFilter({ ...filter, search: '' }) }} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search color={theme.text} size={19} /></Pressable>
+                    <Pressable accessibilityRole='button' accessibilityLabel='Upload photos' onPress={() => setUploadOpen(true)} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Upload color={theme.text} size={19} /></Pressable>
+                    <DropdownMenu label='More' title='Image actions' icon={<MoreHorizontal color={theme.text} size={19} />} items={[
                         { label: 'Manage albums', onPress: () => setAlbumsOpen(true) },
-                        { label: loading ? 'Loading…' : 'Refresh library', disabled: loading, onPress: () => void load(false) },
                         { label: 'Review device photos', onPress: () => setDevice(true) },
                     ]} />
                 </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', gap: 8 }}>
+                    {[
+                        { label: 'All', selected: !filter.favorites && !filter.albumId, onPress: () => changeCollection('all') },
+                        { label: 'Favorites', selected: filter.favorites, onPress: () => changeCollection('favorites') },
+                        ...albums.map(album => ({ label: album.name, selected: filter.albumId === album.id, onPress: () => changeFilter({ ...filter, albumId: album.id, favorites: false }) })),
+                    ].map(item => <Pressable key={item.label} onPress={item.onPress} style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: 18, backgroundColor: item.selected ? theme.surfaceStrong : 'transparent', borderWidth: 1, borderColor: item.selected ? theme.surfaceBorder : 'transparent' }}><Text numberOfLines={1} style={{ color: item.selected ? theme.text : theme.textMuted, fontSize: 13, fontWeight: item.selected ? '700' : '500' }}>{item.label}</Text></Pressable>)}
+                </ScrollView>
                 <Text style={{ color: theme.textMuted, fontSize: 12 }}>{files.length} images{hasMore ? ' loaded' : ''}{loading ? ' · Updating' : ''}</Text>
                 {!!albumError && <><InlineNotice message={`Albums: ${albumError}`} /><PillButton label='Retry albums' small onPress={() => void loadAlbums()} /></>}
                 {!!error && <View style={{ gap: spacing.sm }}><InlineNotice message={error} /><PillButton label='Retry images' small onPress={() => void load(false)} /></View>}
             </View>}
             renderItem={({ item }) => item.month
                 ? <Text style={{ color: theme.text, fontSize: 15, fontWeight: '600', paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.sm }}>{item.month}</Text>
-                : <View style={{ flexDirection: 'row' }}>{Array.from({ length: 3 }, (_, index) => {
+                : <View style={{ flexDirection: 'row', gap: 2 }}>{Array.from({ length: columns }, (_, index) => {
                     const file = item.files?.[index]
+                    const tileWidth = (screenWidth - 2 * (columns - 1)) / columns
                     return file
-                        ? <Pressable key={file.id} accessibilityRole='button' accessibilityLabel={`View ${file.name}`} onPress={() => setPreview(file)} style={{ width: `${100 / 3}%`, aspectRatio: 1 }}><GalleryAlbumImage settings={settings} fileId={file.id} style={{ width: '100%', height: '100%', backgroundColor: theme.ambientNeutral }} /></Pressable>
-                        : <View key={`empty:${index}`} style={{ width: `${100 / 3}%`, aspectRatio: 1 }} />
+                        ? <Pressable key={file.id} accessibilityRole='button' accessibilityLabel={`View ${file.name}`} onPress={() => setPreview(file)} style={{ width: tileWidth, aspectRatio: 1, backgroundColor: theme.ambientNeutral }}><GalleryAlbumImage settings={settings} fileId={file.id} style={{ width: '100%', height: '100%' }} /></Pressable>
+                        : null
                 })}</View>}
             ListEmptyComponent={!loading && !error ? <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.xl }}><GlassCard><SectionTitle eyebrow='Library' title='No images found' body={filter.search || filter.favorites || filter.albumId ? 'Try another search or library.' : 'Images in your CDN account appear here.'} /></GlassCard></View> : null}
             ListFooterComponent={hasMore ? <View style={{ padding: spacing.lg }}><PillButton label={loading ? 'Loading…' : 'Load more'} disabled={loading} onPress={() => void load(true)} /></View> : null}

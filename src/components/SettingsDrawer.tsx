@@ -115,6 +115,7 @@ export function SettingsDrawer({
                                         onPress={() => setSection(item.id)}
                                         style={({ pressed }) => [
                                             styles.navItem,
+                                            compactDrawer && styles.navItemCompact,
                                             {
                                                 backgroundColor: active ? theme.accentSoft : 'transparent',
                                                 borderColor: active ? theme.surfaceBorder : 'transparent',
@@ -122,8 +123,8 @@ export function SettingsDrawer({
                                             pressed && styles.pressed,
                                         ]}
                                     >
-                                        <Icon color={active ? theme.text : theme.textSoft} size={18} strokeWidth={2} />
-                                        <Text style={[styles.navLabel, { color: active ? theme.text : theme.textMuted }]}>{item.label}</Text>
+                                        <Icon color={active ? theme.text : theme.textSoft} size={compactDrawer ? 15 : 18} strokeWidth={2} />
+                                        <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.navLabel, compactDrawer && styles.navLabelCompact, { color: active ? theme.text : theme.textMuted }]}>{item.label}</Text>
                                     </Pressable>
                                 )
                             })}
@@ -430,11 +431,29 @@ const styles = StyleSheet.create({
     },
     navCompact: {
         flexDirection: 'row',
-        flexWrap: 'wrap',
+        flexWrap: 'nowrap',
+        gap: 3,
+    },
+    navItemCompact: {
+        flex: 1,
+        minWidth: 0,
+        minHeight: 44,
+        paddingHorizontal: 2,
+        paddingVertical: 4,
+        flexDirection: 'column',
+        justifyContent: 'center',
+        gap: 2,
+        borderRadius: 11,
     },
     navLabel: {
         fontSize: 16,
         fontWeight: '600',
+    },
+    navLabelCompact: {
+        flexShrink: 1,
+        fontSize: 9,
+        fontWeight: '600',
+        textAlign: 'center',
     },
     content: {
         width: 0,

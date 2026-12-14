@@ -33,7 +33,7 @@ import { nativeToolForPath } from './lib/native-tool-navigation'
 import { organizationSectionForPath } from './lib/organization-navigation'
 import { fetchOrganizationsWithRetry, type Organization } from './lib/profile-api'
 import type { SiteNavigationItem } from './data/site-navigation'
-import { loadAiChat, loadSettings, loadStoredThemeMode, saveAiChat, saveSettings, saveThemePreference, settingsWriteRevision } from './lib/storage'
+import { defaultSettings, loadAiChat, loadSettings, loadStoredThemeMode, saveAiChat, saveSettings, saveThemePreference, settingsWriteRevision } from './lib/storage'
 import { getThemePalette, type ThemeMode } from './theme/tokens'
 import { AppThemeProvider } from './theme/context'
 import { PendingDeletionError, refreshHanasandSession, startDesktopAgentCoverTraffic, stopDesktopAgentCoverTraffic, stopMobileImpersonation } from './lib/api'
@@ -71,7 +71,9 @@ async function safeLoad<T>(loader: () => Promise<T>, fallback: T) {
 export default function App() {
     const navigation = useNavigationContainerRef<RootTabParamList>()
     const navigationHandoff = useRef(0)
-    const [settings, setSettings] = useState<AppSettings | null>(null)
+    // Render the login UI on the first React pass. SecureStore hydration and
+    // session verification continue in the background while the user signs in.
+    const [settings, setSettings] = useState<AppSettings>(defaultSettings)
     const [bootstrapThemeMode, setBootstrapThemeMode] = useState<ThemeMode>('obsidian')
     const currentSettings = useRef(settings)
     currentSettings.current = settings
@@ -79,8 +81,6 @@ export default function App() {
     const [sessionIntentVersion, setSessionIntentVersion] = useState(0)
     const returningToOwnView = useRef<AbortController | null>(null)
     const [returnPending, setReturnPending] = useState(false)
-    const [bootstrapError, setBootstrapError] = useState('')
-    const [bootstrapAttempt, setBootstrapAttempt] = useState(0)
     const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([])
     const [settingsOpen, setSettingsOpen] = useState(false)
     const [workspaceOpen, setWorkspaceOpen] = useState(false)
@@ -91,20 +91,22 @@ export default function App() {
 
     useEffect(() => {
         let active = true
+        const bootstrapSessionVersion = sessionTransition.version
         void loadStoredThemeMode().then(mode => {
             if (active) setBootstrapThemeMode(mode)
         }).catch(() => {})
         void (async () => {
-            setBootstrapError('')
             try {
                 const [nextSettings, nextAiMessages] = await Promise.all([
                     loadSettings(),
                     safeLoad(loadAiChat, [] as AiChatMessage[]),
                 ])
+                if (!active || sessionTransition.version !== bootstrapSessionVersion) return
                 let hydratedSettings = nextSettings
                 if (nextSettings.authToken && nextSettings.userId) {
                     try {
                         const session = await refreshHanasandSession(nextSettings)
+                        if (!active || sessionTransition.version !== bootstrapSessionVersion) return
                         hydratedSettings = {
                             ...nextSettings,
                             authToken: session.token,
@@ -112,6 +114,7 @@ export default function App() {
                         }
                         await saveSettings(hydratedSettings)
                     } catch (error) {
+                        if (!active || sessionTransition.version !== bootstrapSessionVersion) return
                         const disposition = classifyRefreshFailure(error)
                         if (disposition === 'pending-deletion' && error instanceof PendingDeletionError) {
                             setPendingDeletion({
@@ -128,16 +131,14 @@ export default function App() {
                         // Network, server, and invalid-response failures keep the cached session.
                     }
                 }
-                if (!active) return
+                if (!active || sessionTransition.version !== bootstrapSessionVersion) return
                 if (AppState.currentState === 'active') startDesktopAgentCoverTraffic(hydratedSettings)
                 setSettings(hydratedSettings)
                 setAiMessages(nextAiMessages)
-            } catch (error) {
-                if (active) setBootstrapError(error instanceof Error ? error.message : 'Secure local data could not be loaded.')
-            }
+            } catch { /* Keep the default sign-in screen usable if local hydration fails. */ }
         })()
         return () => { active = false }
-    }, [bootstrapAttempt])
+    }, [])
 
     const shellPalette = getThemePalette(settings?.themeMode ?? bootstrapThemeMode)
     useEffect(() => {
@@ -346,6 +347,14 @@ export default function App() {
         }
     }
 
+    async function refreshImagesSession() {
+        const current = currentSettings.current
+        if (!current?.authToken || !current.userId) throw new Error('Sign in again to load your image library.')
+        const session = await refreshHanasandSession(current)
+        await handleAuthenticated(session)
+        return { ...current, authToken: session.token, userId: session.id }
+    }
+
     async function clearSession(deletion: PendingDeletionDetails | null = null) {
         const intent = sessionTransition.begin(sessionIntentVersion, settings, currentSettings.current)
         if (intent === null) throw new Error('Your session changed. Review the current account before logging out.')
@@ -401,32 +410,6 @@ export default function App() {
         } finally {
             if (returningToOwnView.current === controller) { returningToOwnView.current = null; setReturnPending(false) }
         }
-    }
-
-    if (!settings && bootstrapError) {
-        return (
-            <AppRoot backgroundColor={shellPalette.background}>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, backgroundColor: shellPalette.background }}>
-                    <StatusBar style={bootstrapThemeMode === 'light' ? 'dark' : 'light'} />
-                    <Text style={{ color: shellPalette.text, fontSize: 17, fontWeight: '700', textAlign: 'center' }}>Secure local data is unavailable</Text>
-                    <Text style={{ color: shellPalette.textSoft, marginTop: 10, textAlign: 'center' }}>{bootstrapError}</Text>
-                    <Pressable onPress={() => setBootstrapAttempt(value => value + 1)} style={{ marginTop: 20, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 14, backgroundColor: shellPalette.surfaceStrong, borderWidth: 1, borderColor: shellPalette.surfaceBorder }}>
-                        <Text style={{ color: shellPalette.accent, fontWeight: '800' }}>Try again</Text>
-                    </Pressable>
-                </View>
-            </AppRoot>
-        )
-    }
-
-    if (!settings) {
-        return (
-            <AppRoot backgroundColor={shellPalette.background}>
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: shellPalette.background }}>
-                    <StatusBar style={bootstrapThemeMode === 'light' ? 'dark' : 'light'} />
-                    <Text style={{ color: shellPalette.text }}>Loading Hanasand App...</Text>
-                </View>
-            </AppRoot>
-        )
     }
 
     const activePalette = getThemePalette(settings.themeMode)
@@ -552,7 +535,7 @@ export default function App() {
                             <Tab.Screen name='Intelligence'>
                                 {() => <ThreatSearchScreen settings={settings} />}
                             </Tab.Screen>
-                            <Tab.Screen name='Images'>{() => <ImagesScreen settings={settings} />}</Tab.Screen>
+                            <Tab.Screen name='Images'>{() => <ImagesScreen settings={settings} onRefreshSession={refreshImagesSession} />}</Tab.Screen>
                             <Tab.Screen name='Mail'>
                                 {() => <MailScreen settings={settings} />}
                             </Tab.Screen>

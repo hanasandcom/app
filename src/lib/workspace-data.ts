@@ -6,6 +6,10 @@ export function workspaceAccountKey(settings: AppSettings) {
     return `${settings.apiBaseUrl.replace(/\/+$/, '')}/${settings.userId}/${settings.impersonatingUserId || ''}/${(settings as AppSettings & { selectedOrganizationId?: string }).selectedOrganizationId || ''}`
 }
 
+export class WorkspaceRequestError extends Error {
+    constructor(message: string, readonly status: number) { super(message); this.name = 'WorkspaceRequestError' }
+}
+
 async function request(settings: AppSettings, service: 'api' | 'cdn', path: string, init: RequestInit = {}) {
     const base = service === 'cdn' ? settings.cdnBaseUrl : settings.apiBaseUrl
     if (!settings.userId || !settings.authToken || !base) throw new Error('Sign in to load your account.')
@@ -14,6 +18,7 @@ async function request(settings: AppSettings, service: 'api' | 'cdn', path: stri
     const headers = headerRecord(init.headers)
     if (typeof FormData !== 'undefined' && init.body instanceof FormData) deleteHeader(headers, 'Content-Type')
     else setHeader(headers, 'Content-Type', 'application/json')
+    setHeader(headers, 'Accept', 'application/json')
     if (service === 'cdn') {
         // The CDN album and favorite routes use the same session token through cookies.
         setHeader(headers, 'Cookie', `id=${encodeURIComponent(settings.userId)}; access_token=${encodeURIComponent(settings.authToken)}`)
@@ -27,7 +32,7 @@ async function request(settings: AppSettings, service: 'api' | 'cdn', path: stri
         headers,
     })
     const body = await response.json().catch(() => null)
-    if (!response.ok) throw new Error(body?.error || `Request failed (${response.status}). Please retry.`)
+    if (!response.ok) throw new WorkspaceRequestError(body?.error || `Request failed (${response.status}). Please retry.`, response.status)
     if (!body || typeof body !== 'object') throw new Error('The server returned an unexpected response.')
     return body
 }

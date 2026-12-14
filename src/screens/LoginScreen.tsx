@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import * as Crypto from 'expo-crypto'
 import * as WebBrowser from 'expo-web-browser'
+import Svg, { Circle, Path } from 'react-native-svg'
 import { isSupported as arePasskeysSupported } from 'react-native-passkeys'
 import { ArrowRight, X } from 'lucide-react-native'
 import type { AppSettings, HanasandAuthSession } from '../types'
@@ -55,6 +56,7 @@ export function LoginScreen({
     const [signupChallenge, setSignupChallenge] = useState('')
     const [signupCode, setSignupCode] = useState('')
     const [busy, setBusy] = useState(false)
+    const [connecting, setConnecting] = useState(false)
     const [status, setStatus] = useState('')
     const [resetStep, setResetStep] = useState<ResetStep>('idle')
     const [resetCode, setResetCode] = useState('')
@@ -98,20 +100,36 @@ export function LoginScreen({
         setBusy(true)
         setStatus('Signing in')
         try {
-            const session = await loginToHanasand(settings, cleanUsername, password)
+            let session: HanasandAuthSession
+            let attempts = 0
+            while (true) {
+                try {
+                    session = await loginToHanasand(settings, cleanUsername, password)
+                    break
+                } catch (error) {
+                    if (error instanceof PendingDeletionError) {
+                        setConnecting(false)
+                        await onPendingDeletion({
+                            id: error.id,
+                            restoreToken: error.restoreToken,
+                            deletionScheduledAt: error.deletionScheduledAt,
+                        })
+                        return
+                    }
+                    if (!isConnectionFailure(error)) throw error
+                    setConnecting(true)
+                    setStatus('')
+                    await waitForConnectionRetry(Math.min(1000 * 2 ** attempts, 8000))
+                    attempts++
+                }
+            }
+            setConnecting(false)
             setStatus('')
             await onAuthenticated(session)
         } catch (error) {
-            if (error instanceof PendingDeletionError) {
-                await onPendingDeletion({
-                    id: error.id,
-                    restoreToken: error.restoreToken,
-                    deletionScheduledAt: error.deletionScheduledAt,
-                })
-                return
-            }
             setStatus(error instanceof Error ? error.message : 'Login failed.')
         } finally {
+            setConnecting(false)
             setBusy(false)
         }
     }
@@ -296,6 +314,8 @@ export function LoginScreen({
             void submitResetCode(clean)
         }
     }
+
+    if (connecting) return <ConnectingPage theme={theme} />
 
     return (
         <LinearGradient colors={[theme.backgroundRaised, theme.background, theme.backgroundAlt]} locations={[0, 0.58, 1]} style={styles.root}>
@@ -485,6 +505,39 @@ export function LoginScreen({
                     <InlineNotice message={status} tone={statusTone} />
                 </ScrollView>
             </KeyboardAvoidingView>
+        </LinearGradient>
+    )
+}
+
+function isConnectionFailure(error: unknown) {
+    return error instanceof TypeError && /network request failed|failed to fetch|network error|connection (?:lost|failed|unavailable)/i.test(error.message)
+}
+
+function waitForConnectionRetry(delayMs: number) {
+    return new Promise<void>(resolve => setTimeout(resolve, delayMs))
+}
+
+function ConnectingPage({ theme }: { theme: ThemePalette }) {
+    const [level, setLevel] = useState(0)
+    useEffect(() => {
+        const timer = setInterval(() => setLevel(value => (value + 1) % 4), 450)
+        return () => clearInterval(timer)
+    }, [])
+
+    return (
+        <LinearGradient colors={[theme.backgroundRaised, theme.background, theme.backgroundAlt]} locations={[0, 0.58, 1]} style={{ flex: 1 }}>
+            <View accessibilityRole='progressbar' accessibilityLabel='Connecting to Hanasand' accessibilityLiveRegion='polite' style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, gap: 18 }}>
+                <Svg width={76} height={70} viewBox='0 0 76 70' accessibilityLabel='Wi-Fi connection indicator'>
+                    {level >= 3 && <Path d='M9 22 C25 7 51 7 67 22' fill='none' stroke={theme.text} strokeWidth={4} strokeLinecap='round' />}
+                    {level >= 2 && <Path d='M19 34 C30 24 46 24 57 34' fill='none' stroke={theme.text} strokeWidth={4} strokeLinecap='round' />}
+                    {level >= 1 && <Path d='M29 46 C34 41 42 41 47 46' fill='none' stroke={theme.text} strokeWidth={4} strokeLinecap='round' />}
+                    <Circle cx={38} cy={57} r={3.5} fill={theme.accent} />
+                </Svg>
+                <Text style={{ color: theme.text, fontSize: 24, fontWeight: '700' }}>Connecting</Text>
+                <Text style={{ color: theme.textMuted, fontSize: 15, lineHeight: 22, textAlign: 'center' }}>
+                    Waiting for an internet connection. We’ll sign you in automatically when it returns.
+                </Text>
+            </View>
         </LinearGradient>
     )
 }
