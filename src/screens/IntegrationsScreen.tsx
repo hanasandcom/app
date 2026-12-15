@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, AppState, Platform, Text, TextInput, View, type ScrollView, type TextInputProps } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Alert, AppState, Platform, Text, View, type ScrollView, type TextInputProps } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
@@ -107,7 +108,7 @@ function WorkspaceIntegrations({ settings }: { settings: AppSettings }) {
 }
 function Input({ label, ...props }: TextInputProps & { label: string }) {
     const theme = useAppTheme()
-    return <View style={{ gap: 8 }}><Text style={{ color: theme.textMuted, fontSize: 13 }}>{label}</Text><TextInput {...props} accessibilityLabel={label}
+    return <View style={{ gap: 8 }}><Text style={{ color: theme.textMuted, fontSize: 13 }}>{label}</Text><VoiceTextInput {...props} accessibilityLabel={label}
         placeholderTextColor={theme.textSoft} style={{ color: theme.text, backgroundColor: theme.ambientNeutral, borderColor: theme.surfaceBorderSoft, borderWidth: 1, borderRadius: 12, padding: 12, fontSize: 15 }} /></View>
 }
 function message(cause: unknown) { return cause instanceof Error ? cause.message : 'Integrations are unavailable. Refresh to try again.' }

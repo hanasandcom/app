@@ -183,7 +183,7 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
             activeSocket.onerror = () => { if (socket === activeSocket && !closed) reconnect() }
         }
         await connectSocket()
-    })().catch(error => close(error instanceof VmError && !error.uncertain ? error.message : 'Console preparation failed. Review current VM state.'))
+    })().catch(error => close(error instanceof VmError && !error.uncertain ? error.message : 'The console could not be opened. Refresh the VM and try again.'))
     return {
         id: `${nonce}:${++sessionSequence}:${target}`, opened,
         subscribe(listener) { try { listener(state) } catch { close('Console display failed. Reopen manually.'); return () => {} } if (closed) return () => {}; listeners.add(listener); if (queue.length && !flushTimer) flushTimer = setTimeout(flush, 0); return () => { listeners.delete(listener) } },

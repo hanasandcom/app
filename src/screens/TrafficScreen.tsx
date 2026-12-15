@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppState, Text, TextInput, View, type ScrollView } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { AppState, Text, View, type ScrollView } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
 import Svg, { Path } from 'react-native-svg'
 import type { AppSettings } from '../types'
@@ -103,7 +104,7 @@ function message(cause: unknown) { return cause instanceof Error ? cause.message
 function formatDate(value: string) { return new Date(value).toLocaleString() }
 function Input({ label, value, onChangeText }: { label: string; value: string; onChangeText: (value: string) => void }) {
     const theme = useAppTheme()
-    return <View style={{ gap: 6 }}><Text style={{ color: theme.textMuted, fontSize: 13 }}>{label}</Text><TextInput accessibilityLabel={label} value={value} onChangeText={onChangeText} maxLength={200} autoCorrect={false} autoCapitalize='none' style={{ color: theme.text, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.surfaceBorderSoft }} /></View>
+    return <View style={{ gap: 6 }}><Text style={{ color: theme.textMuted, fontSize: 13 }}>{label}</Text><VoiceTextInput accessibilityLabel={label} value={value} onChangeText={onChangeText} maxLength={200} autoCorrect={false} autoCapitalize='none' style={{ color: theme.text, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.surfaceBorderSoft }} /></View>
 }
 function BreakdownRows({ title, entries, unit = 'requests' }: { title: string; entries: TrafficMetric[]; unit?: string }) {
     const theme = useAppTheme(), max = Math.max(1, ...entries.map(value => value.count))

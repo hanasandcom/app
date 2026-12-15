@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppState, Linking, Pressable, Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { AppState, Linking, Pressable, Text, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
 import { Search, X } from 'lucide-react-native'
 import type { AppSettings } from '../types'
@@ -57,7 +58,7 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
         const timeout = setTimeout(() => controller.abort(), 15000)
         setSavedError('')
         void loadSavedThreatSearches(settings, controller.signal).then(rows => { if (active.current && current && !controller.signal.aborted) setSaved(rows) })
-            .catch(() => { if (active.current && current) setSavedError(settings.impersonationToken ? 'Return to your own account to manage saved searches.' : 'Account-saved searches are unavailable. Retry to load them.') })
+            .catch(() => { if (active.current && current) setSavedError(settings.impersonationToken ? 'Return to your own account to manage saved searches.' : 'Saved searches are unavailable. Please try again.') })
             .finally(() => clearTimeout(timeout))
         const interval = setInterval(() => setSavedRevision(revision => revision + 1), 30_000)
         return () => { current = false; controller.abort(); clearTimeout(timeout); clearInterval(interval) }
@@ -108,23 +109,27 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
     const text = { color: theme.textMuted, fontSize: 14, lineHeight: 21 }
     const heading = { color: theme.text, fontSize: 17, fontWeight: '700' as const }
     const row = { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 }
+    const suggestions = ['APT29', 'APT42', 'APT28 · Fancy Bear', 'APT1 · Comment Crew', 'APT41', 'Cozy Bear', 'Fancy Bear', 'Sandworm Team', 'Wizard Spider', 'Lazarus Group']
     const evidence = (url: string | null) => url ? <PillButton small label='Open source' onPress={() => { void Linking.openURL(url).catch(() => setError('Unable to open this source.')) }} /> : null
     return <Screen title='Threat search' refreshing={savedBusy} onRefresh={() => setSavedRevision(revision => revision + 1)}>
         <GlassCard style={{ gap: 12 }}>
             <View style={{ minHeight: 50, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingLeft: 14, paddingRight: 8 }}>
-                <TextInput accessibilityLabel='Threat search query' value={query} onChangeText={value => { cancel(); setQuery(value); setResult(null); setError('') }} onSubmitEditing={() => void search()} placeholder='Actor, domain, CVE or organization' placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} maxLength={200} returnKeyType='search' style={{ flex: 1, minHeight: 48, color: theme.text, paddingVertical: 8 }} />
+                <VoiceTextInput accessibilityLabel='Threat search query' value={query} onChangeText={value => { cancel(); setQuery(value); setResult(null); setError('') }} onSubmitEditing={() => void search()} placeholder='Actor, domain, CVE or organization' placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} maxLength={200} returnKeyType='search' style={{ flex: 1, minHeight: 48, color: theme.text, paddingVertical: 8 }} />
                 {!!query && <Pressable accessibilityRole='button' accessibilityLabel='Clear search' onPress={() => { cancel(!busy); setQuery(''); setResult(null); setError('') }} hitSlop={8} style={{ padding: 5 }}><X size={18} color={theme.textMuted} /></Pressable>}
                 {!!query.trim() && <Pressable accessibilityRole='button' accessibilityLabel='Search threat intelligence' disabled={busy || query.trim().length < 2} onPress={() => void search()} hitSlop={8} style={{ padding: 5, opacity: busy || query.trim().length < 2 ? 0.45 : 1 }}><Search size={19} color={theme.accent} /></Pressable>}
             </View>
             {!!error && <InlineNotice message={error} />}
         </GlassCard>
-        <GlassCard style={{ gap: 10 }}>
+        {saved.length > 0 ? <GlassCard style={{ gap: 10 }}>
             <Text style={heading}>Saved searches</Text>
             {!!savedError && <InlineNotice message={savedError} />}
             <View style={row}>{saved.map(item => <View key={item.query} style={{ gap: 4 }}><PillButton small label={item.query} onPress={() => void search(item.query)} /><PillButton small label={`Remove ${item.query}`} disabled={savedBusy} onPress={() => void changeSaved(item.query, false)} /></View>)}</View>
-            {!saved.length && !savedError && <Text style={text}>Save a search to find it on your account later.</Text>}
             <View style={row}><PillButton small label={savedBusy ? 'Updating…' : 'Save current search'} disabled={savedBusy || !result || busy || !!settings.impersonationToken || !!settings.impersonatingUserId} onPress={() => void changeSaved(result?.query || query, true)} /></View>
-        </GlassCard>
+        </GlassCard> : !result && !query.trim() ? <GlassCard style={{ gap: 10 }}>
+            <Text style={heading}>Suggested searches</Text>
+            <View style={[row, { alignItems: 'stretch' }]}>{suggestions.map(item => <View key={item} style={{ flexGrow: 1, flexBasis: '44%', minWidth: 140 }}><PillButton small label={item} disabled={busy} onPress={() => void search(item.split(' · ')[0])} /></View>)}</View>
+            {!!savedError && <InlineNotice message={savedError} />}
+        </GlassCard> : null}
         {result && <>
             <GlassCard style={{ gap: 10 }}>
                 <Text accessibilityRole='header' style={heading}>{result.query}</Text>
@@ -134,6 +139,7 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
                 {!!result.aliases.length && <Text style={text}>Also known as: {result.aliases.join(', ')}</Text>}
                 {result.candidates.map((candidate, index) => <View key={`${candidate.name}:${index}`} style={{ gap: 6 }}><Text style={heading}>{candidate.name}</Text><Text selectable style={text}>{candidate.description}</Text>{evidence(candidate.url)}</View>)}
                 {result.notes.map((note, index) => <Text selectable key={index} style={text}>{note}</Text>)}
+                {!saved.length && <PillButton small label={savedBusy ? 'Updating…' : 'Save current search'} disabled={savedBusy || busy || !!settings.impersonationToken || !!settings.impersonatingUserId} onPress={() => void changeSaved(result.query, true)} />}
                 {autoRefreshPaused && !['ready', 'unavailable', 'blocked_unsafe_target'].includes(result.status) && <Text style={text}>Automatic refresh is paused. Refresh the result to check again.</Text>}
                 <PillButton small label='Refresh result' disabled={busy} onPress={() => void search(result.query)} />
             </GlassCard>

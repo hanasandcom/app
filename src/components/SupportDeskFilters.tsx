@@ -1,4 +1,5 @@
-import { Text, TextInput, View, type TextInputProps } from 'react-native'
+import { Text, View, type TextInputProps } from 'react-native'
+import { VoiceTextInput } from './VoiceTextInput'
 import { emptyDeskFilters, type DeskFilters } from '../lib/support-desk'
 import { GlassCard, PillButton, SectionTitle } from './ui'
 import { useAppTheme } from '../theme/context'
@@ -7,7 +8,7 @@ export function SupportDeskInput({ label, ...props }: TextInputProps & { label: 
     const theme = useAppTheme()
     return <View style={{ gap: 6 }}>
         <Text style={{ color: theme.textMuted, fontSize: 13 }}>{label}</Text>
-        <TextInput {...props} accessibilityLabel={label} autoCapitalize='none' autoCorrect={false}
+        <VoiceTextInput {...props} accessibilityLabel={label} autoCapitalize='none' autoCorrect={false}
             spellCheck={false} autoComplete='off' placeholderTextColor={theme.textSoft}
             style={{ color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft,
                 borderRadius: 12, padding: 12, minHeight: props.multiline ? 88 : 44 }} />

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Text, View } from 'react-native'
 import type { AppSettings } from '../types'
 import { accountToolKey, loadHostAccess } from '../lib/account-system-tools'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
@@ -40,7 +41,7 @@ function AccountHosts({ settings, onManageSshKeys }: { settings: AppSettings; on
             <PillButton small label={expanded === host.id ? 'Hide SSH access' : 'Review SSH access'} onPress={() => { setExpanded(current => current === host.id ? '' : host.id); setQuery(''); setLimit(30) }} />
             {expanded === host.id && <>
                 <Text style={heading}>Users with SSH keys</Text>
-                <TextInput accessibilityLabel='Find SSH access user' value={query} onChangeText={value => { setQuery(value); setLimit(30) }} placeholder='Name or username' placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} style={{ minHeight: 44, color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 12, paddingHorizontal: 12 }} />
+                <VoiceTextInput accessibilityLabel='Find SSH access user' value={query} onChangeText={value => { setQuery(value); setLimit(30) }} placeholder='Name or username' placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} style={{ minHeight: 44, color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 12, paddingHorizontal: 12 }} />
                 {!users.length && <Text style={text}>{query ? 'No matching users.' : 'No users with recognized SSH keys were reported.'}</Text>}
                 {users.slice(0, limit).map(user => <View key={user.id} style={{ gap: 4 }}><Text style={{ color: theme.text, fontWeight: '600' }}>{user.name} · @{user.username}{user.id === settings.userId ? ' · This account' : ''}</Text><Text style={text}>{user.keyCount === null ? 'Key count not reported' : `${user.keyCount} ${user.keyCount === 1 ? 'key' : 'keys'}`}</Text></View>)}
                 {users.length > limit && <PillButton small label='Show 30 more' onPress={() => setLimit(value => value + 30)} />}

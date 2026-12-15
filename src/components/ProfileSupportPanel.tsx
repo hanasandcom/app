@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Text, TextInput, View, type TextInputProps } from 'react-native'
+import { VoiceTextInput } from './VoiceTextInput'
+import { Alert, Text, View, type TextInputProps } from 'react-native'
 import { randomUUID } from 'expo-crypto'
 import type { AppSettings } from '../types'
 import { canEditCustomerSupportInput, canRefreshCustomerSupport, CustomerSupportReviews } from '../lib/profile-support'
@@ -165,7 +166,7 @@ function date(value: string) { const parsed = new Date(value); return Number.isN
 
 function SupportInput({ label, nativeKey, ...props }: TextInputProps & { label: string; nativeKey: number }) {
     const theme = useAppTheme()
-    return <View style={{ gap: 8 }}><Text style={{ color: theme.textMuted, fontSize: 13 }}>{label}</Text><TextInput key={`support:${nativeKey}`} {...props}
+    return <View style={{ gap: 8 }}><Text style={{ color: theme.textMuted, fontSize: 13 }}>{label}</Text><VoiceTextInput key={`support:${nativeKey}`} {...props}
         accessibilityLabel={label} placeholderTextColor={theme.textSoft}
         style={{ color: theme.text, backgroundColor: theme.ambientNeutral, borderColor: theme.surfaceBorderSoft, borderWidth: 1, borderRadius: 12, padding: 12, fontSize: 15, minHeight: props.multiline ? 88 : 44, textAlignVertical: props.multiline ? 'top' : 'center' }} /></View>
 }

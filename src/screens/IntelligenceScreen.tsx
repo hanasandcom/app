@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Linking, Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Alert, Linking, Text, View } from 'react-native'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
@@ -20,7 +21,7 @@ function Body({ children }: { children: React.ReactNode }) { const theme = useAp
 function Heading({ children }: { children: React.ReactNode }) { const theme = useAppTheme(); return <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>{children}</Text> }
 function Input({ name, value, onChange, placeholder, disabled = false }: { name: string; value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean }) {
     const theme = useAppTheme()
-    return <View style={{ gap: 6 }}><Text style={{ color: theme.textMuted, fontSize: 13, fontWeight: '600' }}>{name}</Text><TextInput accessibilityLabel={name} value={value} editable={!disabled} onChangeText={onChange} placeholder={placeholder} placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} style={{ minHeight: 46, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.surfaceBorderSoft, color: theme.text }} /></View>
+    return <View style={{ gap: 6 }}><Text style={{ color: theme.textMuted, fontSize: 13, fontWeight: '600' }}>{name}</Text><VoiceTextInput accessibilityLabel={name} value={value} editable={!disabled} onChangeText={onChange} placeholder={placeholder} placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} style={{ minHeight: 46, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.surfaceBorderSoft, color: theme.text }} /></View>
 }
 function SourceLink({ url, title }: { url: string | null; title: string }) {
     return url ? <PillButton small label={title} onPress={() => { void Linking.openURL(url).catch(() => Alert.alert('Unable to open reference', 'Try again when a browser is available.')) }} /> : null

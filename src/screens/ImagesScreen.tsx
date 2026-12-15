@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Animated, Dimensions, FlatList, Image, Linking, Modal, PanResponder, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Alert, Animated, Dimensions, FlatList, Image, Linking, Modal, PanResponder, Platform, Pressable, RefreshControl, ScrollView, Text, View, useWindowDimensions } from 'react-native'
 import { ArrowDown, ArrowUp, Search, Upload } from 'lucide-react-native'
 import { File as LocalFile } from 'expo-file-system'
 import * as MediaLibrary from 'expo-media-library'
@@ -8,7 +9,7 @@ import type { ImageReviewAsset, SwipeDecision } from '../types'
 import type { AppSettings } from '../types'
 import { favoriteGalleryFile, loadGalleryAlbums, loadGalleryMetadata, loadGalleryPage, uploadGalleryPhoto, workspaceAccountKey, WorkspaceRequestError, type GalleryAlbum, type GalleryFile, type GalleryFilter } from '../lib/workspace-data'
 import { GalleryAlbumImage, GalleryAlbumsScreen } from './GalleryAlbumsScreen'
-import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
+import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle, useBottomBarScrollReporter } from '../components/ui'
 import { spacing } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
 import { safeAreaTopInset } from '../lib/safe-area'
@@ -24,16 +25,33 @@ function galleryErrorMessage(cause: unknown, fallback: string) {
 
 function galleryGridEntries(files: GalleryFile[], columns: number): GalleryGridEntry[] {
     const groups = new Map<string, { label: string, files: GalleryFile[] }>()
+    const calendarMonth = (value?: string) => {
+        if (!value) return null
+        // CDN timestamps are calendar dates in UTC. Use their written date
+        // components so a local timezone offset cannot move photos into an
+        // adjacent month (for example, late evening on the last day of month).
+        const match = /^(\d{4})-(\d{2})/.exec(value)
+        if (match) {
+            const year = Number(match[1])
+            const month = Number(match[2])
+            if (month >= 1 && month <= 12) return { year, month: month - 1 }
+        }
+        const timestamp = Date.parse(value)
+        if (!Number.isFinite(timestamp)) return null
+        const date = new Date(timestamp)
+        return { year: date.getUTCFullYear(), month: date.getUTCMonth() }
+    }
     const dated = [...files].sort((left, right) => {
         const leftDate = Date.parse(left.photo_taken_at || left.uploaded_at || '')
         const rightDate = Date.parse(right.photo_taken_at || right.uploaded_at || '')
         return (Number.isFinite(rightDate) ? rightDate : 0) - (Number.isFinite(leftDate) ? leftDate : 0)
     })
     for (const file of dated) {
-        const timestamp = Date.parse(file.photo_taken_at || file.uploaded_at || '')
-        const date = Number.isFinite(timestamp) ? new Date(timestamp) : null
-        const key = date ? `${date.getFullYear()}-${date.getMonth()}` : 'undated'
-        const label = date ? new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(date).toLocaleLowerCase() : 'undated'
+        const date = calendarMonth(file.photo_taken_at || file.uploaded_at)
+        const key = date ? `${date.year}-${date.month}` : 'undated'
+        const label = date
+            ? new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(date.year, date.month, 1))).toLocaleLowerCase()
+            : 'undated'
         const group = groups.get(key) || { label, files: [] }
         group.files.push(file)
         groups.set(key, group)
@@ -53,6 +71,7 @@ export function ImagesScreen({ settings, onRefreshSession }: { settings: AppSett
 
 function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, onRefreshSession?: () => Promise<AppSettings> }) {
     const theme = useAppTheme()
+    const reportBottomBarScroll = useBottomBarScrollReporter()
     const insets = useSafeAreaInsets()
     const { width: screenWidth } = useWindowDimensions()
     const [device, setDevice] = useState(false)
@@ -204,9 +223,29 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
         void loadAlbums()
     }} />
     const changeCollection = (collection: 'all' | 'favorites') => changeFilter({ ...filter, favorites: collection === 'favorites', albumId: '' })
-    return <Screen title='Images' scroll={false} showWorkspaceControls={false} contentStyle={{ paddingHorizontal: 0, paddingBottom: 0, gap: 0 }}>
+    return <Screen title='Images' scroll={false} showWorkspaceControls={false} right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+        <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close image search' : 'Search images'} onPress={() => { setSearchOpen(value => !value); if (searchOpen) changeFilter({ ...filter, search: '' }) }} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search color={theme.text} size={19} /></Pressable>
+        <Pressable accessibilityRole='button' accessibilityLabel='Upload photos' onPress={() => setUploadOpen(true)} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Upload color={theme.text} size={19} /></Pressable>
+    </View>} contentStyle={{ paddingHorizontal: 0, paddingBottom: 0, gap: 0 }}>
+        <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.xs, paddingBottom: spacing.sm, gap: spacing.sm }}>
+            {searchOpen && <VoiceTextInput accessibilityLabel='Search images' autoFocus autoCorrect={false} autoCapitalize='none' placeholder='Search photos or places' placeholderTextColor={theme.textSoft} value={filter.search} onChangeText={search => changeFilter({ ...filter, search })} style={{ minHeight: 42, color: theme.text, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, backgroundColor: theme.ambientNeutral }} />}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', gap: 8 }}>
+                {[
+                    { label: 'All', selected: !filter.favorites && !filter.albumId, onPress: () => changeCollection('all') },
+                    { label: 'Favorites', selected: filter.favorites, onPress: () => changeCollection('favorites') },
+                    ...albums.map(album => ({ label: album.name, selected: filter.albumId === album.id, onPress: () => changeFilter({ ...filter, albumId: album.id, favorites: false }) })),
+                ].map(item => <Pressable key={item.label} onPress={item.onPress} style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: 18, backgroundColor: item.selected ? theme.surfaceStrong : 'transparent', borderWidth: 1, borderColor: item.selected ? theme.surfaceBorder : 'transparent' }}><Text numberOfLines={1} style={{ color: item.selected ? theme.text : theme.textMuted, fontSize: 13, fontWeight: item.selected ? '700' : '500' }}>{item.label}</Text></Pressable>)}
+            </ScrollView>
+            {loading && <Text style={{ color: theme.textMuted, fontSize: 12 }}>Updating</Text>}
+            {!!albumError && <><InlineNotice message={`Albums: ${albumError}`} /><PillButton label='Retry albums' small onPress={() => void loadAlbums()} /></>}
+            {!!error && <View style={{ gap: spacing.sm }}><InlineNotice message={error} /><PillButton label='Retry images' small onPress={() => void load(false)} /></View>}
+            {!files.length && !loading && !error && (filter.favorites
+                ? <Text style={{ paddingTop: spacing.md, color: theme.textMuted, fontSize: 13 }}>No favorites yet.</Text>
+                : <View style={{ paddingTop: spacing.xl }}><GlassCard><SectionTitle eyebrow='Library' title='No images found' body={filter.search || filter.albumId ? 'Try another search or library.' : 'Images in your CDN account appear here.'} /></GlassCard></View>)}
+        </View>
         <FlatList ref={listRef} inverted data={gridEntries} keyExtractor={entry => entry.key} style={{ flex: 1 }} onScroll={event => {
             const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
+            reportBottomBarScroll?.(contentOffset.y, true)
             const lineHeight = 24
             const rowHeight = screenWidth / Math.max(1, columns) + 2
             const next = {
@@ -224,24 +263,7 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
         }} scrollEventThrottle={100} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => { void load(false); void loadAlbums() }} tintColor={theme.text} colors={[theme.accent]} />}
         {...pinchResponder.panHandlers}
         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7}
-        contentContainerStyle={{ paddingBottom: 168, rowGap: 0 }}
-        ListHeaderComponent={<View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.xs, paddingBottom: spacing.sm, gap: spacing.sm }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-                {searchOpen && <TextInput accessibilityLabel='Search images' autoFocus autoCorrect={false} autoCapitalize='none' placeholder='Search photos or places' placeholderTextColor={theme.textSoft} value={filter.search} onChangeText={search => changeFilter({ ...filter, search })} style={{ flex: 1, color: theme.text, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, backgroundColor: theme.ambientNeutral }} />}
-                <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close image search' : 'Search images'} onPress={() => { setSearchOpen(value => !value); if (searchOpen) changeFilter({ ...filter, search: '' }) }} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search color={theme.text} size={19} /></Pressable>
-                <Pressable accessibilityRole='button' accessibilityLabel='Upload photos' onPress={() => setUploadOpen(true)} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Upload color={theme.text} size={19} /></Pressable>
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', gap: 8 }}>
-                {[
-                    { label: 'All', selected: !filter.favorites && !filter.albumId, onPress: () => changeCollection('all') },
-                    { label: 'Favorites', selected: filter.favorites, onPress: () => changeCollection('favorites') },
-                    ...albums.map(album => ({ label: album.name, selected: filter.albumId === album.id, onPress: () => changeFilter({ ...filter, albumId: album.id, favorites: false }) })),
-                ].map(item => <Pressable key={item.label} onPress={item.onPress} style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: 18, backgroundColor: item.selected ? theme.surfaceStrong : 'transparent', borderWidth: 1, borderColor: item.selected ? theme.surfaceBorder : 'transparent' }}><Text numberOfLines={1} style={{ color: item.selected ? theme.text : theme.textMuted, fontSize: 13, fontWeight: item.selected ? '700' : '500' }}>{item.label}</Text></Pressable>)}
-            </ScrollView>
-            <Text style={{ color: theme.textMuted, fontSize: 12 }}>{files.length} images{hasMore ? ' loaded' : ''}{loading ? ' · Updating' : ''}</Text>
-            {!!albumError && <><InlineNotice message={`Albums: ${albumError}`} /><PillButton label='Retry albums' small onPress={() => void loadAlbums()} /></>}
-            {!!error && <View style={{ gap: spacing.sm }}><InlineNotice message={error} /><PillButton label='Retry images' small onPress={() => void load(false)} /></View>}
-        </View>}
+        contentContainerStyle={{ paddingTop: insets.bottom + 92 + spacing.lg, paddingBottom: spacing.sm, rowGap: 0 }}
         renderItem={({ item }) => item.month
             ? <Text style={{ color: theme.text, fontSize: 15, fontWeight: '600', paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.sm }}>{item.month}</Text>
             : <View style={{ flexDirection: 'row', gap: 2 }}>{Array.from({ length: columns }, (_, index) => {
@@ -251,11 +273,6 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
                     ? <Pressable key={file.id} accessibilityRole='button' accessibilityLabel={`View ${file.name}`} onPress={() => setPreview(file)} style={{ width: tileWidth, aspectRatio: 1, backgroundColor: theme.ambientNeutral }}><GalleryAlbumImage settings={settings} fileId={file.id} style={{ width: '100%', height: '100%' }} /></Pressable>
                     : null
             })}</View>}
-        ListEmptyComponent={!loading && !error ? filter.favorites
-            ? <Text style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.md, color: theme.textMuted, fontSize: 13 }}>No favorites yet.</Text>
-            : <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.xl }}><GlassCard><SectionTitle eyebrow='Library' title='No images found' body={filter.search || filter.albumId ? 'Try another search or library.' : 'Images in your CDN account appear here.'} /></GlassCard></View>
-            : null}
-        ListFooterComponent={null}
         />
         {(scrollButtons.top || scrollButtons.bottom) && <View pointerEvents='box-none' style={{ position: 'absolute', right: spacing.lg, bottom: insets.bottom + 92, gap: 8 }}>
             {scrollButtons.top && <Pressable accessibilityRole='button' accessibilityLabel='Go to oldest images' disabled={jumpingToOldest} onPress={() => void jumpToOldest()} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 22, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surfaceStrong, opacity: jumpingToOldest ? 0.6 : 1 }}><ArrowUp size={21} color={theme.text} /></Pressable>}

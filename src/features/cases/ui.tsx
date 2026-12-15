@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../../components/VoiceTextInput'
+import { Text, View } from 'react-native'
 import { useAppTheme } from '../../theme/context'
 import { PillButton } from '../../components/ui'
 import { text, type Row } from './model'
@@ -19,7 +20,7 @@ export function CaseInput({ label, value, onChange, ops, host, limit = 5000, mul
     const t = useAppTheme()
     return <View style={{ gap: 5 }}>
         <CaseText>{label}</CaseText>
-        <TextInput
+        <VoiceTextInput
             key={`${label}:${host}`}
             accessibilityLabel={label}
             value={value}

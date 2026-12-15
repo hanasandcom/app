@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import { Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../../components/VoiceTextInput'
+import { Text, View } from 'react-native'
 import { useAppTheme } from '../../theme/context'
 export function AccountText({ children, strong = false }: { children: ReactNode; strong?: boolean }) {
     const theme = useAppTheme()
@@ -10,7 +11,7 @@ export function AccountField({ label, value, onChange, enabled, max, multiline =
     const theme = useAppTheme()
     return <View style={{ gap: 6 }}>
         <AccountText>{label}</AccountText>
-        <TextInput accessibilityLabel={label} value={value} onChangeText={onChange} editable={enabled} maxLength={max} multiline={multiline}
+        <VoiceTextInput accessibilityLabel={label} value={value} onChangeText={onChange} editable={enabled} maxLength={max} multiline={multiline}
             autoCorrect={false} autoCapitalize='none' style={{ color: theme.text, borderColor: theme.surfaceBorder, backgroundColor: theme.surfaceStrong, borderWidth: 1,
                 borderRadius: 10, padding: 12, minHeight: multiline ? 100 : 46, textAlignVertical: multiline ? 'top' : 'center' }} />
     </View>

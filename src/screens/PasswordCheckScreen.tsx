@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Text, View } from 'react-native'
 import type { AppSettings } from '../types'
 import { checkPasswordHash } from '../lib/password-check'
 import { threatAccountKey } from '../lib/threat-search'
@@ -42,7 +43,7 @@ function AccountPasswordCheck({ settings }: { settings: AppSettings }) {
     return <Screen title='Check password'>
         <GlassCard style={{ gap: 12 }}>
             <Text style={text}>Enter a SHA-1 hash, as on the website. Only its first five characters are sent. The full hash stays on this device and is cleared from the input when you check it.</Text>
-            <TextInput accessibilityLabel='SHA-1 hash' value={hash} onChangeText={value => { setHash(value); setError(''); setResult(null) }} placeholder='40-character SHA-1 hash' placeholderTextColor={theme.textSoft} autoCapitalize='characters' autoCorrect={false} spellCheck={false} textContentType='none' autoComplete='off' importantForAutofill='no' maxLength={80} editable={!busy} onSubmitEditing={() => void check()} style={{ minHeight: 48, color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 14 }} />
+            <VoiceTextInput accessibilityLabel='SHA-1 hash' value={hash} onChangeText={value => { setHash(value); setError(''); setResult(null) }} placeholder='40-character SHA-1 hash' placeholderTextColor={theme.textSoft} autoCapitalize='characters' autoCorrect={false} spellCheck={false} textContentType='none' autoComplete='off' importantForAutofill='no' maxLength={80} editable={!busy} onSubmitEditing={() => void check()} style={{ minHeight: 48, color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 14 }} />
             <View style={{ flexDirection: 'row', gap: 10 }}>
                 <PillButton label={busy ? 'Checking…' : 'Check hash'} tone='accent' disabled={busy || !hash.trim()} onPress={() => void check()} />
                 <PillButton label={busy ? 'Cancel' : 'Clear'} onPress={clear} />

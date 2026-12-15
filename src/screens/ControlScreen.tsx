@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Linking, Share, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Alert, Linking, Share, View } from 'react-native'
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { generateSync } from 'otplib'
 import { assignDashboardUserRole, deleteShare as deleteShareRequest, fetchAiModels, fetchDashboardRoles, fetchDashboardUserRoles, fetchDashboardUsers, fetchServerText, fetchShareTree, fetchTopDomains, fetchUserShares, runDesktopAgentCommand, setDashboardUserActive, setShareLock, triggerServerAction, createShare as createShareRequest, unassignDashboardUserRole, updateShare as updateShareRequest } from '../lib/api'
@@ -589,8 +590,8 @@ export function ControlScreen({
                     </View>
                 )}
                 <View style={{ gap: spacing.sm, marginTop: spacing.md }}>
-                    <TextInput value={manualLabel} onChangeText={setManualLabel} placeholder='Authenticator label' placeholderTextColor={theme.textSoft} style={styles.inlineInput} />
-                    <TextInput value={manualSecret} onChangeText={setManualSecret} placeholder='Manual secret' placeholderTextColor={theme.textSoft} style={styles.inlineInput} autoCapitalize='characters' />
+                    <VoiceTextInput value={manualLabel} onChangeText={setManualLabel} placeholder='Authenticator label' placeholderTextColor={theme.textSoft} style={styles.inlineInput} />
+                    <VoiceTextInput value={manualSecret} onChangeText={setManualSecret} placeholder='Manual secret' placeholderTextColor={theme.textSoft} style={styles.inlineInput} autoCapitalize='characters' />
                     <PillButton label={authenticatorBusy ? 'Saving...' : 'Add code manually'} onPress={() => void saveManualCode()} small disabled={!!authenticatorBusy} />
                 </View>
                 <View style={{ gap: spacing.sm, marginTop: spacing.md }}>
@@ -658,8 +659,8 @@ export function ControlScreen({
             {section === 'shares' && <GlassCard>
                 <SectionTitle eyebrow='Shares' title='Create, edit, lock, and inspect shares' />
                 <View style={{ gap: spacing.md, marginTop: spacing.md }}>
-                    <TextInput value={shareName} onChangeText={setShareName} placeholder='Share name' placeholderTextColor={theme.textSoft} style={styles.inlineInput} />
-                    <TextInput value={shareContent} onChangeText={setShareContent} placeholder='Share content' placeholderTextColor={theme.textSoft} multiline style={[styles.inlineInput, { minHeight: 96, paddingTop: 14, textAlignVertical: 'top' }]} />
+                    <VoiceTextInput value={shareName} onChangeText={setShareName} placeholder='Share name' placeholderTextColor={theme.textSoft} style={styles.inlineInput} />
+                    <VoiceTextInput value={shareContent} onChangeText={setShareContent} placeholder='Share content' placeholderTextColor={theme.textSoft} multiline style={[styles.inlineInput, { minHeight: 96, paddingTop: 14, textAlignVertical: 'top' }]} />
                     <View style={{ flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' }}>
                         <PillButton label={loadingShares ? 'Working...' : 'Create share'} onPress={() => void createShare()} tone='accent' disabled={loadingShares || !cdnConfigured} />
                         <PillButton label={loadingShares ? 'Loading...' : 'Load my shares'} onPress={() => void loadShares()} disabled={loadingShares || !cdnConfigured} />
@@ -667,9 +668,9 @@ export function ControlScreen({
                     {!!editingShareId && (
                         <View style={{ gap: spacing.sm }}>
                             <SectionTitle eyebrow='Editing' title={editShareName || editingShareId} body='Save writes back through the same share endpoint the website uses.' />
-                            <TextInput value={editShareName} onChangeText={setEditShareName} placeholder='Share name' placeholderTextColor={theme.textSoft} style={styles.inlineInput} />
-                            <TextInput value={editSharePath} onChangeText={setEditSharePath} placeholder='Path' placeholderTextColor={theme.textSoft} style={styles.inlineInput} autoCapitalize='none' />
-                            <TextInput value={editShareContent} onChangeText={setEditShareContent} placeholder='Content' placeholderTextColor={theme.textSoft} multiline style={[styles.inlineInput, { minHeight: 128, paddingTop: 14, textAlignVertical: 'top' }]} />
+                            <VoiceTextInput value={editShareName} onChangeText={setEditShareName} placeholder='Share name' placeholderTextColor={theme.textSoft} style={styles.inlineInput} />
+                            <VoiceTextInput value={editSharePath} onChangeText={setEditSharePath} placeholder='Path' placeholderTextColor={theme.textSoft} style={styles.inlineInput} autoCapitalize='none' />
+                            <VoiceTextInput value={editShareContent} onChangeText={setEditShareContent} placeholder='Content' placeholderTextColor={theme.textSoft} multiline style={[styles.inlineInput, { minHeight: 128, paddingTop: 14, textAlignVertical: 'top' }]} />
                             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
                                 <PillButton label={shareActionBusy === editingShareId ? 'Saving...' : 'Save edits'} onPress={() => void saveShareEdits()} tone='accent' disabled={shareActionBusy === editingShareId || !cdnConfigured} />
                                 <PillButton label='Cancel edit' onPress={() => setEditingShareId('')} disabled={!!shareActionBusy} />

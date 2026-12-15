@@ -6,6 +6,9 @@ export class VmError extends Error {
 }
 export type VmTransport = (settings: AppSettings, url: string, init: RequestInit) => Promise<Response>
 export type VmRequestOptions = { transport?: VmTransport; timeoutMs?: number }
+const requestFailureMessage = (status: number) => status >= 500
+    ? 'The service ran into a problem while processing your request. Please try again in a moment.'
+    : 'Request failed. Refresh to try again.'
 export const ownAccount = (s: AppSettings) => !!s.userId && !!s.authToken && !s.impersonationToken && !s.impersonatingUserId
 export const vmScope = (s: AppSettings) => JSON.stringify([s.apiBaseUrl, s.userId, s.authToken, s.selectedOrganizationId, s.impersonationToken, s.impersonatingUserId])
 export function vmUrl(s: AppSettings, path: string) {
@@ -22,7 +25,7 @@ export async function vmRequest(s: AppSettings, path: string, method: string, si
     const url = vmUrl(s, path), controller = new AbortController()
     let dispatched = false, rejectAbort: (e: VmError) => void = () => {}
     const cancelled = new Promise<never>((_, reject) => { rejectAbort = reject })
-    const interrupted = () => rejectAbort(new VmError(effect && dispatched ? 'The operation outcome is unknown. Review current state before another attempt.' : 'VM request interrupted.', 0, effect && dispatched))
+    const interrupted = () => rejectAbort(new VmError(effect && dispatched ? 'We could not confirm whether your request completed. Refresh this page before trying again.' : 'VM request interrupted.', 0, effect && dispatched))
     const abort = () => controller.abort()
     controller.signal.addEventListener('abort', interrupted, { once: true })
     if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true })
@@ -43,10 +46,10 @@ export async function vmRequest(s: AppSettings, path: string, method: string, si
         if (content.length > max || utf8Size(content) > max) throw new VmError('VM response exceeded its size limit.', response.status, effect)
         let value: unknown
         try { value = JSON.parse(content) } catch {
-            if (!response.ok) throw new VmError(`VM service returned HTTP ${response.status} without JSON. Check the API address and retry.`, response.status, effect && response.status >= 500)
-            throw new VmError(`VM service returned an unexpected non-JSON response (HTTP ${response.status}). Check the API address and retry.`, response.status, effect)
+            if (!response.ok) throw new VmError(requestFailureMessage(response.status), response.status, effect && response.status >= 500)
+            throw new VmError('The VM service returned an unexpected response. Refresh to try again.', response.status, effect)
         }
-        if (!response.ok) throw new VmError([401, 403].includes(response.status) ? 'VM access could not be verified.' : 'The VM service could not complete this request. Review current state.', response.status, effect && response.status >= 500)
+        if (!response.ok) throw new VmError([401, 403].includes(response.status) ? 'VM access could not be verified.' : requestFailureMessage(response.status), response.status, effect && response.status >= 500)
         return { status: response.status, value }
     }
     const retryRead = method.toUpperCase() === 'GET' && !effect
@@ -62,6 +65,6 @@ export async function vmRequest(s: AppSettings, path: string, method: string, si
         }
     }
     try { return await Promise.race([run(), cancelled]) }
-    catch (error) { if (error instanceof VmError) throw error; throw new VmError(effect && dispatched ? 'The operation outcome is unknown. Review current state before another attempt.' : 'The VM service is unavailable.', 0, effect && dispatched) }
+    catch (error) { if (error instanceof VmError) throw error; throw new VmError(effect && dispatched ? 'We could not confirm whether your request completed. Refresh this page before trying again.' : 'The VM service is unavailable. Refresh to try again.', 0, effect && dispatched) }
     finally { clearTimeout(timer); signal.removeEventListener('abort', abort); controller.signal.removeEventListener('abort', interrupted) }
 }

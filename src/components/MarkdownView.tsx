@@ -6,11 +6,11 @@ import { markdownTree, openMarkdownLink, safeLink } from '../lib/markdown'
 
 export type MarkdownCell = (offset: number | undefined, row: number, column: number) => string | undefined
 
-export function MarkdownView({ source, evaluateCell }: { source: string; evaluateCell?: MarkdownCell }) {
+export function MarkdownView({ source, evaluateCell, fontSize = 15, compact = false }: { source: string; evaluateCell?: MarkdownCell; fontSize?: number; compact?: boolean }) {
     const theme = useAppTheme()
     const tree = markdownTree(source)
     const open = (url: string) => void openMarkdownLink(url, Linking.openURL, () => Alert.alert('Unable to open link', 'Check the address or try again later.'))
-    const Caption = ({ children, muted = false }: { children?: ReactNode; muted?: boolean }) => <Text selectable style={{ color: muted ? theme.textMuted : theme.text, fontSize: 14, lineHeight: 21 }}>{children}</Text>
+    const Caption = ({ children, muted = false }: { children?: ReactNode; muted?: boolean }) => <Text selectable style={{ color: muted ? theme.textMuted : theme.text, fontSize: Math.max(11, fontSize - 1), lineHeight: fontSize * 1.45 }}>{children}</Text>
     const definitions = new Map(tree.children.filter(node => node.type === 'definition').map(node => [node.identifier.toLowerCase(), node.url]))
     function inline(node: PhrasingContent, index: number): ReactNode {
         if (node.type === 'text') return node.value
@@ -60,13 +60,13 @@ export function MarkdownView({ source, evaluateCell }: { source: string; evaluat
             return <Text
                 key={index}
                 selectable
-                style={{ color: theme.text, fontSize: node.type === 'heading' ? Math.max(16, 28 - node.depth * 2) : 15, lineHeight: 24, fontWeight: node.type === 'heading' ? '700' : '400' }}
+                style={{ color: theme.text, fontSize: node.type === 'heading' ? Math.max(fontSize + 2, 28 - node.depth * 2) : fontSize, lineHeight: fontSize * 1.6, fontWeight: node.type === 'heading' ? '700' : '400' }}
             >{node.children.map(inline)}</Text>
         }
         if (node.type === 'code') return <ScrollView horizontal key={index}>
             <Text
                 selectable
-                style={{ color: theme.text, fontFamily: 'Courier', padding: 12, backgroundColor: theme.surfaceStrong }}
+                style={{ color: theme.text, fontFamily: 'Courier', fontSize, lineHeight: fontSize * 1.45, padding: 12, backgroundColor: theme.surfaceStrong }}
             >{node.value}</Text>
         </ScrollView>
         if (node.type === 'blockquote') return <View key={index} style={{ borderLeftWidth: 3, borderLeftColor: theme.accentAlt, paddingLeft: 12, gap: 8 }}>{node.children.map(block)}</View>
@@ -87,5 +87,5 @@ export function MarkdownView({ source, evaluateCell }: { source: string; evaluat
         if (node.type === 'html') return /^<!--/.test(node.value) ? null : <Caption key={index}>{node.value}</Caption>
         return null
     }
-    return <View style={{ gap: 14 }}>{tree.children.map(block)}</View>
+    return <View style={{ gap: compact ? 8 : 14 }}>{tree.children.map(block)}</View>
 }

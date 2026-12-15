@@ -89,7 +89,7 @@ function savedSearchUrl(settings: AppSettings) {
 }
 export async function loadSavedThreatSearches(settings: AppSettings, signal: AbortSignal): Promise<SavedThreatSearch[]> {
     const payload = object(await request(settings, savedSearchUrl(settings), signal))
-    if (!Array.isArray(payload.savedSearches)) throw new Error('Account-saved searches are unavailable. Try again.')
+    if (!Array.isArray(payload.savedSearches)) throw new Error('Saved searches are unavailable. Please try again.')
     return records(payload.savedSearches).flatMap(row => typeof row.query === 'string' ? [{ query: row.query, savedAt: text(row.savedAt) || text(row.saved_at) }] : [])
 }
 export async function changeSavedThreatSearch(settings: AppSettings, query: string, save: boolean, signal: AbortSignal) {

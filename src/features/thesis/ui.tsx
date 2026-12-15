@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import { Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../../components/VoiceTextInput'
+import { Text, View } from 'react-native'
 import { useAppTheme } from '../../theme/context'
 import { thesisInputKey } from './policy'
 
@@ -17,7 +18,7 @@ export function ThesisField({ label, value, onChange, enabled = true, multiline 
 
             <ThesisText muted>{label}</ThesisText>
 
-            <TextInput
+            <VoiceTextInput
 
                 key={thesisInputKey(label, host)}
 

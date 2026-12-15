@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from './VoiceTextInput'
+import { Alert, Text, View } from 'react-native'
 import type { AppSettings } from '../types'
 import type { OrganizationRule, RuleCondition, RuleDraft } from '../lib/organization-rules'
 import { validateRuleConditions } from '../lib/organization-rules'
@@ -25,7 +26,7 @@ export function TuningInput({ label, value, onChange, disabled, multiline = fals
     const theme = useAppTheme()
     return <View style={{ gap: 6 }}>
         <TuningText>{label}</TuningText>
-        <TextInput key={`text:${nativeKey}`} accessibilityLabel={label} value={value} onChangeText={onChange} editable={!disabled} multiline={multiline} maxLength={maxLength}
+        <VoiceTextInput key={`text:${nativeKey}`} accessibilityLabel={label} value={value} onChangeText={onChange} editable={!disabled} multiline={multiline} maxLength={maxLength}
             autoCorrect={false} autoCapitalize='none' autoComplete='off' spellCheck={false}
             style={{ color: theme.text, borderColor: theme.surfaceBorderSoft, borderWidth: 1, borderRadius: 10, padding: 12, minHeight: multiline ? 80 : 44 }} />
     </View>

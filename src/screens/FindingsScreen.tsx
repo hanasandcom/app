@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppState, Text, TextInput, View, type ScrollView } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { AppState, Text, View, type ScrollView } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
@@ -78,7 +79,7 @@ function WorkspaceFindings({ settings, onOpenCase, onOpenActor, onOpenMonitoredA
         </> : <>
             <View style={{ gap: 6 }}>
                 <Text style={meta}>Search loaded findings</Text>
-                <TextInput accessibilityLabel='Search loaded findings' value={query} maxLength={120} onChangeText={value => { setQuery(value); setLocalPage(0) }}
+                <VoiceTextInput accessibilityLabel='Search loaded findings' value={query} maxLength={120} onChangeText={value => { setQuery(value); setLocalPage(0) }}
                     autoCorrect={false} autoCapitalize='none' placeholder='Company, domain, or actor' placeholderTextColor={theme.textSoft}
                     style={{ color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 12, padding: 12 }} />
             </View>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppState, Platform, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native'
+import { VoiceTextInput } from '../../components/VoiceTextInput'
+import { AppState, Platform, StyleSheet, Text, View, type GestureResponderEvent, type TextInput } from 'react-native'
 import { useAppTheme } from '../../theme/context'
 import type { TerminalChannel } from './channel'
 import { CELL_BACKGROUND, type TerminalCell } from './cells'
@@ -29,7 +30,11 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
     const [cellWidth, setCellWidth] = useState(INITIAL_CELL_WIDTH)
     const [bounds, setBounds] = useState({ width: 0, height: 360 })
     const engine = useRef<TerminalEngine | null>(null)
+    const inputRef = useRef<TextInput | null>(null)
+    const keyboardRequested = useRef(false)
+    const preserveKeyboardOnBlur = useRef(false)
     const scrollTouchY = useRef<number | null>(null)
+    const scrollGestureStart = useRef<{ x: number, y: number } | null>(null)
     const scrollRemainder = useRef(0)
     const failure = useRef(onFailure)
     failure.current = onFailure
@@ -82,6 +87,12 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
 
     useEffect(() => { setDraft('') }, [context, visible])
     useEffect(() => {
+        if (!visible || !preserveKeyboardOnBlur.current) return
+        preserveKeyboardOnBlur.current = false
+        keyboardRequested.current = true
+        inputRef.current?.focus()
+    }, [host, visible])
+    useEffect(() => {
         if (!visible) return
         const timer = setInterval(() => setBlink(value => !value), 500)
         return () => clearInterval(timer)
@@ -95,20 +106,35 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
         const instance = engine.current
         return live.visible && live.context === context && live.channel === channel && snapshot && instance?.matches(channel) && instance.owns(snapshot.generation) ? instance : null
     }
-    const renewInput = (clearDraft = true) => {
+    const renewInput = (clearDraft = true, preserveKeyboard = false) => {
         current.current.host = 'retired'
         if (clearDraft) { current.current.draft = ''; setDraft('') }
+        preserveKeyboardOnBlur.current = preserveKeyboard && keyboardRequested.current
         setInputRevision(inputFence.current.retire())
     }
     const editable = () => inputFence.current.permits(inputRevision, current.current.host === host) ? owned() : null
-    const sendDraft = (paste: boolean) => {
+    const sendEnter = () => {
         const instance = editable()
-        if (!instance || !current.current.draft) return
-        const text = current.current.draft
-        const accepted = paste ? instance.paste(text, snapshot!.generation) : instance.send(`${text}\r`, snapshot!.generation)
-        if (accepted && current.current.context === context && current.current.draft === text) {
-            renewInput()
-        }
+        if (!instance || !instance.send('\r', snapshot!.generation)) return
+        renewInput(true, true)
+    }
+    const streamDraft = (text: string) => {
+        const previous = current.current.draft
+        if (text === previous) return
+        let prefix = 0
+        while (prefix < previous.length && prefix < text.length && previous[prefix] === text[prefix]) prefix++
+        let previousEnd = previous.length, textEnd = text.length
+        while (previousEnd > prefix && textEnd > prefix && previous[previousEnd - 1] === text[textEnd - 1]) { previousEnd--; textEnd-- }
+        const removed = previous.slice(prefix, previousEnd)
+        const inserted = text.slice(prefix, textEnd)
+        const instance = editable()
+        if (!instance) { renewInput(); return }
+        const generation = snapshot!.generation
+        const deleted = !removed || instance.send('\x7f'.repeat(Array.from(removed).length), generation)
+        const accepted = deleted && (!inserted || (/[\r\n]/.test(inserted) ? instance.paste(inserted, generation) : instance.send(inserted, generation)))
+        if (!accepted) { renewInput(); return }
+        current.current.draft = text
+        setDraft(text)
     }
     const pointer = (event: GestureResponderEvent, action: 'press' | 'release' | 'move') => {
         const instance = owned()
@@ -120,7 +146,6 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
     return (
         <View style={styles.container}>
             <Text style={{ color: theme.textMuted }}>{snapshot?.state === 'ready' ? 'Connected' : snapshot?.state === 'closed' ? 'Closed' : 'Connecting'}{snapshot?.message ? ` · ${snapshot.message}` : ''}</Text>
-            <Text style={{ color: theme.textMuted, fontSize: 12 }}>Unicode 6 terminal widths. Some emoji and complex scripts may not align. {snapshot?.mouse ? 'Mouse reporting is enabled: touches are sent to the remote program.' : 'Swipe the output to scroll terminal history.'}</Text>
             <Text
                 pointerEvents='none'
                 allowFontScaling={false}
@@ -132,14 +157,18 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
             >MMMMMMMMMM</Text>
             <View
                 key={`viewport:${context}`}
-                accessibilityLabel='Terminal output'
+                accessibilityLabel='Terminal output. Tap to type; swipe to scroll history.'
                 style={styles.viewport}
                 onLayout={event => setBounds({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
                 onStartShouldSetResponder={() => !!owned()}
                 onMoveShouldSetResponder={() => !!owned()}
                 onResponderGrant={event => {
                     if (snapshot?.mouse) pointer(event, 'press')
-                    else { scrollTouchY.current = event.nativeEvent.locationY; scrollRemainder.current = 0 }
+                    else {
+                        scrollTouchY.current = event.nativeEvent.locationY
+                        scrollGestureStart.current = { x: event.nativeEvent.locationX, y: event.nativeEvent.locationY }
+                        scrollRemainder.current = 0
+                    }
                 }}
                 onResponderMove={event => {
                     if (snapshot?.mouse) { pointer(event, 'move'); return }
@@ -153,11 +182,17 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
                 }}
                 onResponderRelease={event => {
                     if (snapshot?.mouse) pointer(event, 'release')
+                    else {
+                        const start = scrollGestureStart.current
+                        if (start && Math.hypot(event.nativeEvent.locationX - start.x, event.nativeEvent.locationY - start.y) < 10) inputRef.current?.focus()
+                    }
                     scrollTouchY.current = null
+                    scrollGestureStart.current = null
                 }}
                 onResponderTerminate={event => {
                     if (snapshot?.mouse) pointer(event, 'release')
                     scrollTouchY.current = null
+                    scrollGestureStart.current = null
                 }}
             >
                 {frame?.lines.map((cells, row) => (
@@ -171,27 +206,28 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
                     snapshot.cursorStyle === 'underline' && { transform: [{ translateY: LINE_HEIGHT - 2 }] },
                 ]} />}
             </View>
-            <Text style={{ color: theme.textMuted, fontSize: 12 }}>{frame ? `${frame.cols} × ${frame.rows} · ${frame.alternate ? 'Alternate screen' : `History ${frame.viewport}/${frame.bottom}`}` : 'No terminal output retained'}</Text>
-            <View key={`composer:${host}:${visible}`} style={styles.composer}>
-                <TextInput
-                    accessibilityLabel='Terminal command line'
-                    value={owned() ? draft : ''}
-                    editable={!!owned()}
-                    autoCapitalize='none'
-                    autoCorrect={false}
-                    spellCheck={false}
-                    maxLength={16000}
-                    placeholder='Type a command'
-                    placeholderTextColor={theme.textMuted}
-                    returnKeyType='send'
-                    style={[styles.input, { color: theme.text, borderColor: theme.surfaceBorder }]}
-                    onChangeText={text => {
-                        if (editable()) { current.current.draft = text; setDraft(text) }
-                    }}
-                    onSubmitEditing={() => sendDraft(false)}
-                    blurOnSubmit={false}
-                />
-            </View>
+            <VoiceTextInput
+                voiceInput={false}
+                key={`keyboard:${host}:${visible}`}
+                ref={inputRef}
+                accessibilityLabel='Terminal keyboard input'
+                value={owned() ? draft : ''}
+                editable={!!owned()}
+                autoCapitalize='none'
+                autoCorrect={false}
+                spellCheck={false}
+                caretHidden
+                selection={{ start: draft.length, end: draft.length }}
+                maxLength={16000}
+                returnKeyType='send'
+                blurOnSubmit={false}
+                onFocus={() => { keyboardRequested.current = true }}
+                onBlur={() => { if (!preserveKeyboardOnBlur.current) keyboardRequested.current = false }}
+                onChangeText={streamDraft}
+                onSubmitEditing={sendEnter}
+                pointerEvents='none'
+                style={styles.keyboardInput}
+            />
         </View>
     )
 }
@@ -214,6 +250,5 @@ const styles = StyleSheet.create({
     viewport: { height: 360, width: '100%', backgroundColor: CELL_BACKGROUND, overflow: 'hidden' },
     measure: { position: 'absolute', opacity: 0, fontFamily: MONOSPACE, fontSize: FONT_SIZE, lineHeight: LINE_HEIGHT, alignSelf: 'flex-start' },
     cursor: { position: 'absolute', borderWidth: 1, borderColor: '#e5e5e5', backgroundColor: '#e5e5e533' },
-    composer: { gap: 0 },
-    input: { borderWidth: 1, borderRadius: 8, padding: 12, fontFamily: MONOSPACE, fontSize: FONT_SIZE, minHeight: 44 },
+    keyboardInput: { position: 'absolute', left: 0, top: 0, width: 1, height: 1, opacity: 0, color: 'transparent' },
 })

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { VoiceTextInput } from '../components/VoiceTextInput'
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import * as Crypto from 'expo-crypto'
@@ -464,7 +465,8 @@ export function LoginScreen({
                                             </View>
                                         ))}
                                     </Pressable>
-                                    <TextInput
+                                    <VoiceTextInput
+                                        voiceInput={false}
                                         ref={codeInputRef}
                                         value={resetCode}
                                         onChangeText={updateResetCode}
@@ -548,7 +550,7 @@ function LoginField({
 }: React.ComponentProps<typeof TextInput> & { style?: object }) {
     const theme = useAppTheme()
     return (
-        <TextInput
+        <VoiceTextInput
             {...props}
             autoCapitalize='none'
             autoCorrect={false}

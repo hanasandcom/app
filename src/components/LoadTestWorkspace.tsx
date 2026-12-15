@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from './VoiceTextInput'
+import { Text, View } from 'react-native'
 import Svg, { Polyline } from 'react-native-svg'
 import { GlassCard, PillButton, SectionTitle } from './ui'
 import { useAppTheme } from '../theme/context'
@@ -15,7 +16,7 @@ function Input({ label, value, onChange, disabled, numeric = false, nativeKey }:
     const theme = useAppTheme()
     return <View style={{ gap: 5 }}>
         <Copy>{label}</Copy>
-        <TextInput key={nativeKey} accessibilityLabel={label} value={value} editable={!disabled} onChangeText={onChange}
+        <VoiceTextInput key={nativeKey} accessibilityLabel={label} value={value} editable={!disabled} onChangeText={onChange}
             maxLength={numeric ? 6 : 2000} autoCapitalize='none' autoCorrect={false} spellCheck={false} autoComplete='off'
             keyboardType={numeric ? 'number-pad' : 'url'} textContentType={numeric ? 'none' : 'URL'}
             style={{ color: theme.text, borderColor: theme.surfaceBorderSoft, borderWidth: 1, borderRadius: 10, padding: 12 }} />

@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { ActivityIndicator, Alert, AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, type TextInput } from 'react-native'
 import { randomUUID } from 'expo-crypto'
+import { useIsFocused } from '@react-navigation/native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { ArrowUp, ChevronDown, Clock3, Pencil, Sparkles } from 'lucide-react-native'
 import type { AiChatMessage, AppSettings, DesktopAgentStatus } from '../types'
 import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
-import { InlineNotice, PillButton, Screen } from '../components/ui'
+import { InlineNotice, PillButton, Screen, useBottomBarScrollReporter } from '../components/ui'
+import { MarkdownView } from '../components/MarkdownView'
 import { createAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem } from '../lib/ai-workspace'
 import { spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
@@ -25,20 +28,23 @@ export function HomeScreen({
     onSaveAiMessages: (messages: AiChatMessage[]) => Promise<void>
 }) {
     const theme = useAppTheme()
+    const reportBottomBarScroll = useBottomBarScrollReporter()
     const styles = useMemo(() => createStyles(theme), [theme])
     const [prompt, setPrompt] = useState('')
     const [busy, setBusy] = useState(false)
     const [membership, setMembership] = useState<AiMembershipState>({ scope: '', status: 'loading' })
-    const [membershipRevision] = useState(0)
+    const [membershipRevision, setMembershipRevision] = useState(0)
     const [selectedAgent, setSelectedAgent] = useState<'hanasand' | 'chatgpt'>('hanasand')
     const [modelMenuOpen, setModelMenuOpen] = useState(false)
     const [promptFocused, setPromptFocused] = useState(false)
+    const [keyboardVisible, setKeyboardVisible] = useState(false)
     const [conversations, setConversations] = useState<AiConversation[]>([])
     const [activeConversationId, setActiveConversationId] = useState('')
     const [workspaceLoading, setWorkspaceLoading] = useState(true)
     const [workspaceError, setWorkspaceError] = useState('')
     const [historyVisible, setHistoryVisible] = useState(false)
-    const [workspaceRevision] = useState(0)
+    const [workspaceRevision, setWorkspaceRevision] = useState(0)
+    const isFocused = useIsFocused()
     const [portalItems, setPortalItems] = useState<PromptPortalItem[]>([])
     const [portalError, setPortalError] = useState('')
     const [portalUncertain, setPortalUncertain] = useState(false)
@@ -66,6 +72,7 @@ export function HomeScreen({
     const pendingMessageSync = useRef(new Map<string, { conversationId: string; message: WorkspaceMessage }>())
     const messageSyncQueue = useRef<Promise<void>>(Promise.resolve())
     const workspaceAccountRef = useRef('')
+    const membershipRequestInFlight = useRef(false)
     const accountScope = aiAccountScope(settings)
     const currentAccountScope = useRef(accountScope)
     currentAccountScope.current = accountScope
@@ -73,6 +80,7 @@ export function HomeScreen({
     const workspaceCurrent = workspaceAccountRef.current === workspaceScope
     const portalScope = aiPortalHistoryScope(accountScope, activeConversationId)
     const membershipStatus = membership.scope === accountScope ? membership.status : 'loading'
+    const aiUnavailable = !!workspaceError || membershipStatus === 'error'
     const canUseChatGpt = membershipStatus === 'member'
     const conversationPersisted = persistedConversationIds.current.has(activeConversationId)
     const contextReady = aiConversationContextReady(accountScope, activeConversationId, conversationPersisted, membership, portalHistory)
@@ -83,18 +91,34 @@ export function HomeScreen({
     const readOnly = activeConversation?.collaboration?.role === 'reviewer'
 
     useEffect(() => { saveAiMessagesRef.current = onSaveAiMessages }, [onSaveAiMessages])
+    useEffect(() => {
+        const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true))
+        const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false))
+        return () => { show.remove(); hide.remove() }
+    }, [])
     useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; runControllerRef.current?.abort() } }, [])
     useEffect(() => { void refreshDesktopStatus(true) }, [settings.desktopAgentBaseUrl])
     useEffect(() => {
         const controller = new AbortController()
-        setMembership({ scope: accountScope, status: 'loading' })
+        membershipRequestInFlight.current = true
+        setMembership(current => current.scope === accountScope && current.status === 'error' ? current : { scope: accountScope, status: 'loading' })
         void isHanasandOrganizationMember(settings, controller.signal).then(value => {
             if (!controller.signal.aborted) setMembership({ scope: accountScope, status: value ? 'member' : 'nonmember' })
         }).catch(cause => {
             if (!controller.signal.aborted) setMembership({ scope: accountScope, status: 'error', error: cause instanceof Error ? cause.message : 'Could not check AI history access.' })
         })
-        return () => controller.abort()
+        return () => { controller.abort(); membershipRequestInFlight.current = false }
     }, [accountScope, membershipRevision])
+
+    useEffect(() => {
+        if (!aiUnavailable) return
+        const timer = setInterval(() => {
+            if (!isFocused || AppState.currentState !== 'active') return
+            if (workspaceError && !workspaceLoading) setWorkspaceRevision(value => value + 1)
+            if (membershipStatus === 'error' && !membershipRequestInFlight.current) setMembershipRevision(value => value + 1)
+        }, 5000)
+        return () => clearInterval(timer)
+    }, [aiUnavailable, accountScope, workspaceScope, workspaceError, workspaceLoading, membershipStatus, isFocused])
 
     useEffect(() => { if (membershipStatus === 'nonmember') setSelectedAgent('hanasand') }, [membershipStatus])
 
@@ -117,9 +141,9 @@ export function HomeScreen({
     useEffect(() => {
         const controller = new AbortController()
         setWorkspaceLoading(true)
-        setWorkspaceError('')
         const account = workspaceScope
         if (workspaceAccountRef.current !== account) {
+            setWorkspaceError('')
             workspaceAccountRef.current = account
             pendingMessageSync.current.clear()
             selectedConversationRef.current = ''
@@ -138,6 +162,7 @@ export function HomeScreen({
             }
             const available = values.filter(item => !item.archivedAt)
             const next = available.length ? values : [newConversation(), ...values]
+            setWorkspaceError('')
             updateConversations(next)
             const preferred = [selectedConversationRef.current, savedId].find(id => next.some(item => item.id === id && !item.archivedAt))
             selectConversation(preferred || next.find(item => !item.archivedAt)!.id, next)
@@ -441,12 +466,11 @@ export function HomeScreen({
     }
 
     return (
-        <Screen title='Hanasand AI' subtitle='' scroll={false} contentStyle={styles.aiScreen} right={<View style={{ flexDirection: 'row', gap: spacing.xs }}><Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => setHistoryVisible(value => !value)} disabled={busy || workspaceLoading} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={19} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={19} color={theme.text} /></Pressable></View>}>
-            <View style={styles.aiRoot}>
-                {!!activeConversation && <Text numberOfLines={1} style={styles.conversationTitle}>{activeConversation.title}</Text>}
+        <Screen title='Hanasand AI' subtitle='' scroll={false} showWorkspaceControls={!aiUnavailable} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={aiUnavailable ? null : <View style={{ flexDirection: 'row', gap: spacing.xs }}><Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => setHistoryVisible(value => !value)} disabled={busy || workspaceLoading} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={19} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={19} color={theme.text} /></Pressable></View>}>
+            <KeyboardAvoidingView style={styles.aiRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+                {aiUnavailable ? <View style={{ minHeight: 250, marginTop: 65, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: spacing.xl }}><Sparkles size={30} color={theme.textSoft} strokeWidth={1.6} /><Text style={{ color: theme.text, fontSize: 17, fontWeight: '700', textAlign: 'center' }}>Hanasand AI is temporarily unavailable.</Text><Text style={{ color: theme.textMuted, fontSize: 14, lineHeight: 21, textAlign: 'center' }}>Trying again automatically…</Text></View> : <>
                 <InlineNotice message={workspaceError} />
-                {membershipStatus === 'error' && <InlineNotice message={`${membership.error || 'AI history access could not be checked.'} Reopen this page to retry.`} />}
-                {!contextReady && membershipStatus !== 'error' && <Text style={styles.emptyChat}>{membershipStatus === 'loading' ? 'Checking AI history access…' : portalHistory.status === 'error' ? 'Conversation history is unavailable. Reopen this page to retry before sending.' : 'Loading complete conversation history…'}</Text>}
+                {!contextReady && <Text style={styles.emptyChat}>{membershipStatus === 'loading' ? 'Checking AI history access…' : portalHistory.status === 'error' ? 'Conversation history is unavailable. Reopen this page to retry before sending.' : 'Loading complete conversation history…'}</Text>}
                 {workspaceLoading && <Text style={styles.emptyChat}>Loading conversations…</Text>}
                 {historyVisible && <ScrollView style={{ maxHeight: 180 }} contentContainerStyle={{ gap: 6 }}>
                     {conversations.filter(item => !item.archivedAt).map(item => <PillButton key={item.id} label={item.title} tone={item.id === activeConversationId ? 'accent' : 'default'} disabled={busy || workspaceLoading} onPress={() => selectConversation(item.id)} />)}
@@ -454,10 +478,6 @@ export function HomeScreen({
                 {readOnly && <Text style={styles.emptyChat}>This shared conversation has reviewer access.</Text>}
                 {canUseChatGpt && (selectedAgent === 'chatgpt' || portalItems.length > 0 || !!portalError) && <>
                     <InlineNotice message={portalError} />
-                    <View style={styles.remoteButtonRow}>
-                        <Text style={[styles.macStatusText, { alignSelf: 'center' }]}>{portalItems.filter(item => item.status === 'queued').length} queued · {portalItems.filter(item => item.status === 'running').length} running</Text>
-                        <PillButton small label={portalRefreshing ? 'Refreshing…' : 'Refresh activity'} disabled={portalRefreshing || busy} onPress={() => setPortalRevision(value => value + 1)} />
-                    </View>
                 </>}
 
                 {!!desktopScreenshotUri && <Pressable
@@ -469,27 +489,6 @@ export function HomeScreen({
                 >
                     <Image source={{ uri: desktopScreenshotUri }} style={styles.macPreview} resizeMode='contain' />
                 </Pressable>}
-
-                <View style={styles.remoteButtonRow}>
-                    <PillButton small label={desktopStatus?.ok ? 'Refresh desktop' : 'Connect desktop'} disabled={!!remoteBusy} onPress={() => void refreshDesktopStatus(true)} />
-                    <Pressable
-                        accessibilityRole='button'
-                        accessibilityLabel='Refresh Mac screen for mouse control'
-                        disabled={remoteBusy === 'screen'}
-                        onPress={() => void refreshDesktopScreenshot()}
-                        style={({ pressed }) => [styles.remoteButton, remoteBusy === 'screen' && styles.disabled, pressed && remoteBusy !== 'screen' && styles.pressed]}
-                    >
-                        <Text style={styles.remoteButtonText}>{remoteBusy === 'screen' ? 'Loading...' : 'Mouse'}</Text>
-                    </Pressable>
-                    <Pressable
-                        accessibilityRole='button'
-                        accessibilityLabel='Show remote keyboard controls'
-                        onPress={showRemoteKeyboard}
-                        style={({ pressed }) => [styles.remoteButton, remoteKeyboardVisible && styles.remoteButtonActive, pressed && styles.pressed]}
-                    >
-                        <Text style={styles.remoteButtonText}>Keyboard</Text>
-                    </Pressable>
-                </View>
 
                 {desktopStatus?.ok && (desktopStatus.screenCaptureAllowed === false || desktopStatus.accessibilityAllowed === false) && (
                     <Pressable
@@ -509,48 +508,21 @@ export function HomeScreen({
                     </Pressable>
                 )}
 
-                {remoteKeyboardVisible && (
-                    <View style={styles.remoteKeyboardPanel}>
-                        <View style={styles.remoteKeyboardPanelHeader}>
-                            <Text style={styles.remoteKeyboardTitle}>Remote keyboard</Text>
-                            <Pressable
-                                accessibilityRole='button'
-                                accessibilityLabel='Hide remote keyboard controls'
-                                onPress={() => setRemoteKeyboardVisible(false)}
-                                style={({ pressed }) => [styles.remoteMiniButton, pressed && styles.pressed]}
-                            >
-                                <Text style={styles.remoteMiniButtonText}>Hide</Text>
-                            </Pressable>
-                        </View>
-                        <View style={styles.remoteKeyboardBar}>
-                            <TextInput
-                                ref={remoteKeyboardInputRef}
-                                value={remoteKeyboardText}
-                                onChangeText={setRemoteKeyboardText}
-                                placeholder='Type on Mac...'
-                                placeholderTextColor={theme.textSoft}
-                                style={styles.remoteKeyboardInput}
-                                autoCapitalize='none'
-                                autoCorrect={false}
-                                returnKeyType='send'
-                                onSubmitEditing={() => void typeRemoteKeyboardText()}
-                            />
-                            <Pressable
-                                accessibilityRole='button'
-                                accessibilityLabel='Type text on Mac'
-                                onPress={() => void typeRemoteKeyboardText()}
-                                style={({ pressed }) => [styles.remoteKeyButton, pressed && styles.pressed]}
-                            >
-                                <Text style={styles.remoteButtonText}>Type</Text>
-                            </Pressable>
-                        </View>
-                    </View>
-                )}
-
-                <ScrollView style={styles.chatScroll} contentContainerStyle={styles.chatContent}>
-                    {latestMessages.length ? latestMessages.map(message => (
+                <FlatList
+                    key={activeConversationId}
+                    style={styles.chatScroll}
+                    contentContainerStyle={styles.chatContent}
+                    data={latestMessages.slice().reverse()}
+                    inverted
+                    onScroll={event => reportBottomBarScroll?.(event.nativeEvent.contentOffset.y, true)}
+                    scrollEventThrottle={100}
+                    initialNumToRender={18}
+                    maxToRenderPerBatch={12}
+                    windowSize={7}
+                    keyboardShouldPersistTaps='handled'
+                    keyExtractor={message => message.id}
+                    renderItem={({ item: message }) => (
                         <View
-                            key={message.id}
                             style={[
                                 styles.chatBubble,
                                 message.role === 'user' ? styles.userBubble : styles.assistantBubble,
@@ -558,7 +530,7 @@ export function HomeScreen({
                             ]}
                         >
                             <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
-                            <Text selectable style={styles.chatText}>{message.content || (message.pending ? 'Thinking...' : '')}</Text>
+                            <MarkdownView source={message.content || (message.pending ? 'Thinking...' : '')} fontSize={13} compact />
                             {message.role === 'assistant' && !!message.durationMs && (
                                 <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
                             )}
@@ -591,10 +563,9 @@ export function HomeScreen({
                                 </View>
                             )}
                         </View>
-                    )) : (
-                        <Text style={styles.emptyChat}>Start a conversation or choose a previous chat.</Text>
                     )}
-                </ScrollView>
+                    ListEmptyComponent={<Text style={styles.emptyChat}>Start a conversation or choose a previous chat.</Text>}
+                />
 
                 {(promptFocused || modelMenuOpen) && (canUseChatGpt || selectedAgent === 'chatgpt') && <View style={{ position: 'relative', alignSelf: 'flex-start' }}>
                     {modelMenuOpen && <View style={{ position: 'absolute', left: 0, bottom: 42, zIndex: 20, minWidth: 160, padding: 5, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
@@ -606,7 +577,7 @@ export function HomeScreen({
                 </View>}
                 <View style={styles.promptShell}>
                     <Sparkles color={theme.textMuted} size={15} strokeWidth={2.1} />
-                    <TextInput
+                    <VoiceTextInput
                         value={prompt}
                         onChangeText={setPrompt}
                         placeholder={selectedAgent === 'chatgpt' ? 'Ask ChatGPT…' : 'Ask Hanasand GPT…'}
@@ -630,7 +601,8 @@ export function HomeScreen({
                         </Pressable>
                     ) : null}
                 </View>
-            </View>
+                </>}
+            </KeyboardAvoidingView>
         </Screen>
     )
 }
@@ -638,6 +610,7 @@ export function HomeScreen({
 function createStyles(theme: ThemePalette) {
     return StyleSheet.create({
         aiScreen: { flex: 1, paddingBottom: 96, gap: 0 },
+        aiScreenKeyboard: { flex: 1, paddingBottom: spacing.sm, gap: 0 },
         aiRoot: { flex: 1, gap: 8 },
         macWindow: {
             minHeight: 44,
@@ -807,7 +780,6 @@ function createStyles(theme: ThemePalette) {
             textTransform: 'uppercase',
             letterSpacing: 1.2,
         },
-        chatText: { color: theme.text, fontSize: 13, lineHeight: 18, fontWeight: '400' },
         detailBox: {
             gap: 4,
             marginTop: 6,

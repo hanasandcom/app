@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Image, Pressable, Share, Text, TextInput, View, type ImageResizeMode, type ImageStyle, type StyleProp } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Alert, Image, Pressable, Share, Text, View, type ImageResizeMode, type ImageStyle, type StyleProp } from 'react-native'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
@@ -114,7 +115,7 @@ function Albums({ settings, onClose, onOpenAlbum }: Props) {
         {(loading || listing) && <Text style={text}>Loading…</Text>}
         {!album && <>
             <GlassCard><Text style={{ color: theme.text, fontSize: 20 }}>Create a private album</Text>
-                <TextInput accessibilityLabel='New album name' placeholder='Album name' placeholderTextColor={theme.textSoft} maxLength={120} value={title} onChangeText={setTitle} style={input} editable={!busy} />
+                <VoiceTextInput accessibilityLabel='New album name' placeholder='Album name' placeholderTextColor={theme.textSoft} maxLength={120} value={title} onChangeText={setTitle} style={input} editable={!busy} />
                 <PillButton label='Create album' tone='accent' disabled={busy || loading || !title.trim()} onPress={() => { void run(async () => {
                     const created = await createGalleryAlbum(settings, title)
                     if (!alive.current) return
@@ -134,7 +135,7 @@ function Albums({ settings, onClose, onOpenAlbum }: Props) {
             <GlassCard>
                 <Text style={{ color: theme.text, fontSize: 24 }}>{album.name}</Text>
                 <Text style={text}>{album.total} items · {album.role} · {album.is_public ? 'Public link enabled' : 'Private'}</Text>
-                {canEdit && <><TextInput accessibilityLabel='Album name' value={title} maxLength={120} onChangeText={setTitle} style={input} editable={!busy} />
+                {canEdit && <><VoiceTextInput accessibilityLabel='Album name' value={title} maxLength={120} onChangeText={setTitle} style={input} editable={!busy} />
                     <PillButton label='Save name' disabled={busy || loading || !title.trim() || title.trim() === album.name} onPress={() => { void run(async () => { await updateGalleryAlbum(settings, album, { name: title }); await refresh(album) }) }} />
                 </>}
                 {canAdd && <PillButton label='Add library photos' tone='accent' disabled={busy || loading} onPress={() => { setSelected([]); setLibrary([]); setLibraryOffset(0); void loadLibrary() }} />}
@@ -169,7 +170,7 @@ function Albums({ settings, onClose, onOpenAlbum }: Props) {
                 <Text style={text}>{album.is_public ? 'Anyone with the public link can view this album.' : 'Only you and invited accounts can view this album.'}</Text>
                 <View style={row}><PillButton label={album.is_public ? 'Share public link' : 'Enable public link'} disabled={busy || loading} onPress={() => confirm('Share album publicly?', 'Anyone with the link can view all items in this album. You can disable the link later.', () => saveSharing(true))} />
                     {album.is_public && <PillButton label='Disable public link' disabled={busy || loading} onPress={() => confirm('Disable public link?', 'The existing public link will stop working. Invited accounts keep their access.', () => saveSharing(false))} />}</View>
-                <TextInput accessibilityLabel='Invite Hanasand account ID' placeholder='Hanasand account ID' placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} value={memberId} onChangeText={setMemberId} maxLength={80} editable={!busy} style={input} />
+                <VoiceTextInput accessibilityLabel='Invite Hanasand account ID' placeholder='Hanasand account ID' placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} value={memberId} onChangeText={setMemberId} maxLength={80} editable={!busy} style={input} />
                 <View style={row}>{(['viewer', 'contributor'] as const).map(value => <PillButton key={value} label={`${role === value ? '✓ ' : ''}${value === 'viewer' ? 'View only' : 'Can add photos'}`} disabled={busy || loading} onPress={() => setRole(value)} />)}</View>
                 <PillButton label='Grant account access' disabled={busy || loading || !memberId.trim()} onPress={() => confirm('Grant album access?', `Account ${memberId.trim()} will ${role === 'viewer' ? 'view this album' : 'view and add photos to this album'}. This also updates access for an existing member.`, async () => { await changeAlbumMember(settings, album, memberId, role); await refresh(album) })} />
                 {(album.members || []).map(member => <View key={member.user_id} style={{ gap: 6 }}><Text style={text}>{member.user_id} · {member.role}</Text><PillButton label={`Remove access for ${member.user_id}`} small disabled={busy || loading} onPress={() => confirm('Remove account access?', `${member.user_id} will lose invited access. A public link, if enabled, still permits viewing.`, async () => { await removeAlbumMember(settings, album, member.user_id); await refresh(album) }, true)} /></View>)}

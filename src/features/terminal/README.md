@@ -21,13 +21,14 @@ scrollback. Passive public parser hooks observe cursor visibility/style and mous
 encoding; they return false so the built-in parser still processes the sequence.
 It never opens OSC links or writes an OSC clipboard request to the device.
 
-Typing stays in a memory-only composer. Send + Enter sends a complete line; Paste
-text respects bracketed-paste mode and removes ESC to prevent an embedded bracket
-terminator. Dedicated keys provide application-mode arrows, control letters,
-Escape, Tab, Backspace, navigation and deletion. Touches report a left mouse button
-when remote mouse tracking is enabled. History controls send wheel reports in
-mouse mode, arrows in alternate-screen mode, and otherwise scroll local history.
-There is no private browser mouse service or WheelEvent shim.
+Typing stays in a memory-only native keyboard host. Tap the terminal output to
+focus it; inserted text and deletions stream to the remote terminal as they are
+typed, so the VM's own terminal echo renders the input. Enter sends carriage
+return. Pasted text respects bracketed-paste mode and removes ESC to prevent an
+embedded bracket terminator. Touches report a left mouse button when remote mouse
+tracking is enabled. History controls send wheel reports in mouse mode, arrows in
+alternate-screen mode, and otherwise scroll local history. There is no private
+browser mouse service or WheelEvent shim.
 
 Output is ordered through one parser write at a time. Limits are 131072 UTF-16
 code units per event, 524288 queued/in-flight units, 8 Mi units per connection,

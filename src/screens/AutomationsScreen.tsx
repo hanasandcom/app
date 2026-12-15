@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, StyleSheet, Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Alert, StyleSheet, Text, View } from 'react-native'
 import { CalendarClock, Play, RefreshCw } from 'lucide-react-native'
 import { createAutomation, deleteAutomation, fetchAutomationDetails, fetchAutomationOverview, runAutomationNow, updateAutomation } from '../lib/api'
 import { automationEditError, automationInitialTab, automationReadCurrent, automationSelection, automationSavePayload, defaultJsonRule, monitoringTypes, newAutomationDraft, toAutomationDraft, validateAutomationDraft } from '../lib/automation-contract'
@@ -373,7 +374,7 @@ function Field({ label, value, onChangeText, multiline = false, keyboardType, di
     return (
         <View style={styles.field}>
             <Text style={styles.label}>{label}</Text>
-            <TextInput
+            <VoiceTextInput
                 editable={!disabled}
                 value={value}
                 onChangeText={onChangeText}

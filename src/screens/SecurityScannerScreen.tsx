@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, AppState, Switch, Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { ActivityIndicator, Alert, AppState, Switch, Text, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
@@ -192,7 +193,7 @@ function ScannerWorkspace({ settings }: { settings: AppSettings }) {
             <GlassCard style={{ gap: 12 }}>
                 <SectionTitle eyebrow='Organization assets' title={`${dashboard.assets.length} ${dashboard.assets.length === 1 ? 'asset' : 'assets'}`} body='Add an owned domain, publish its DNS proof, then queue scans against verified assets.' />
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <TextInput accessibilityLabel='Domain to add' value={hostname} onChangeText={setHostname} autoCapitalize='none' autoCorrect={false} keyboardType='url' placeholder='example.com' placeholderTextColor={theme.textSoft} style={{ flex: 1, minHeight: 44, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 12, color: theme.text, backgroundColor: theme.backgroundRaised }} />
+                    <VoiceTextInput accessibilityLabel='Domain to add' value={hostname} onChangeText={setHostname} autoCapitalize='none' autoCorrect={false} keyboardType='url' placeholder='example.com' placeholderTextColor={theme.textSoft} style={{ flex: 1, minHeight: 44, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 12, color: theme.text, backgroundColor: theme.backgroundRaised }} />
                     <PillButton small label={busy === 'asset' ? 'Adding…' : 'Add domain'} disabled={!hostname.trim() || !!busy} onPress={() => void createAsset()} />
                 </View>
             </GlassCard>

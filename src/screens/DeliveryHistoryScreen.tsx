@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, AppState, Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Alert, AppState, Text, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
@@ -175,7 +176,7 @@ function Input({ label, value, onChangeText }: { label: string; value: string; o
     const theme = useAppTheme()
     return <View style={{ gap: 8 }}>
         <Text style={{ color: theme.textMuted }}>{label}</Text>
-        <TextInput accessibilityLabel={label} value={value} onChangeText={onChangeText} autoCorrect={false} autoCapitalize='none'
+        <VoiceTextInput accessibilityLabel={label} value={value} onChangeText={onChangeText} autoCorrect={false} autoCapitalize='none'
             maxLength={120} style={{ color: theme.text, borderColor: theme.surfaceBorder, borderWidth: 1, borderRadius: 12, padding: 12 }} />
     </View>
 }

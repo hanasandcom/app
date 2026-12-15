@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react'
-import { Alert, ScrollView, Text, TextInput, View, type TextInputProps } from 'react-native'
+import { VoiceTextInput } from './VoiceTextInput'
+import { Alert, ScrollView, Text, View, type TextInputProps } from 'react-native'
 import { GlassCard, PillButton, SectionTitle } from './ui'
 import { useAppTheme } from '../theme/context'
 import { databaseCell, type SqlResult } from '../lib/database-operations'
 
 export function DatabaseInput({ label, ...props }: TextInputProps & { label: string }) {
     const theme = useAppTheme()
-    return <View style={{ gap: 6 }}><Text style={{ color: theme.textMuted }}>{label}</Text><TextInput {...props} accessibilityLabel={label} autoCorrect={false} autoCapitalize='none' spellCheck={false} autoComplete='off' placeholderTextColor={theme.textSoft} style={{ color: theme.text, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.ambientNeutral }} /></View>
+    return <View style={{ gap: 6 }}><Text style={{ color: theme.textMuted }}>{label}</Text><VoiceTextInput {...props} accessibilityLabel={label} autoCorrect={false} autoCapitalize='none' spellCheck={false} autoComplete='off' placeholderTextColor={theme.textSoft} style={{ color: theme.text, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.ambientNeutral }} /></View>
 }
 export function DatabaseRows({ rows, fields }: { rows: Record<string, unknown>[]; fields: string[] }) {
     const theme = useAppTheme()

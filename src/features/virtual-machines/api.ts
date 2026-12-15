@@ -7,7 +7,7 @@ export type PlatformAccess = { canRead: boolean; canEdit: boolean }
 type Result = Awaited<ReturnType<typeof vmRequest>>
 function receipt<T>(response: Result, status: number, parse: (value: unknown) => T): T {
     try { if (response.status !== status) throw new Error(); return parse(response.value) }
-    catch { throw new VmError('The operation receipt could not be verified. Review current state before another attempt.', response.status, true) }
+    catch { throw new VmError('We could not confirm whether your request completed. Refresh this page before trying again.', response.status, true) }
 }
 function sameVm(value: unknown, target: string, settings?: AppSettings) { const vm = settings ? workspaceVm(settings, value) : parseVm(value); if (vm.name.toLowerCase() !== name(target).toLowerCase()) throw new VmError('The response belongs to a different VM.'); return vm }
 function workspaceVm(s: AppSettings, value: unknown) {

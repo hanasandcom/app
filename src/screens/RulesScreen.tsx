@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Switch, Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Alert, Switch, Text, View } from 'react-native'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
@@ -134,7 +135,7 @@ function RulesWorkspace({ settings, category }: { settings: AppSettings, categor
         finally { if (current(request)) setLoading(false) }
     }
     function field(label: string, value: string, onChange: (value: string) => void, maxLength: number, multiline = false) {
-        return <View style={{ gap: 6 }}><Text style={text}>{label}</Text><TextInput accessibilityLabel={label} style={[input, multiline && { minHeight: 90, textAlignVertical: 'top' }]} value={value} onChangeText={onChange} maxLength={maxLength} multiline={multiline} editable={editable && !busy && !loading && !conflict} autoCorrect={false} autoCapitalize='none' /></View>
+        return <View style={{ gap: 6 }}><Text style={text}>{label}</Text><VoiceTextInput accessibilityLabel={label} style={[input, multiline && { minHeight: 90, textAlignVertical: 'top' }]} value={value} onChangeText={onChange} maxLength={maxLength} multiline={multiline} editable={editable && !busy && !loading && !conflict} autoCorrect={false} autoCapitalize='none' /></View>
     }
     return <Screen title='Rules' subtitle={`${categoryName[category]}${context ? ` · ${context.organization.name}` : ''}`}>
         {!!error && <InlineNotice title={conflict ? 'Rule changed remotely' : 'Rules unavailable'} message={error} />}
@@ -147,7 +148,7 @@ function RulesWorkspace({ settings, category }: { settings: AppSettings, categor
             {context && <>
                 {category === 'analysis' && context.canManage && !context.canManageRetention && <Text style={text}>Creating Analyze rules also requires active Hanasand owner or editor access for log retention.</Text>}
                 {!context.canManage && <Text style={text}>You can read these rules. An organization owner, admin, or editor can change them.</Text>}
-                <TextInput accessibilityLabel='Search rules' autoCorrect={false} autoCapitalize='none' placeholder='Search name, ID, or description' placeholderTextColor={theme.textSoft} value={query} onChangeText={value => { setQuery(value); setPage(0) }} style={input} />
+                <VoiceTextInput accessibilityLabel='Search rules' autoCorrect={false} autoCapitalize='none' placeholder='Search name, ID, or description' placeholderTextColor={theme.textSoft} value={query} onChangeText={value => { setQuery(value); setPage(0) }} style={input} />
                 <Text style={text}>{filtered.length} rules</Text>
                 {!filtered.length && <Text style={text}>No rules match this view.</Text>}
                 {visible.map(item => <GlassCard key={item.id}><Text style={heading}>{item.name}</Text><Text style={text}>{item.explanation}</Text><Text style={text}>{item.enabled ? 'Enabled' : 'Disabled'} · {item.severity} · {item.source || 'Unknown source'} · {item.hitCount == null ? 'Hits unavailable' : `${item.hitCount} hits`}</Text><PillButton label={`Open ${item.name}`} disabled={loading || busy} onPress={() => { setNotice(''); void open(item.id) }} /></GlassCard>)}
@@ -165,7 +166,7 @@ function RulesWorkspace({ settings, category }: { settings: AppSettings, categor
                 {!detail && <View style={row}>{(['match', 'analyze', 'detect'] as const).map(value => <PillButton key={value} small label={value} disabled={!editable || busy || loading || value === 'analyze' && !context.canManageRetention} onPress={() => definition({ ...draft.definition, stage: value, action: 'keep' })} />)}</View>}
                 {!isBuiltin && draft.definition.stage === 'analyze' && <View style={row}>{['keep', 'drop'].map(action => <PillButton key={action} label={action === 'keep' ? 'Store events' : 'Drop eligible events'} disabled={!editable || busy || loading || conflict} onPress={() => definition({ ...draft.definition, action })} />)}
                     {draft.definition.action === 'keep' && <PillButton label={`Store scope: ${draft.definition.storeScope || 'all'}`} disabled={!detail || !editable || busy || loading || conflict} onPress={() => definition({ ...draft.definition, storeScope: draft.definition.storeScope === 'custom_drop' ? 'all' : 'custom_drop' })} />}</View>}
-                {isBuiltin ? <><Text style={text}>Complete detection definition</Text><Text style={text}>Edit the full definition. Unchanged selectors, parameters, and protection settings are included when saving.</Text><TextInput accessibilityLabel='Complete rule definition JSON' value={definitionJson} onChangeText={value => { setDefinitionJson(value); setPreview(null); setPreviewWindow(null) }} multiline autoCorrect={false} autoCapitalize='none' maxLength={100000} editable={editable && !busy && !loading && !conflict} style={[input, { minHeight: 260, fontFamily: 'monospace', textAlignVertical: 'top' }]} /></>
+                {isBuiltin ? <><Text style={text}>Complete detection definition</Text><Text style={text}>Edit the full definition. Unchanged selectors, parameters, and protection settings are included when saving.</Text><VoiceTextInput accessibilityLabel='Complete rule definition JSON' value={definitionJson} onChangeText={value => { setDefinitionJson(value); setPreview(null); setPreviewWindow(null) }} multiline autoCorrect={false} autoCapitalize='none' maxLength={100000} editable={editable && !busy && !loading && !conflict} style={[input, { minHeight: 260, fontFamily: 'monospace', textAlignVertical: 'top' }]} /></>
                     : <><Text style={heading}>All conditions must match</Text>{(draft.definition.conditions || []).map((condition, index) => <View key={index} style={{ gap: 8, paddingVertical: 10 }}>
                         {field(`Condition ${index + 1} field`, condition.path, path => definition({ ...draft.definition, conditions: draft.definition.conditions?.map((item, i) => i === index ? { ...item, path } : item) }), 80)}
                         <View style={row}>{(['equals', 'contains', 'regex'] as const).map(operator => <PillButton key={operator} label={`${condition.operator === operator ? '✓ ' : ''}${operator}`} small disabled={!editable || busy || loading || conflict} onPress={() => definition({ ...draft.definition, conditions: draft.definition.conditions?.map((item, i) => i === index ? { ...item, operator } : item) })} />)}</View>

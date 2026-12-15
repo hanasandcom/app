@@ -1,16 +1,18 @@
 import { caseWebsitePath, monitoringCaseInWorkspace, monitoredActorsWebsitePath, websitePageUrl, type WebsiteCaseRef } from './lib/workspace-links'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef } from '@react-navigation/native'
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
+import { BottomTabBar, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
-import { Alert, AppState, Platform, Pressable, Text, View } from 'react-native'
+import { Alert, Animated, AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native'
+import { BlurView } from 'expo-blur'
 import * as WebBrowser from 'expo-web-browser'
 import { StatusBar } from 'expo-status-bar'
 import * as SystemUI from 'expo-system-ui'
 import { AlarmClockCheck, Bot, Brain, Compass, Images, Mail, Menu, ScanLine, Server, StickyNote, UserRound } from 'lucide-react-native'
 import type { AiChatMessage, AppSettings, RootTabParamList } from './types'
 import { SettingsDrawer } from './components/SettingsDrawer'
+import { VoiceInputProvider } from './components/VoiceTextInput'
 import { WorkspacePicker } from './components/WorkspacePicker'
 import { SettingsDrawerProvider } from './components/ui'
 import { HomeScreen } from './screens/HomeScreen'
@@ -31,7 +33,7 @@ import { NativeToolsScreen } from './screens/NativeToolsScreen'
 import { VirtualMachinesScreen } from './screens/VirtualMachinesScreen'
 import { nativeToolForPath } from './lib/native-tool-navigation'
 import { organizationSectionForPath } from './lib/organization-navigation'
-import { fetchOrganizationsWithRetry, type Organization } from './lib/profile-api'
+import { fetchOrganizationsWithRetry, logOutCurrentAccountSession, type Organization } from './lib/profile-api'
 import type { SiteNavigationItem } from './data/site-navigation'
 import { defaultSettings, loadAiChat, loadSettings, loadStoredThemeMode, saveAiChat, saveSettings, saveThemePreference, settingsWriteRevision } from './lib/storage'
 import { getThemePalette, type ThemeMode } from './theme/tokens'
@@ -43,7 +45,7 @@ import { caseId as monitoringCaseId } from './features/cases/model'
 const Tab = createBottomTabNavigator<RootTabParamList>()
 const primaryTabRoutes: Array<keyof RootTabParamList> = ['Intelligence', 'Images', 'Mail', 'VirtualMachines', 'Home', 'Explore']
 function AppRoot({ children, backgroundColor }: { children: ReactNode; backgroundColor: string }) {
-    return <GestureHandlerRootView style={{ flex: 1, backgroundColor }}><SafeAreaProvider>{children}</SafeAreaProvider></GestureHandlerRootView>
+    return <GestureHandlerRootView style={{ flex: 1, backgroundColor }}><SafeAreaProvider><VoiceInputProvider>{children}</VoiceInputProvider></SafeAreaProvider></GestureHandlerRootView>
 }
 type PendingDeletionDetails = { id: string; restoreToken: string; deletionScheduledAt: string }
 
@@ -84,6 +86,9 @@ export default function App() {
     const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([])
     const [settingsOpen, setSettingsOpen] = useState(false)
     const [workspaceOpen, setWorkspaceOpen] = useState(false)
+    const [tabBarCollapsed, setTabBarCollapsed] = useState(false)
+    const previousScrollOffset = useRef<number | null>(null)
+    const tabBarMotion = useRef(new Animated.Value(0)).current
     const [organizations, setOrganizations] = useState<Organization[]>([])
     const [organizationError, setOrganizationError] = useState('')
     const [organizationRevision, setOrganizationRevision] = useState(0)
@@ -414,6 +419,25 @@ export default function App() {
 
     const activePalette = getThemePalette(settings.themeMode)
 
+    useEffect(() => {
+        Animated.spring(tabBarMotion, {
+            toValue: tabBarCollapsed ? 1 : 0,
+            stiffness: 230,
+            damping: 24,
+            mass: 0.85,
+            useNativeDriver: true,
+        }).start()
+    }, [tabBarCollapsed, tabBarMotion])
+
+    function reportContentScroll(offsetY: number, inverted = false) {
+        const previous = previousScrollOffset.current
+        previousScrollOffset.current = offsetY
+        if (previous === null) return
+        const delta = (offsetY - previous) * (inverted ? -1 : 1)
+        if (delta > 7) setTabBarCollapsed(true)
+        else if (delta < -7 || (!inverted && offsetY <= 12)) setTabBarCollapsed(false)
+    }
+
     if (!settings.authToken || !settings.userId) {
         if (pendingDeletion) {
             return (
@@ -462,9 +486,10 @@ export default function App() {
         <AppRoot backgroundColor={activePalette.background}>
             <StatusBar style={settings.themeMode === 'light' ? 'dark' : 'light'} />
             <AppThemeProvider mode={settings.themeMode}>
-                <SettingsDrawerProvider openSettings={() => setSettingsOpen(true)} openWorkspace={() => setWorkspaceOpen(true)} workspaceName={activeOrganization?.name || 'Personal'}>
+                <SettingsDrawerProvider openSettings={() => setSettingsOpen(true)} openWorkspace={() => setWorkspaceOpen(true)} workspaceName={activeOrganization?.name || 'Personal'} onContentScroll={reportContentScroll}>
                     <NavigationContainer
                         ref={navigation}
+                        onStateChange={() => { previousScrollOffset.current = null; setTabBarCollapsed(false) }}
                         linking={{
                             prefixes: ['hanasand://'],
                             config: {
@@ -498,6 +523,27 @@ export default function App() {
                     >
                         <Tab.Navigator
                             initialRouteName='Intelligence'
+                            tabBar={props => {
+                                const barOpacity = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [1, 0] })
+                                const bubbleOpacity = tabBarMotion.interpolate({ inputRange: [0, 0.7, 1], outputRange: [0, 0, 1] })
+                                const barTranslateY = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [0, 54] })
+                                const bubbleScale = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [0.65, 1] })
+                                const bubbleTranslateY = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [18, 0] })
+                                return (
+                                    <View pointerEvents='box-none' style={StyleSheet.absoluteFill}>
+                                        <Animated.View pointerEvents={tabBarCollapsed ? 'none' : 'auto'} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, opacity: barOpacity, transform: [{ translateY: barTranslateY }, { scale: tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [1, 0.94] }) }] }}>
+                                            <BottomTabBar {...props} />
+                                        </Animated.View>
+                                        <Animated.View pointerEvents={tabBarCollapsed ? 'auto' : 'none'} style={{ position: 'absolute', left: 14, bottom: Platform.OS === 'ios' ? 20 : 18, opacity: bubbleOpacity, transform: [{ translateY: bubbleTranslateY }, { scale: bubbleScale }] }}>
+                                            <Pressable accessibilityRole='button' accessibilityLabel='Show navigation' onPress={() => setTabBarCollapsed(false)} style={{ width: 54, height: 54, borderRadius: 27, overflow: 'hidden', borderWidth: 1, borderColor: activePalette.surfaceBorder }}>
+                                                <BlurView intensity={82} tint={settings.themeMode === 'light' ? 'light' : 'dark'} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: settings.themeMode === 'light' ? 'rgba(246,246,242,0.72)' : 'rgba(18,18,17,0.68)' }}>
+                                                    <Menu color={activePalette.text} size={21} strokeWidth={2.1} />
+                                                </BlurView>
+                                            </Pressable>
+                                        </Animated.View>
+                                    </View>
+                                )
+                            }}
                             screenOptions={({ route }) => ({
                                 headerShown: false,
                                 tabBarShowLabel: true,
@@ -506,19 +552,20 @@ export default function App() {
                                 tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
                                 tabBarStyle: {
                                     position: 'absolute',
-                                    bottom: 0,
-                                    left: 0,
-                                    right: 0,
-                                    height: Platform.OS === 'ios' ? 92 : 78,
-                                    paddingBottom: Platform.OS === 'ios' ? 28 : 12,
-                                    paddingTop: 10,
+                                    bottom: Platform.OS === 'ios' ? 20 : 18,
+                                    left: 12,
+                                    right: 12,
+                                    height: Platform.OS === 'ios' ? 76 : 68,
+                                    paddingBottom: Platform.OS === 'ios' ? 10 : 6,
+                                    paddingTop: 8,
                                     borderTopWidth: 0,
-                                    borderTopLeftRadius: 28,
-                                    borderTopRightRadius: 28,
-                                    backgroundColor: activePalette.backgroundAlt,
+                                    borderRadius: 30,
+                                    backgroundColor: settings.themeMode === 'light' ? 'rgba(246,246,242,0.72)' : 'rgba(18,18,17,0.68)',
                                     borderWidth: 1,
                                     borderColor: activePalette.surfaceBorder,
+                                    overflow: 'hidden',
                                 },
+                                tabBarBackground: () => <BlurView intensity={72} tint={settings.themeMode === 'light' ? 'light' : 'dark'} style={StyleSheet.absoluteFill} />,
                                 tabBarActiveTintColor: activePalette.text,
                                 tabBarInactiveTintColor: activePalette.textSoft,
                                 tabBarItemStyle: {
@@ -599,11 +646,16 @@ export default function App() {
                         open={settingsOpen}
                         settings={settings}
                         onClose={() => setSettingsOpen(false)}
-                        onSave={async (next) => {
-                            await handleSaveSettings(next)
-                            setSettingsOpen(false)
-                        }}
+                        onSave={handleSaveSettings}
                         onThemeChange={handleThemeChange}
+                        onOpenAccount={section => {
+                            setSettingsOpen(false)
+                            navigation.navigate('Profile', { section })
+                        }}
+                        onLogout={async () => {
+                            const result = await logOutCurrentAccountSession(settings, clearSession)
+                            if (!result.serverRevoked) Alert.alert('Signed out on this device', 'Server sign-out could not be confirmed. Your server session may still be active. Sign in again to review Sessions.')
+                        }}
                     />
                 </SettingsDrawerProvider>
             </AppThemeProvider>

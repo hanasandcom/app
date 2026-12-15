@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ActionSheetIOS, Alert, BackHandler, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { ActionSheetIOS, Alert, BackHandler, Platform, Pressable, StyleSheet, Text, View } from 'react-native'
 import { ChevronDown, Mail, Paperclip, Search } from 'lucide-react-native'
 import * as Sharing from 'expo-sharing'
 import type { AppSettings } from '../types'
@@ -102,6 +103,12 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     }, [settings.userId, settings.impersonationToken])
 
     useEffect(() => { void refresh() }, [scope.mailboxUser, scope.mailboxId, activeQuery, settings.authToken, settings.userId, settings.impersonationToken])
+
+    useEffect(() => {
+        if (!error || view !== 'list' || !authenticated || busy) return
+        const timer = setTimeout(() => { if (!busyRef.current) void refresh() }, 5000)
+        return () => clearTimeout(timer)
+    }, [error, view, authenticated, busy, scope.mailboxUser, scope.mailboxId, activeQuery])
 
     useEffect(() => {
         const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -350,7 +357,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         setShowFolders(false)
     }
     const selectedFolder = overview?.mailboxes.find(item => item.id === overview.selectedMailboxId)
-    const field = (name: keyof Omit<MailDraft, 'mailboxUser' | 'attachments'>, placeholder: string, multiline = false) => <TextInput accessibilityLabel={placeholder} value={draft[name]} onChangeText={value => { setComposer(current => editMailComposer(current, { [name]: value })) }} editable={!busy} placeholder={placeholder} placeholderTextColor={theme.textSoft} autoCapitalize={['to', 'cc', 'bcc'].includes(name) ? 'none' : 'sentences'} autoCorrect={!['to', 'cc', 'bcc'].includes(name)} multiline={multiline} style={[styles.input, multiline && { minHeight: 240, paddingTop: 14, textAlignVertical: 'top' }]} />
+    const field = (name: keyof Omit<MailDraft, 'mailboxUser' | 'attachments'>, placeholder: string, multiline = false) => <VoiceTextInput accessibilityLabel={placeholder} value={draft[name]} onChangeText={value => { setComposer(current => editMailComposer(current, { [name]: value })) }} editable={!busy} placeholder={placeholder} placeholderTextColor={theme.textSoft} autoCapitalize={['to', 'cc', 'bcc'].includes(name) ? 'none' : 'sentences'} autoCorrect={!['to', 'cc', 'bcc'].includes(name)} multiline={multiline} style={[styles.input, multiline && { minHeight: 240, paddingTop: 14, textAlignVertical: 'top' }]} />
 
     return (
         <Screen key={view} appearance='quiet' compactHeader={view === 'list'} contentStyle={view === 'list' ? { gap: spacing.sm } : undefined} title={view === 'compose' ? 'New message' : view === 'message' ? 'Message' : (selectedFolder?.name || 'Inbox')} subtitle={view === 'list' ? overview?.mailboxAddress : undefined} left={view !== 'list' ? <PillButton label='Back' small onPress={closeView} disabled={busy} /> : undefined} right={view === 'list' ? <View style={styles.headerActions}>
@@ -379,7 +386,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                 <View style={styles.mailControls}>
                     {searchOpen && <View style={styles.searchField}>
                         <Search color={theme.textMuted} size={19} />
-                        <TextInput accessibilityLabel='Search this folder' value={query} onChangeText={setQuery} onSubmitEditing={() => applySearch(query.trim())} placeholder='Search mail' placeholderTextColor={theme.textSoft} style={styles.searchInput} returnKeyType='search' editable={!busy} />
+                        <VoiceTextInput accessibilityLabel='Search this folder' value={query} onChangeText={setQuery} onSubmitEditing={() => applySearch(query.trim())} placeholder='Search mail' placeholderTextColor={theme.textSoft} style={styles.searchInput} returnKeyType='search' editable={!busy} />
                         {!!query.trim() && <Pressable accessibilityRole='button' accessibilityLabel='Search mail' onPress={() => applySearch(query.trim())} disabled={loading || !overview}><Text style={styles.searchAction}>Search</Text></Pressable>}
                         {!!query && <Pressable accessibilityRole='button' accessibilityLabel='Clear search' onPress={() => { setQuery(''); applySearch('') }} hitSlop={10}><Text style={styles.clearSearch}>×</Text></Pressable>}
                     </View>}
@@ -403,7 +410,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                             {!!box.unreadEmails && <Text style={styles.folderUnread}>{box.unreadEmails}</Text>}
                         </Pressable>)}
                         <View style={styles.newFolderRow}>
-                            <TextInput accessibilityLabel='New folder name' value={folderName} onChangeText={setFolderName} placeholder='New folder name' placeholderTextColor={theme.textSoft} style={[styles.input, { flex: 1 }]} editable={!busy} />
+                            <VoiceTextInput accessibilityLabel='New folder name' value={folderName} onChangeText={setFolderName} placeholder='New folder name' placeholderTextColor={theme.textSoft} style={[styles.input, { flex: 1 }]} editable={!busy} />
                             <PillButton label='Add' small disabled={busy || !folderName.trim()} onPress={() => {
                                 if (!overview || busyRef.current) return
                                 busyRef.current = true; setBusy(true)
@@ -416,8 +423,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                     {!messages.length && <View style={styles.emptyState}>
                         <Mail color={theme.textSoft} size={30} strokeWidth={1.6} />
                         <Text style={styles.emptyTitle}>{loading ? 'Loading mail…' : error ? 'Mail is temporarily unavailable' : activeQuery ? 'No matching messages' : 'You’re all caught up'}</Text>
-                        <Text style={styles.muted}>{loading ? 'Your messages will appear here.' : error ? 'Refresh to try loading this mailbox again.' : activeQuery ? 'Try another search or clear the search field.' : 'New messages in this mailbox will appear here.'}</Text>
-                        {!!error && <PillButton label={loading ? 'Retrying…' : 'Retry'} small disabled={loading || busy} onPress={() => void refresh()} />}
+                        <Text style={styles.muted}>{loading ? 'Your messages will appear here.' : error ? 'Trying again automatically…' : activeQuery ? 'Try another search or clear the search field.' : 'New messages in this mailbox will appear here.'}</Text>
                     </View>}
                     {messages.map(message => <Pressable key={message.id} accessibilityRole='button' accessibilityLabel={`${message.isRead ? '' : 'Unread. '}${senderName(message)}. ${message.subject || 'No subject'}. ${mailExcerpt(message.preview)}`} accessibilityHint='Tap to open. Touch and hold for message actions.' disabled={loading || busy} delayLongPress={450} onPress={() => void openMessage(message)} onLongPress={() => showMessageActions(message)} style={({ pressed }) => [styles.messageRow, !message.isRead && styles.unreadMessageRow, pressed && styles.messageRowPressed]}>
                         <View style={[styles.avatar, !message.isRead && styles.unreadAvatar]}><Text style={styles.avatarText}>{senderInitial(message)}</Text></View>

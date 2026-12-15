@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Switch, Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../../components/VoiceTextInput'
+import { Switch, Text, View } from 'react-native'
 import { PillButton } from '../../components/ui'
 import { useAppTheme } from '../../theme/context'
 import type { RateRoute } from '../../lib/rate-limits'
@@ -14,7 +15,7 @@ export function RateField({ label, value, onChange, disabled = false, numeric = 
     const theme = useAppTheme()
     return <View style={{ gap: 5 }}>
         <Text style={{ color: theme.text }}>{label}</Text>
-        <TextInput accessibilityLabel={label} value={value} onChangeText={onChange} editable={!disabled}
+        <VoiceTextInput accessibilityLabel={label} value={value} onChangeText={onChange} editable={!disabled}
             keyboardType={numeric ? 'number-pad' : 'default'} autoCapitalize='none' autoCorrect={false}
             placeholder={placeholder} placeholderTextColor={theme.textMuted}
             style={{ color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorder, borderRadius: 12, padding: 12, opacity: disabled ? 0.6 : 1 }} />

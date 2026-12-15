@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { FileText, X } from 'lucide-react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { AppSettings, Note } from '../types'
@@ -300,14 +301,14 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
                     <PillButton label='Sync' small onPress={() => { setLoadError(''); void hydrate() }} disabled={loading || syncing} />
                     {selected && <PillButton label='Delete' tone='danger' small disabled={syncing} onPress={removeSelected} />}
                 </View>
-                <TextInput accessibilityLabel='Search notes' value={search} onChangeText={setSearch} placeholder='Search notes' placeholderTextColor={theme.textSoft} style={{ color: theme.text, padding: 10, borderRadius: 12, backgroundColor: theme.ambientNeutral }} />
+                <VoiceTextInput accessibilityLabel='Search notes' value={search} onChangeText={setSearch} placeholder='Search notes' placeholderTextColor={theme.textSoft} style={{ color: theme.text, padding: 10, borderRadius: 12, backgroundColor: theme.ambientNeutral }} />
                 <PillButton label={selected ? noteTitle(selected) : `${visibleNotes.length} notes · Choose a note`} small onPress={() => setMenuOpen(true)} disabled={!visibleNotes.length} />
                 <Text style={{ color: theme.textMuted, fontSize: 12 }}>{syncStatus}</Text>
                 {!!selected?.deletedOnWebsite && <View style={{ gap: 8 }}><Text style={{ color: theme.textMuted }}>This note was deleted on the website. Your edits remain on this device.</Text><PillButton label='Keep as new note' small onPress={() => { const copy = { ...selected, id: createLocalNote().id, deletedOnWebsite: false, baseUpdatedAt: undefined }; replaceNotes([copy, ...notesRef.current.filter(note => note.id !== selected.id)]); choose(copy.id) }} /></View>}
                 {!!selected?.remoteVersion && <View style={{ gap: 8 }}><Text style={{ color: theme.textMuted }}>This note changed on the website. Keep your edits as a new note or use the website version.</Text><View style={{ flexDirection: 'row', gap: 8 }}><PillButton label='Keep both' small onPress={() => resolveConflict(false)} /><PillButton label='Use website' small onPress={() => resolveConflict(true)} /></View></View>}
             </View>
             <View style={styles.editor}>
-                <TextInput
+                <VoiceTextInput
                     editable={hydrated && configured && !loading}
                     value={draft.title}
                     onChangeText={(title) => updateDraft({ ...draft, title })}
@@ -317,7 +318,7 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
                     returnKeyType='next'
                 />
                 <View style={styles.divider} />
-                <TextInput
+                <VoiceTextInput
                     editable={hydrated && configured && !loading}
                     value={draft.content}
                     onChangeText={(content) => updateDraft({ ...draft, content })}

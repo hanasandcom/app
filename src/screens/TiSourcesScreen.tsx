@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, AppState, Pressable, Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { ActivityIndicator, Alert, AppState, Pressable, Text, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
 import * as WebBrowser from 'expo-web-browser'
 import type { AppSettings } from '../types'
@@ -85,7 +86,7 @@ function TiSourcesWorkspace({ settings }: { settings: AppSettings }) {
         <GlassCard style={{ gap: 10 }}>
             <Text style={{ color: theme.text, fontSize: 15, fontWeight: '700' }}>Find a feed</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <TextInput accessibilityLabel='Search TI sources' value={query} onChangeText={setQuery} onSubmitEditing={() => { setPage(1); setActiveQuery(query.trim()) }} placeholder='Name, domain, or source type' placeholderTextColor={theme.textSoft} returnKeyType='search' style={{ flex: 1, minHeight: 44, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 12, color: theme.text, backgroundColor: theme.backgroundRaised }} />
+                <VoiceTextInput accessibilityLabel='Search TI sources' value={query} onChangeText={setQuery} onSubmitEditing={() => { setPage(1); setActiveQuery(query.trim()) }} placeholder='Name, domain, or source type' placeholderTextColor={theme.textSoft} returnKeyType='search' style={{ flex: 1, minHeight: 44, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 12, color: theme.text, backgroundColor: theme.backgroundRaised }} />
                 <PillButton small label='Search' disabled={loading || query.trim().length > 100} onPress={() => { setPage(1); setActiveQuery(query.trim()) }} />
             </View>
             <PillButton small label='Open full feed controls' onPress={() => void openWebsite()} />

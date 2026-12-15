@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Text, View } from 'react-native'
 import type { AppSettings } from '../types'
 import { accountToolKey, loadHostUpdates, pendingUpdateTiming, type HostUpdates, type UpdateHost } from '../lib/account-system-tools'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
@@ -52,7 +53,7 @@ function AccountHostUpdates({ settings }: { settings: AppSettings }) {
             </GlassCard>
             <View style={row}>{(['pending', 'history', 'installed'] as const).map(tab => <PillButton key={tab} small label={`${tab[0].toUpperCase()}${tab.slice(1)} · ${data[tab].length}`} tone={view === tab ? 'accent' : 'default'} onPress={() => { setView(tab); setQuery(''); setLimit(30) }} />)}</View>
             <GlassCard style={{ gap: 12 }}>
-                <TextInput accessibilityLabel='Filter updates and history' value={query} onChangeText={value => { setQuery(value); setLimit(30) }} placeholder='Filter packages or status' placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} style={{ minHeight: 44, color: theme.text, borderColor: theme.surfaceBorderSoft, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12 }} />
+                <VoiceTextInput accessibilityLabel='Filter updates and history' value={query} onChangeText={value => { setQuery(value); setLimit(30) }} placeholder='Filter packages or status' placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} style={{ minHeight: 44, color: theme.text, borderColor: theme.surfaceBorderSoft, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12 }} />
                 {!visibleCount && <Text style={text}>{query ? 'No matching records.' : view === 'pending' ? data.status === 'unknown' ? 'No verified package report yet.' : 'No pending packages reported.' : `No ${view} reported.`}</Text>}
                 {view === 'pending' && pending.slice(0, limit).map((item, index) => <View key={`${item.name}:${item.version}:${index}`} style={{ gap: 5 }}><Text selectable style={heading}>{item.name}</Text><Text selectable style={text}>{item.version}</Text><Text style={text}>{pendingUpdateTiming(item, data.policy.delayHours)}</Text><Text selectable style={text}>{[item.repository, item.origin].filter(Boolean).join(' · ')}</Text></View>)}
                 {view === 'installed' && installed.slice(0, limit).map((item, index) => <View key={`${item.name}:${index}`} style={{ gap: 5 }}><Text selectable style={heading}>{item.name}</Text><Text selectable style={text}>{item.version || 'Version not reported'}</Text></View>)}

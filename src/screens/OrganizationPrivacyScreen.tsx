@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, AppState, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Alert, AppState, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import * as Crypto from 'expo-crypto'
 import type { AppSettings } from '../types'
@@ -149,9 +150,9 @@ function PrivacyWorkspace({ settings, transport, exportFile = sharePrivacyExport
                         <PillButton label='Export data' disabled={!canAct('export')} onPress={() => confirmAction('export')} />
                         <PillButton label='Run purge now' disabled={!canAct('run_retention')} onPress={() => confirmAction('run_retention')} />
                         <PrivacyText>Type {snapshot.organization.name} to confirm deletion</PrivacyText>
-                        <TextInput accessibilityLabel='Organization name confirmation' value={confirmation} onChangeText={value => updateInput('confirmation', value)} editable={canAct('delete')} autoCorrect={false} autoCapitalize='none' style={{ color: theme.text, borderColor: theme.surfaceBorder, borderWidth: 1, borderRadius: 12, padding: 14, minHeight: 48 }} />
+                        <VoiceTextInput accessibilityLabel='Organization name confirmation' value={confirmation} onChangeText={value => updateInput('confirmation', value)} editable={canAct('delete')} autoCorrect={false} autoCapitalize='none' style={{ color: theme.text, borderColor: theme.surfaceBorder, borderWidth: 1, borderRadius: 12, padding: 14, minHeight: 48 }} />
                         <PrivacyText>Current password</PrivacyText>
-                        <TextInput accessibilityLabel='Current password' value={password} onChangeText={value => updateInput('password', value)} editable={canAct('delete')} secureTextEntry textContentType='password' autoCorrect={false} autoCapitalize='none' autoComplete='current-password' style={{ color: theme.text, borderColor: theme.surfaceBorder, borderWidth: 1, borderRadius: 12, padding: 14, minHeight: 48 }} />
+                        <VoiceTextInput accessibilityLabel='Current password' value={password} onChangeText={value => updateInput('password', value)} editable={canAct('delete')} secureTextEntry textContentType='password' autoCorrect={false} autoCapitalize='none' autoComplete='current-password' style={{ color: theme.text, borderColor: theme.surfaceBorder, borderWidth: 1, borderRadius: 12, padding: 14, minHeight: 48 }} />
                         <PillButton label={ops.pending ? 'Submitting…' : 'Request deletion'} tone='danger' disabled={!canAct('delete') || confirmation !== snapshot.organization.name || !password} onPress={() => confirmAction('delete')} />
                     </GlassCard>
                 </> : <>

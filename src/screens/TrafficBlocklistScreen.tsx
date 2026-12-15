@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, AppState, Switch, Text, TextInput, View } from 'react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Alert, AppState, Switch, Text, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
@@ -118,7 +119,7 @@ function TrafficBlocklistWorkspace({ settings }: { settings: AppSettings }) {
 
         <GlassCard style={{ gap: 12 }}>
             <SectionTitle eyebrow='Production rules' title={!entries ? 'Blocklist' : entries.length === 100 ? '100 latest entries' : `${entries.length} entries`} body='The CDN service applies these rules to global traffic.' />
-            <TextInput accessibilityLabel='Search blocklist' placeholder='Search value or location' placeholderTextColor={theme.textMuted} value={query} onChangeText={setQuery} autoCapitalize='none' autoCorrect={false} style={{ color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11 }} />
+            <VoiceTextInput accessibilityLabel='Search blocklist' placeholder='Search value or location' placeholderTextColor={theme.textMuted} value={query} onChangeText={setQuery} autoCapitalize='none' autoCorrect={false} style={{ color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11 }} />
             <View style={row}>{([['all', 'All'], ['ip', 'IP addresses'], ['user_agent', 'User agents']] as const).map(([value, label]) => <PillButton key={value} small label={label} tone={filterType === value ? 'accent' : 'default'} onPress={() => setFilterType(value)} />)}</View>
             <View style={row}><PillButton label='Add rule' disabled={!entries || saving || needsRefresh} onPress={beginCreate} /></View>
         </GlassCard>
@@ -128,7 +129,7 @@ function TrafficBlocklistWorkspace({ settings }: { settings: AppSettings }) {
             <Text style={meta}>Rule type</Text>
             <View style={row}>{(['ip', 'user_agent'] as const).map(value => <PillButton key={value} small label={value === 'ip' ? 'IP address' : 'User agent'} tone={draft.type === value ? 'accent' : 'default'} disabled={saving} onPress={() => setDraft(current => ({ ...current, type: value }))} />)}</View>
             <Text style={meta}>Value</Text>
-            <TextInput accessibilityLabel='Blocklist value' value={draft.value} onChangeText={value => setDraft(current => ({ ...current, value }))} autoCapitalize='none' autoCorrect={false} maxLength={2048} multiline={draft.type === 'user_agent'} textAlignVertical={draft.type === 'user_agent' ? 'top' : 'center'} style={{ minHeight: draft.type === 'user_agent' ? 84 : 46, color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11 }} />
+            <VoiceTextInput accessibilityLabel='Blocklist value' value={draft.value} onChangeText={value => setDraft(current => ({ ...current, value }))} autoCapitalize='none' autoCorrect={false} maxLength={2048} multiline={draft.type === 'user_agent'} textAlignVertical={draft.type === 'user_agent' ? 'top' : 'center'} style={{ minHeight: draft.type === 'user_agent' ? 84 : 46, color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11 }} />
             {editing && <View style={{ gap: 8 }}><Text style={meta}>Traffic signals</Text>
                 {([['is_vpn', 'VPN'], ['is_proxy', 'Proxy'], ['is_tor', 'Tor']] as const).map(([field, label]) => <View key={field} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}><Text style={{ color: theme.text }}>{label}</Text><Switch accessibilityLabel={`${label} signal`} value={draft[field]} disabled={saving} onValueChange={value => setDraft(current => ({ ...current, [field]: value }))} /> </View>)}
             </View>}

@@ -12,11 +12,11 @@ import { useAppTheme } from '../theme/context'
 
 type HostAccess = Awaited<ReturnType<typeof loadHostAccess>>
 
-export function InfrastructureHosts({ settings, search = '' }: { settings: AppSettings; search?: string }) {
-    return <InfrastructureHostsForAccount key={accountToolKey(settings)} settings={settings} search={search} />
+export function InfrastructureHosts({ settings, search = '', status = '' }: { settings: AppSettings; search?: string; status?: string }) {
+    return <InfrastructureHostsForAccount key={accountToolKey(settings)} settings={settings} search={search} status={status} />
 }
 
-function InfrastructureHostsForAccount({ settings, search }: { settings: AppSettings; search: string }) {
+function InfrastructureHostsForAccount({ settings, search, status }: { settings: AppSettings; search: string; status: string }) {
     const theme = useAppTheme()
     const [data, setData] = useState<HostAccess | null>(null)
     const [error, setError] = useState('')
@@ -66,14 +66,19 @@ function InfrastructureHostsForAccount({ settings, search }: { settings: AppSett
         <Text selectable style={{ color: theme.text, fontSize: 15, fontWeight: '600', lineHeight: 20 }}>{value || 'Not reported'}</Text>
     </View>
     const needle = search.trim().toLocaleLowerCase()
-    const hosts = data?.hosts.filter(host => !needle || [host.name, host.address, host.username, host.hostname, host.operatingSystem, host.status].some(value => String(value || '').toLocaleLowerCase().includes(needle))) || []
+    const hosts = data?.hosts.filter(host => {
+        const queryMatches = !needle || [host.name, host.address, host.username, host.hostname, host.operatingSystem, host.status].some(value => String(value || '').toLocaleLowerCase().includes(needle))
+        const statusMatches = !status || status === 'running' && host.status === 'online' || status === 'stopped' && host.status === 'offline'
+        return queryMatches && statusMatches
+    }) || []
+    const filteredHosts = Boolean(needle || status)
 
     return <View style={{ gap: 10 }}>
         <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Hosts</Text>
         {!!error && <InlineNotice message={error} tone='error' />}
         {loading && !data && <Text style={text}>Loading accessible hosts…</Text>}
         {data?.hosts.length === 0 && <Text style={text}>No hosts are currently available to this account.</Text>}
-        {!!needle && data && hosts.length === 0 && <Text style={text}>No hosts match this search.</Text>}
+        {filteredHosts && data && data.hosts.length > 0 && hosts.length === 0 && <Text style={text}>No hosts match these filters.</Text>}
         {hosts.map(host => <GlassCard key={host.id} style={{ gap: 14, padding: 16 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 21, fontWeight: '700', flex: 1 }}>{host.name}</Text>

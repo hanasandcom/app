@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type KeyboardTypeOptions } from 'react-native'
-import { ArrowLeft, CircleDot, Cog, Monitor, Palette, SlidersHorizontal } from 'lucide-react-native'
+import { VoiceTextInput } from './VoiceTextInput'
+import { Alert, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View, useWindowDimensions, type KeyboardTypeOptions } from 'react-native'
+import { ArrowLeft, CircleDot, Cog, LifeBuoy, LogOut, Palette, Shield, SlidersHorizontal, Smartphone, UserRound } from 'lucide-react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { AppSettings } from '../types'
 import { getThemePalette, type ThemeMode, radius, spacing } from '../theme/tokens'
 import { safeAreaDrawerTopInset } from '../lib/safe-area'
 
-type SettingsSection = 'general' | 'appearance' | 'configuration' | 'personalization'
+type AccountSection = 'Profile' | 'Security' | 'Sessions' | 'Support'
+type SettingsSection = 'general' | 'appearance' | 'configuration' | 'account'
 
 const sectionItems: Array<{ id: SettingsSection; label: string; icon: typeof Cog }> = [
     { id: 'appearance', label: 'Theme', icon: Palette },
     { id: 'general', label: 'General', icon: Cog },
     { id: 'configuration', label: 'Configuration', icon: SlidersHorizontal },
-    { id: 'personalization', label: 'Personalization', icon: Monitor },
+    { id: 'account', label: 'Account', icon: UserRound },
 ]
 
 const themeOptions: Array<{ id: ThemeMode; label: string; description: string }> = [
@@ -27,19 +29,25 @@ export function SettingsDrawer({
     onClose,
     onSave,
     onThemeChange,
+    onOpenAccount,
+    onLogout,
 }: {
     open: boolean
     settings: AppSettings
     onClose: () => void
     onSave: (next: AppSettings) => Promise<void> | void
     onThemeChange: (mode: ThemeMode) => Promise<void> | void
+    onOpenAccount: (section: AccountSection) => void
+    onLogout: () => Promise<void> | void
 }) {
     const { width, height } = useWindowDimensions()
     const insets = useSafeAreaInsets()
     const [section, setSection] = useState<SettingsSection>('appearance')
     const [draft, setDraft] = useState(settings)
-    const [saving, setSaving] = useState(false)
     const settingsRef = useRef(settings)
+    const pendingDraft = useRef(settings)
+    const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const saveQueue = useRef<Promise<void>>(Promise.resolve())
     const contentScrollOffset = useRef(0)
     settingsRef.current = settings
     const compactDrawer = width < 760
@@ -61,29 +69,41 @@ export function SettingsDrawer({
 
     useEffect(() => {
         if (open) {
-            setDraft(settingsRef.current)
+            const current = saveTimer.current ? pendingDraft.current : settingsRef.current
+            if (saveTimer.current) persistDraft(current)
+            else pendingDraft.current = current
+            setDraft(current)
             setSection('appearance')
         }
     }, [open])
 
     useEffect(() => {
-        if (open) setDraft(current => ({ ...current, themeMode: settings.themeMode }))
+        if (open) setDraft(current => {
+            const next = { ...current, themeMode: settings.themeMode }
+            pendingDraft.current = next
+            return next
+        })
     }, [open, settings.themeMode])
 
-    function update<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
-        setDraft(current => ({ ...current, [key]: value }))
+    function persistDraft(next: AppSettings) {
+        pendingDraft.current = next
+        if (saveTimer.current) clearTimeout(saveTimer.current)
+        saveTimer.current = setTimeout(() => {
+            saveTimer.current = null
+            const latest = pendingDraft.current
+            saveQueue.current = saveQueue.current
+                .catch(() => {})
+                .then(() => onSave(latest))
+                .catch(cause => Alert.alert('Settings could not be saved', cause instanceof Error ? cause.message : 'Try again.'))
+        }, 260)
     }
 
-    async function handleSave() {
-        if (saving) return
-        setSaving(true)
-        try {
-            await onSave(draft)
-        } catch (cause) {
-            Alert.alert('Save failed', cause instanceof Error ? cause.message : 'Settings could not be saved.')
-        } finally {
-            setSaving(false)
-        }
+    function update<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
+        setDraft(current => {
+            const next = { ...current, [key]: value }
+            persistDraft(next)
+            return next
+        })
     }
 
     return (
@@ -167,11 +187,6 @@ export function SettingsDrawer({
                                             update('desktopAgentBaseUrl', value ? settings.desktopAgentBaseUrl || 'https://localhost:45731' : '')
                                         }}
                                     />
-                                    <PreferenceNote
-                                        theme={theme}
-                                        title='Saving'
-                                        body='Changes are staged here and persisted when you press Save.'
-                                    />
                                 </View>
                             </View>
                         )}
@@ -185,7 +200,11 @@ export function SettingsDrawer({
                                         <Pressable
                                             key={option.id}
                                             onPress={() => {
-                                                update('themeMode', option.id)
+                                                setDraft(current => {
+                                                    const next = { ...current, themeMode: option.id }
+                                                    pendingDraft.current = next
+                                                    return next
+                                                })
                                                 void Promise.resolve(onThemeChange(option.id)).catch(cause => Alert.alert('Theme could not be saved', cause instanceof Error ? cause.message : 'Try again.'))
                                             }}
                                             style={({ pressed }) => [
@@ -216,13 +235,8 @@ export function SettingsDrawer({
                                 <SettingsInput theme={theme} label='API base URL' value={draft.apiBaseUrl} onChangeText={(value) => update('apiBaseUrl', value)} urlInput />
                                 <SettingsInput theme={theme} label='CDN API URL' value={draft.cdnBaseUrl} onChangeText={(value) => update('cdnBaseUrl', value)} urlInput />
                                 <SettingsInput theme={theme} label='Desktop agent URL' value={draft.desktopAgentBaseUrl} onChangeText={(value) => update('desktopAgentBaseUrl', value)} urlInput />
-                            </View>
-                        )}
-
-                        {section === 'personalization' && (
-                            <View style={styles.sectionColumn}>
-                                <Text style={[styles.sectionTitle, { color: theme.text }]}>Personalization</Text>
-                                <Text style={[styles.sectionBody, { color: theme.textMuted }]}>Keep your remote shortcuts and machine-specific tools in one place.</Text>
+                                <Text style={[styles.groupLabel, { color: theme.text }]}>Remote shortcuts</Text>
+                                <Text style={[styles.sectionBody, { color: theme.textMuted }]}>Optional links and server paths used by remote tools.</Text>
                                 <SettingsInput theme={theme} label='VPN URL scheme' value={draft.vpnUrlScheme} onChangeText={(value) => update('vpnUrlScheme', value)} autoCapitalize='none' />
                                 <SettingsInput theme={theme} label='Remote desktop host' value={draft.remoteDesktopHost} onChangeText={(value) => update('remoteDesktopHost', value)} autoCapitalize='none' />
                                 <SettingsInput theme={theme} label='Remote desktop user' value={draft.remoteDesktopUser} onChangeText={(value) => update('remoteDesktopUser', value)} autoCapitalize='none' />
@@ -234,14 +248,34 @@ export function SettingsDrawer({
                             </View>
                         )}
 
-                        {section !== 'appearance' && <View style={styles.footerActions}>
-                            <Pressable disabled={saving} onPress={onClose} style={({ pressed }) => [styles.secondaryButton, saving && styles.disabled, { borderColor: theme.surfaceBorderSoft, backgroundColor: theme.surfaceStrong }, pressed && !saving && styles.pressed]}>
-                                <Text style={[styles.secondaryLabel, { color: theme.text }]}>Close</Text>
-                            </Pressable>
-                            <Pressable disabled={saving} onPress={() => void handleSave()} style={({ pressed }) => [styles.primaryButton, saving && styles.disabled, { backgroundColor: theme.surfaceStrong, borderColor: theme.surfaceBorder }, pressed && !saving && styles.pressed]}>
-                                <Text style={[styles.primaryLabel, { color: theme.accent }]}>{saving ? 'Saving...' : 'Save changes'}</Text>
-                            </Pressable>
-                        </View>}
+                        {section === 'account' && (
+                            <View style={styles.sectionColumn}>
+                                <Text style={[styles.sectionTitle, { color: theme.text }]}>Account</Text>
+                                <Text style={[styles.sectionBody, { color: theme.textMuted }]}>Manage your profile, sign-in security, active sessions, and support.</Text>
+                                <View style={[styles.accountActions, { borderColor: theme.surfaceBorderSoft, backgroundColor: theme.surface }]}>
+                                    {([
+                                        ['Profile', UserRound],
+                                        ['Security', Shield],
+                                        ['Sessions', Smartphone],
+                                        ['Support', LifeBuoy],
+                                    ] as const).map(([label, Icon]) => (
+                                        <Pressable key={label} accessibilityRole='button' onPress={() => { onOpenAccount(label) }} style={({ pressed }) => [styles.accountAction, { borderBottomColor: theme.surfaceBorderSoft }, pressed && styles.pressed]}>
+                                            <Icon color={theme.textSoft} size={19} strokeWidth={2} />
+                                            <Text style={[styles.accountActionLabel, { color: theme.text }]}>{label}</Text>
+                                            <ArrowLeft color={theme.textMuted} size={16} style={{ transform: [{ rotate: '180deg' }] }} />
+                                        </Pressable>
+                                    ))}
+                                    <Pressable accessibilityRole='button' onPress={() => Alert.alert('Log out?', 'End your session on this device.', [
+                                        { text: 'Cancel', style: 'cancel' },
+                                        { text: 'Log out', style: 'destructive', onPress: () => { onClose(); void Promise.resolve(onLogout()) } },
+                                    ])} style={({ pressed }) => [styles.accountAction, { borderBottomWidth: 0 }, pressed && styles.pressed]}>
+                                        <LogOut color={theme.accent} size={19} strokeWidth={2} />
+                                        <Text style={[styles.accountActionLabel, { color: theme.accent }]}>Log out</Text>
+                                    </Pressable>
+                                </View>
+                            </View>
+                        )}
+
                     </ScrollView>
                 </View>
             </View>
@@ -308,25 +342,6 @@ function PreferenceRow({
     )
 }
 
-function PreferenceNote({
-    title,
-    body,
-    theme,
-}: {
-    title: string
-    body: string
-    theme: ReturnType<typeof getThemePalette>
-}) {
-    return (
-        <View style={[styles.preferenceRow, { borderTopColor: theme.surfaceBorderSoft }]}>
-            <View style={{ flex: 1 }}>
-                <Text style={[styles.preferenceTitle, { color: theme.text }]}>{title}</Text>
-                <Text style={[styles.preferenceBody, { color: theme.textMuted }]}>{body}</Text>
-            </View>
-        </View>
-    )
-}
-
 function SettingsInput({
     label,
     value,
@@ -348,7 +363,7 @@ function SettingsInput({
     return (
         <View style={{ gap: 8 }}>
             <Text style={[styles.inputLabel, { color: theme.textMuted }]}>{label}</Text>
-            <TextInput
+            <VoiceTextInput
                 value={value}
                 onChangeText={onChangeText}
                 placeholderTextColor={theme.textSoft}
@@ -470,6 +485,24 @@ const styles = StyleSheet.create({
     sectionColumn: {
         gap: spacing.lg,
     },
+    accountActions: {
+        borderWidth: 1,
+        borderRadius: radius.md,
+        overflow: 'hidden',
+    },
+    accountAction: {
+        minHeight: 54,
+        paddingHorizontal: spacing.md,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing.md,
+        borderBottomWidth: 1,
+    },
+    accountActionLabel: {
+        flex: 1,
+        fontSize: 15,
+        fontWeight: '600',
+    },
     sectionTitle: {
         fontSize: 22,
         fontWeight: '700',
@@ -561,41 +594,8 @@ const styles = StyleSheet.create({
         paddingHorizontal: 14,
         fontSize: 15,
     },
-    footerActions: {
-        flexDirection: 'row',
-        justifyContent: 'flex-end',
-        gap: spacing.sm,
-        paddingTop: spacing.md,
-    },
-    secondaryButton: {
-        minHeight: 44,
-        borderRadius: radius.pill,
-        borderWidth: 1,
-        paddingHorizontal: 16,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    primaryButton: {
-        minHeight: 44,
-        borderRadius: radius.pill,
-        borderWidth: 1,
-        paddingHorizontal: 18,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    secondaryLabel: {
-        fontSize: 14,
-        fontWeight: '600',
-    },
-    primaryLabel: {
-        fontSize: 14,
-        fontWeight: '700',
-    },
     pressed: {
         opacity: 0.86,
         transform: [{ scale: 0.99 }],
-    },
-    disabled: {
-        opacity: 0.55,
     },
 })

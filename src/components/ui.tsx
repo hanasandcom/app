@@ -1,6 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient'
+import { VoiceTextInput } from './VoiceTextInput'
 import { createContext, type ReactNode, type Ref, useContext, useMemo, useState } from 'react'
-import { Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, type KeyboardTypeOptions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
+import { Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type KeyboardTypeOptions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import { AlertCircle, CheckCircle2, ChevronDown, Info, Settings2, X } from 'lucide-react-native'
 import Svg, { Circle, Line, Path } from 'react-native-svg'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -8,24 +9,30 @@ import { radius, spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
 import { safeAreaTopInset } from '../lib/safe-area'
 
-const SettingsDrawerContext = createContext<{ openSettings: () => void; openWorkspace?: () => void; workspaceName?: string } | null>(null)
+const SettingsDrawerContext = createContext<{ openSettings: () => void; openWorkspace?: () => void; workspaceName?: string; onContentScroll?: (offsetY: number, inverted?: boolean) => void } | null>(null)
 
 export function SettingsDrawerProvider({
     openSettings,
     openWorkspace,
     workspaceName,
+    onContentScroll,
     children,
 }: {
     openSettings: () => void
     openWorkspace?: () => void
     workspaceName?: string
+    onContentScroll?: (offsetY: number, inverted?: boolean) => void
     children: ReactNode
 }) {
     return (
-        <SettingsDrawerContext.Provider value={{ openSettings, openWorkspace, workspaceName }}>
+        <SettingsDrawerContext.Provider value={{ openSettings, openWorkspace, workspaceName, onContentScroll }}>
             {children}
         </SettingsDrawerContext.Provider>
     )
+}
+
+export function useBottomBarScrollReporter() {
+    return useContext(SettingsDrawerContext)?.onContentScroll
 }
 
 export function Screen({
@@ -64,7 +71,7 @@ export function Screen({
     const insets = useSafeAreaInsets()
     const styles = useMemo(() => createStyles(theme), [theme])
     const body = scroll
-        ? <ScrollView ref={scrollViewRef} onScroll={onScroll} scrollEventThrottle={onScroll ? 200 : undefined} keyboardShouldPersistTaps='handled' refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.accent} colors={[theme.accent]} /> : undefined} contentContainerStyle={[styles.content, contentStyle]}>{children}</ScrollView>
+        ? <ScrollView ref={scrollViewRef} onScroll={event => { settingsDrawer?.onContentScroll?.(event.nativeEvent.contentOffset.y); onScroll?.(event) }} scrollEventThrottle={100} keyboardShouldPersistTaps='handled' refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.accent} colors={[theme.accent]} /> : undefined} contentContainerStyle={[styles.content, contentStyle]}>{children}</ScrollView>
         : <View style={[styles.content, styles.staticContent, contentStyle]}>{children}</View>
 
     return (
@@ -334,7 +341,7 @@ export function LabeledInput({
     return (
         <View style={{ gap: 8 }}>
             <Text style={styles.inputLabel}>{label}</Text>
-            <TextInput
+            <VoiceTextInput
                 value={value}
                 onChangeText={onChangeText}
                 placeholder={placeholder}
