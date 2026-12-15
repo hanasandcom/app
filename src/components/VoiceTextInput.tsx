@@ -5,7 +5,8 @@ import { Mic, MicOff } from 'lucide-react-native'
 import { useAppTheme } from '../theme/context'
 
 type VoiceTarget = { id: string; baseValue: string; onChangeText?: (value: string) => void }
-type VoiceContextValue = { activeId: string; toggle: (target: VoiceTarget) => void }
+type VoiceInputRequest = { id: string; value: string; onChangeText?: (value: string) => void }
+type VoiceContextValue = { activeId: string; toggle: (target: VoiceInputRequest) => void }
 type VoiceTextInputProps = TextInputProps & { voiceInput?: boolean }
 const VoiceInputContext = createContext<VoiceContextValue | null>(null)
 
@@ -15,9 +16,37 @@ function combineSpeech(base: string, transcript: string) {
     return `${base}${/\s$/.test(base) || /^[,.;:!?]/.test(transcript) ? '' : ' '}${transcript}`
 }
 
-function onDeviceLocale() {
+function preferredLocale() {
     try { return Intl.DateTimeFormat().resolvedOptions().locale || 'en-US' }
     catch { return 'en-US' }
+}
+
+function localeKey(locale: string) {
+    return locale.replaceAll('_', '-').toLowerCase()
+}
+
+async function recognitionLocale() {
+    const preferred = preferredLocale()
+    try {
+        const { locales } = await ExpoSpeechRecognitionModule.getSupportedLocales({})
+        if (!locales.length) return preferred
+        const preferredKey = localeKey(preferred)
+        const exactMatch = locales.find(locale => localeKey(locale) === preferredKey)
+        if (exactMatch) return exactMatch
+
+        const language = preferredKey.split('-')[0]
+        const languageMatch = locales.find(locale => localeKey(locale).split('-')[0] === language)
+        return languageMatch || preferred
+    } catch {
+        return preferred
+    }
+}
+
+function recognitionErrorMessage(error: string) {
+    if (error === 'not-allowed') return 'Allow microphone and speech recognition access in Settings, then try again.'
+    if (error === 'language-not-supported') return 'Speech recognition does not support the language selected on this device.'
+    if (error === 'network' || error === 'service-not-allowed' || error === 'busy') return 'Speech recognition is temporarily unavailable. Check your connection and try again.'
+    return 'Speech recognition could not start. Check microphone access and try again.'
 }
 
 export function VoiceInputProvider({ children }: { children: ReactNode }) {
@@ -39,7 +68,7 @@ export function VoiceInputProvider({ children }: { children: ReactNode }) {
         target.current = null
         setActiveId('')
         if (event.error === 'no-speech' || event.error === 'speech-timeout') return
-        Alert.alert('Voice input unavailable', 'On-device speech recognition could not start. Check microphone access and the language options on this device.')
+        Alert.alert('Voice input unavailable', recognitionErrorMessage(event.error))
     })
 
     const value = useMemo<VoiceContextValue>(() => ({
@@ -53,29 +82,32 @@ export function VoiceInputProvider({ children }: { children: ReactNode }) {
                 Alert.alert('Voice input unavailable', 'Speech recognition is not available on this device.')
                 return
             }
-            if (!ExpoSpeechRecognitionModule.supportsOnDeviceRecognition()) {
-                Alert.alert('Voice input unavailable', 'This device does not support on-device speech recognition.')
-                return
-            }
             try {
-                const permission = await ExpoSpeechRecognitionModule.requestMicrophonePermissionsAsync()
-                if (!permission.granted) {
+                const microphonePermission = await ExpoSpeechRecognitionModule.requestMicrophonePermissionsAsync()
+                if (!microphonePermission.granted) {
                     Alert.alert('Microphone access needed', 'Allow microphone access in Settings to dictate into fields.')
                     return
                 }
+                if (Platform.OS === 'ios') {
+                    const speechPermission = await ExpoSpeechRecognitionModule.requestSpeechRecognizerPermissionsAsync()
+                    if (!speechPermission.granted) {
+                        Alert.alert('Speech recognition access needed', 'Allow speech recognition access in Settings to dictate into fields.')
+                        return
+                    }
+                }
+                const lang = await recognitionLocale()
                 target.current = { id: input.id, baseValue: input.value, onChangeText: input.onChangeText }
                 setActiveId(input.id)
                 ExpoSpeechRecognitionModule.start({
-                    lang: onDeviceLocale(),
+                    lang,
                     interimResults: true,
                     continuous: false,
-                    requiresOnDeviceRecognition: true,
-                    ...(Platform.OS === 'android' ? { androidRecognitionServicePackage: 'com.google.android.as' } : {}),
+                    requiresOnDeviceRecognition: false,
                 })
             } catch {
                 target.current = null
                 setActiveId('')
-                Alert.alert('Voice input unavailable', 'On-device speech recognition could not start. Try again or check your device settings.')
+                Alert.alert('Voice input unavailable', 'Speech recognition could not start. Try again or check your device settings.')
             }
         },
     }), [activeId])
@@ -106,13 +138,16 @@ export const VoiceTextInput = forwardRef<TextInput, VoiceTextInputProps>(functio
     }
     const active = context?.activeId === id
     const editable = props.editable !== false
+    const originalRightPadding = typeof flatStyle.paddingRight === 'number'
+        ? flatStyle.paddingRight
+        : typeof flatStyle.paddingHorizontal === 'number' ? flatStyle.paddingHorizontal : 0
 
     return (
         <View style={[{ position: 'relative' }, wrapperLayout]}>
             <TextInput
                 {...props}
                 ref={ref}
-                style={[props.style, voiceInput ? { paddingRight: (flatStyle.paddingRight || flatStyle.paddingHorizontal || 0) + 36 } : null]}
+                style={[props.style, voiceInput ? { paddingRight: originalRightPadding + 36 } : null]}
             />
             {voiceInput && editable && context && (
                 <Pressable

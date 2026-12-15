@@ -42,7 +42,9 @@ export type GalleryFile = {
     name: string
     type: string
     uploaded_at?: string
+    source_modified_at?: string
     photo_taken_at?: string
+    photo_taken_offset_minutes?: number
     is_favorite?: boolean
     location_label?: string
 }
