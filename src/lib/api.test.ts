@@ -153,6 +153,27 @@ describe('secure API transport', () => {
         expect(requested).toBe('https://api.example.test/api/health')
     })
 
+    it('keeps the CDN device proof but relies on the explicit cookie session when requested', async () => {
+        let sent: RequestInit | undefined
+        const target = 'https://cdn.hanasand.com/api/files/user/test-user'
+        const transport = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+            sent = init
+            return Response.json([])
+        }) as typeof fetch
+
+        await apiFetch(settings, target, { headers: { Cookie: 'id=test-user; access_token=test-token' } }, transport, { cookieSessionOnly: true })
+
+        const sentHeaders = new Headers(sent?.headers)
+        expect(sentHeaders.get('Cookie')).toBe('id=test-user; access_token=test-token')
+        expect(sentHeaders.has('Authorization')).toBe(false)
+        expect(sentHeaders.has('id')).toBe(false)
+        expect(sentHeaders.has('x-impersonation-token')).toBe(false)
+        expect(sentHeaders.get('dpop')).toBe('test-dpop')
+        expect(sentHeaders.get('x-device-proof-url')).toBe('https://cdn.hanasand.com/api/files/user/test-user')
+        expect(sentHeaders.get('x-device-proof-method')).toBe('GET')
+        expect(sent?.credentials).toBe('omit')
+    })
+
     it('rejects HTTP even when the target is on a private LAN', async () => {
         let requestCount = 0
         mockFetch(async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, BackHandler, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
-import { ChevronDown, Mail, Paperclip, Search, Star } from 'lucide-react-native'
+import { ActionSheetIOS, Alert, BackHandler, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { ChevronDown, Mail, Paperclip, Search } from 'lucide-react-native'
 import * as Sharing from 'expo-sharing'
 import type { AppSettings } from '../types'
 import { addMailFolder, canSendMail, createMailComposer, editMailComposer, hasMailDraftContent, pickMailAttachments, loadMail, loadMailPage, saveMailAttachment, searchMail, sendMail, updateMail, type MailAction, type MailAttachment, type MailDraft, type MailMessage, type MailOverview, type MailScope } from '../lib/mail-api'
@@ -19,6 +19,17 @@ const errorMessage = (cause: unknown) => {
 }
 const senderName = (message: MailMessage) => message.from[0]?.name || message.from[0]?.email || 'Unknown sender'
 const senderInitial = (message: MailMessage) => senderName(message).trim().charAt(0).toUpperCase() || '?'
+const MAIL_CACHE_SIZE = 50
+type MailListSnapshot = { overview: MailOverview | null; messages: MailMessage[]; cursor: string | null }
+const mailListCache = new Map<string, MailListSnapshot>()
+function mailListCacheKey(settings: AppSettings, scope: MailScope, search: string) {
+    return JSON.stringify([settings.userId, settings.impersonatingUserId || '', scope.mailboxUser || '', scope.mailboxId || '', search])
+}
+function saveMailListCache(key: string, snapshot: MailListSnapshot) {
+    mailListCache.delete(key)
+    mailListCache.set(key, snapshot)
+    while (mailListCache.size > 20) mailListCache.delete(mailListCache.keys().next().value as string)
+}
 const mailExcerpt = (value: string) => value
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
@@ -50,10 +61,11 @@ function formatMailDate(value: string) {
 export function MailScreen({ settings }: { settings: AppSettings }) {
     const theme = useAppTheme()
     const styles = useMemo(() => createStyles(theme), [theme])
-    const [overview, setOverview] = useState<MailOverview | null>(null)
+    const initialSnapshot = mailListCache.get(mailListCacheKey(settings, {}, ''))
+    const [overview, setOverview] = useState<MailOverview | null>(initialSnapshot?.overview || null)
     const [scope, setScope] = useState<MailScope>({})
-    const [messages, setMessages] = useState<MailMessage[]>([])
-    const [cursor, setCursor] = useState<string | null>(null)
+    const [messages, setMessages] = useState<MailMessage[]>(initialSnapshot?.messages || [])
+    const [cursor, setCursor] = useState<string | null>(initialSnapshot?.cursor || null)
     const [selectedMessage, setSelectedMessage] = useState<MailMessage | null>(null)
     const [view, setView] = useState<'list' | 'message' | 'compose'>('list')
     const [loading, setLoading] = useState(false)
@@ -76,9 +88,11 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
 
     useEffect(() => {
         sequence.current += 1
+        const cached = mailListCache.get(mailListCacheKey(settings, {}, ''))
         setScope({})
-        setOverview(null)
-        setMessages([])
+        setOverview(cached?.overview || null)
+        setMessages(cached?.messages || [])
+        setCursor(cached?.cursor || null)
         setSelectedMessage(null)
         setView('list')
         setComposer(createMailComposer(''))
@@ -124,9 +138,20 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                 ? await searchMail(settings, scope, activeQuery, after)
                 : after ? await loadMailPage(settings, currentScope(), after) : await loadMail(settings, scope)
             if (requestId !== sequence.current) return
-            if ('accessibleAccounts' in page) setOverview(page as MailOverview)
-            setMessages(previous => after ? [...previous, ...page.messages.filter(item => !previous.some(existing => existing.id === item.id))] : page.messages)
+            const nextOverview = 'accessibleAccounts' in page ? page as MailOverview : overview
+            const nextMessages = after
+                ? [...messages, ...page.messages.filter(item => !messages.some(existing => existing.id === item.id))]
+                : page.messages
+            if ('accessibleAccounts' in page) setOverview(nextOverview)
+            setMessages(nextMessages)
             setCursor(page.nextCursor)
+            const key = mailListCacheKey(settings, scope, activeQuery)
+            const cached = mailListCache.get(key)
+            saveMailListCache(key, {
+                overview: nextOverview || cached?.overview || null,
+                messages: (after ? cached?.messages || nextMessages : nextMessages).slice(0, MAIL_CACHE_SIZE),
+                cursor: after ? cached?.cursor || null : page.nextCursor,
+            })
         } catch (cause) {
             if (requestId === sequence.current) setError(errorMessage(cause))
         } finally {
@@ -140,6 +165,18 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
 
     function currentScope(): MailScope {
         return { mailboxUser: overview?.mailboxUser, mailboxId: overview?.selectedMailboxId }
+    }
+    function restoreCachedList(nextScope: MailScope, search: string) {
+        const cached = mailListCache.get(mailListCacheKey(settings, nextScope, search))
+        setOverview(cached?.overview || null)
+        setMessages(cached?.messages || [])
+        setCursor(cached?.cursor || null)
+    }
+    function applySearch(search: string) {
+        const nextScope = currentScope()
+        setScope(nextScope)
+        setActiveQuery(search)
+        restoreCachedList(nextScope, search)
     }
 
     async function openMessage(message: MailMessage) {
@@ -201,6 +238,27 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
             busyRef.current = false
             setBusy(false)
         }
+    }
+
+    function showMessageActions(message: MailMessage) {
+        const options = ['Open message', message.isFlagged ? 'Remove star' : 'Star message', 'Cancel']
+        const cancelButtonIndex = options.length - 1
+        if (Platform.OS === 'ios') {
+            ActionSheetIOS.showActionSheetWithOptions({
+                title: message.subject || '(No subject)',
+                options,
+                cancelButtonIndex,
+            }, index => {
+                if (index === 0) void openMessage(message)
+                else if (index === 1) void toggleFlag(message)
+            })
+            return
+        }
+        Alert.alert('Message actions', message.subject || '(No subject)', [
+            { text: options[0], onPress: () => void openMessage(message) },
+            { text: options[1], onPress: () => void toggleFlag(message) },
+            { text: 'Cancel', style: 'cancel' },
+        ])
     }
 
     function compose(mode: 'new' | 'reply' | 'replyAll' | 'forward') {
@@ -274,10 +332,9 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
 
     function selectAccount(mailboxUser: string) {
         ++sequence.current
-        setScope({ mailboxUser })
-        setOverview(null)
-        setMessages([])
-        setCursor(null)
+        const nextScope = { mailboxUser }
+        setScope(nextScope)
+        restoreCachedList(nextScope, '')
         setQuery('')
         setActiveQuery('')
         setSearchOpen(false)
@@ -285,9 +342,9 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     }
     function selectFolder(mailboxId: string) {
         ++sequence.current
-        setScope({ mailboxUser: overview?.mailboxUser, mailboxId })
-        setMessages([])
-        setCursor(null)
+        const nextScope = { mailboxUser: overview?.mailboxUser, mailboxId }
+        setScope(nextScope)
+        restoreCachedList(nextScope, '')
         setQuery('')
         setActiveQuery('')
         setShowFolders(false)
@@ -298,7 +355,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     return (
         <Screen key={view} appearance='quiet' compactHeader={view === 'list'} contentStyle={view === 'list' ? { gap: spacing.sm } : undefined} title={view === 'compose' ? 'New message' : view === 'message' ? 'Message' : (selectedFolder?.name || 'Inbox')} subtitle={view === 'list' ? overview?.mailboxAddress : undefined} left={view !== 'list' ? <PillButton label='Back' small onPress={closeView} disabled={busy} /> : undefined} right={view === 'list' ? <View style={styles.headerActions}>
             <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close mail search' : 'Search mail'} onPress={() => {
-                if (searchOpen) { setQuery(''); setActiveQuery('') }
+                if (searchOpen) { setQuery(''); applySearch('') }
                 setSearchOpen(value => !value)
             }} style={styles.headerIconButton}><Search color={theme.text} size={20} /></Pressable>
             <Pressable accessibilityRole='button' accessibilityLabel='Create message' onPress={() => compose('new')} disabled={!overview || loading || busy || !overview.canSend} style={({ pressed }) => [styles.createButton, pressed && { opacity: 0.82 }]}><Text style={styles.createLabel}>Create</Text></Pressable>
@@ -322,9 +379,9 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                 <View style={styles.mailControls}>
                     {searchOpen && <View style={styles.searchField}>
                         <Search color={theme.textMuted} size={19} />
-                        <TextInput accessibilityLabel='Search this folder' value={query} onChangeText={setQuery} onSubmitEditing={() => { setScope(currentScope()); setActiveQuery(query.trim()) }} placeholder='Search mail' placeholderTextColor={theme.textSoft} style={styles.searchInput} returnKeyType='search' editable={!busy} />
-                        {!!query.trim() && <Pressable accessibilityRole='button' accessibilityLabel='Search mail' onPress={() => { setScope(currentScope()); setActiveQuery(query.trim()) }} disabled={loading || !overview}><Text style={styles.searchAction}>Search</Text></Pressable>}
-                        {!!query && <Pressable accessibilityRole='button' accessibilityLabel='Clear search' onPress={() => { setQuery(''); setActiveQuery('') }} hitSlop={10}><Text style={styles.clearSearch}>×</Text></Pressable>}
+                        <TextInput accessibilityLabel='Search this folder' value={query} onChangeText={setQuery} onSubmitEditing={() => applySearch(query.trim())} placeholder='Search mail' placeholderTextColor={theme.textSoft} style={styles.searchInput} returnKeyType='search' editable={!busy} />
+                        {!!query.trim() && <Pressable accessibilityRole='button' accessibilityLabel='Search mail' onPress={() => applySearch(query.trim())} disabled={loading || !overview}><Text style={styles.searchAction}>Search</Text></Pressable>}
+                        {!!query && <Pressable accessibilityRole='button' accessibilityLabel='Clear search' onPress={() => { setQuery(''); applySearch('') }} hitSlop={10}><Text style={styles.clearSearch}>×</Text></Pressable>}
                     </View>}
                     <View style={styles.mailToolbar}>
                         <Pressable accessibilityRole='button' accessibilityLabel={`Choose mailbox, currently ${overview?.accessibleAccounts.find(account => account.id === overview.mailboxUser)?.name || overview?.mailboxAddress || 'mailbox'}`} accessibilityState={{ expanded: showAccounts }} style={styles.selectorButton} onPress={() => { setShowAccounts(value => !value); setShowFolders(false) }} disabled={!overview || busy}>
@@ -362,9 +419,9 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                         <Text style={styles.muted}>{loading ? 'Your messages will appear here.' : error ? 'Refresh to try loading this mailbox again.' : activeQuery ? 'Try another search or clear the search field.' : 'New messages in this mailbox will appear here.'}</Text>
                         {!!error && <PillButton label={loading ? 'Retrying…' : 'Retry'} small disabled={loading || busy} onPress={() => void refresh()} />}
                     </View>}
-                    {messages.map(message => <View key={message.id} style={[styles.messageRow, !message.isRead && styles.unreadMessageRow]}>
+                    {messages.map(message => <Pressable key={message.id} accessibilityRole='button' accessibilityLabel={`${message.isRead ? '' : 'Unread. '}${senderName(message)}. ${message.subject || 'No subject'}. ${mailExcerpt(message.preview)}`} accessibilityHint='Tap to open. Touch and hold for message actions.' disabled={loading || busy} delayLongPress={450} onPress={() => void openMessage(message)} onLongPress={() => showMessageActions(message)} style={({ pressed }) => [styles.messageRow, !message.isRead && styles.unreadMessageRow, pressed && styles.messageRowPressed]}>
                         <View style={[styles.avatar, !message.isRead && styles.unreadAvatar]}><Text style={styles.avatarText}>{senderInitial(message)}</Text></View>
-                        <Pressable accessibilityRole='button' accessibilityLabel={`${message.isRead ? '' : 'Unread. '}${senderName(message)}. ${message.subject || 'No subject'}. ${mailExcerpt(message.preview)}`} key={`open-${message.id}`} disabled={loading || busy} style={styles.messageContent} onPress={() => void openMessage(message)}>
+                        <View style={styles.messageContent}>
                             <View style={styles.messageTopline}>
                                 <Text numberOfLines={1} style={[styles.sender, !message.isRead && styles.unreadText]}>{senderName(message)}</Text>
                                 <Text style={[styles.messageTime, !message.isRead && styles.unreadText]}>{formatMailDate(message.receivedAt)}</Text>
@@ -372,11 +429,8 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                             <Text numberOfLines={1} style={[styles.subject, !message.isRead && styles.unreadText]}>{message.subject || '(No subject)'}</Text>
                             <Text numberOfLines={2} style={styles.preview}>{mailExcerpt(message.preview) || 'No preview available.'}</Text>
                             {message.hasAttachment && <View style={styles.attachmentHint}><Paperclip color={theme.textSoft} size={12} /><Text style={styles.attachmentText}>Attachment</Text></View>}
-                        </Pressable>
-                        <Pressable accessibilityRole='button' accessibilityLabel={`${message.isFlagged ? 'Remove star from' : 'Star'} ${message.subject || 'message'}`} accessibilityState={{ selected: message.isFlagged }} disabled={busy} onPress={() => void toggleFlag(message)} hitSlop={8} style={styles.starButton}>
-                            <Star color={message.isFlagged ? theme.accent : theme.textSoft} fill={message.isFlagged ? theme.accent : 'transparent'} size={19} strokeWidth={1.8} />
-                        </Pressable>
-                    </View>)}
+                        </View>
+                    </Pressable>)}
                     {!!cursor && <View style={styles.loadMore}><PillButton label={loading ? 'Loading…' : 'Load more messages'} onPress={() => void refresh(cursor)} disabled={loading || busy} /></View>}
                 </View>
             </>}
@@ -435,8 +489,9 @@ function createStyles(theme: ThemePalette) {
         messageList: { marginHorizontal: -spacing.lg, gap: 0 },
         emptyState: { minHeight: 250, justifyContent: 'center', alignItems: 'center', gap: 10, paddingHorizontal: spacing.xl },
         emptyTitle: { color: theme.text, fontSize: 17, fontWeight: '700' },
-        messageRow: { minHeight: 78, borderBottomWidth: 1, borderBottomColor: theme.surfaceBorderSoft, backgroundColor: theme.background, flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: spacing.md, paddingVertical: 11, gap: 11 },
-        unreadMessageRow: { backgroundColor: theme.surfaceStrong },
+        messageRow: { minHeight: 78, borderBottomWidth: 1, borderBottomColor: theme.surfaceBorderSoft, backgroundColor: 'transparent', flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: spacing.md, paddingVertical: 11, gap: 11 },
+        messageRowPressed: { backgroundColor: theme.surfaceStrong },
+        unreadMessageRow: { backgroundColor: 'transparent' },
         avatar: { width: 40, height: 40, borderRadius: 20, marginTop: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surfaceStrong },
         unreadAvatar: { backgroundColor: theme.surfaceStrong },
         avatarText: { color: theme.accentAlt, fontSize: 18, fontWeight: '700' },
@@ -449,7 +504,6 @@ function createStyles(theme: ThemePalette) {
         preview: { color: theme.textSoft, fontSize: 12, lineHeight: 17 },
         attachmentHint: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
         attachmentText: { color: theme.textSoft, fontSize: 10 },
-        starButton: { width: 32, height: 40, marginLeft: 1, alignItems: 'center', justifyContent: 'center' },
         loadMore: { paddingVertical: spacing.md, alignItems: 'center' },
         muted: { color: theme.textMuted, lineHeight: 21 },
         caption: { color: theme.textSoft, fontSize: 12, marginTop: spacing.sm },

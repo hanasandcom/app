@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppState, Platform, Pressable, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native'
-import { PillButton } from '../../components/ui'
+import { AppState, Platform, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native'
 import { useAppTheme } from '../../theme/context'
 import type { TerminalChannel } from './channel'
 import { CELL_BACKGROUND, type TerminalCell } from './cells'
 import { TerminalInputFence } from './input'
-import { TerminalEngine, type TerminalKey, type TerminalSnapshot } from './engine'
+import { TerminalEngine, type TerminalSnapshot } from './engine'
 
 const FONT_SIZE = 13
 const LINE_HEIGHT = 18
 const INITIAL_CELL_WIDTH = 7.8
-const KEYS: TerminalKey[] = ['Escape', 'Tab', 'Enter', 'Backspace', 'Up', 'Down', 'Left', 'Right', 'Home', 'End', 'Delete', 'PageUp', 'PageDown']
 const MONOSPACE = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
 
 export interface TerminalSurfaceProps {
@@ -27,11 +25,12 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
     const [draft, setDraft] = useState('')
     const [inputRevision, setInputRevision] = useState(0)
     const inputFence = useRef(new TerminalInputFence())
-    const [hidden, setHidden] = useState(true)
     const [blink, setBlink] = useState(true)
     const [cellWidth, setCellWidth] = useState(INITIAL_CELL_WIDTH)
     const [bounds, setBounds] = useState({ width: 0, height: 360 })
     const engine = useRef<TerminalEngine | null>(null)
+    const scrollTouchY = useRef<number | null>(null)
+    const scrollRemainder = useRef(0)
     const failure = useRef(onFailure)
     failure.current = onFailure
     const visible = active && foreground
@@ -81,7 +80,7 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
         }
     }, [channel, visible])
 
-    useEffect(() => { setDraft(''); setHidden(true) }, [context, visible])
+    useEffect(() => { setDraft('') }, [context, visible])
     useEffect(() => {
         if (!visible) return
         const timer = setInterval(() => setBlink(value => !value), 500)
@@ -121,7 +120,7 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
     return (
         <View style={styles.container}>
             <Text style={{ color: theme.textMuted }}>{snapshot?.state === 'ready' ? 'Connected' : snapshot?.state === 'closed' ? 'Closed' : 'Connecting'}{snapshot?.message ? ` · ${snapshot.message}` : ''}</Text>
-            <Text style={{ color: theme.textMuted, fontSize: 12 }}>Unicode 6 terminal widths. Some emoji and complex scripts may not align. {snapshot?.mouse ? 'Mouse reporting is enabled: touches are sent to the remote program.' : 'Use History controls to scroll retained output.'}</Text>
+            <Text style={{ color: theme.textMuted, fontSize: 12 }}>Unicode 6 terminal widths. Some emoji and complex scripts may not align. {snapshot?.mouse ? 'Mouse reporting is enabled: touches are sent to the remote program.' : 'Swipe the output to scroll terminal history.'}</Text>
             <Text
                 pointerEvents='none'
                 allowFontScaling={false}
@@ -136,12 +135,30 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
                 accessibilityLabel='Terminal output'
                 style={styles.viewport}
                 onLayout={event => setBounds({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
-                onStartShouldSetResponder={() => !!owned() && !!snapshot?.mouse}
-                onMoveShouldSetResponder={() => !!owned() && !!snapshot?.mouse}
-                onResponderGrant={event => pointer(event, 'press')}
-                onResponderMove={event => pointer(event, 'move')}
-                onResponderRelease={event => pointer(event, 'release')}
-                onResponderTerminate={event => pointer(event, 'release')}
+                onStartShouldSetResponder={() => !!owned()}
+                onMoveShouldSetResponder={() => !!owned()}
+                onResponderGrant={event => {
+                    if (snapshot?.mouse) pointer(event, 'press')
+                    else { scrollTouchY.current = event.nativeEvent.locationY; scrollRemainder.current = 0 }
+                }}
+                onResponderMove={event => {
+                    if (snapshot?.mouse) { pointer(event, 'move'); return }
+                    const previous = scrollTouchY.current
+                    if (previous === null) return
+                    const currentY = event.nativeEvent.locationY
+                    scrollRemainder.current += currentY - previous
+                    scrollTouchY.current = currentY
+                    const lines = Math.trunc(scrollRemainder.current / LINE_HEIGHT)
+                    if (lines) { owned()?.scroll(lines, snapshot!.generation); scrollRemainder.current -= lines * LINE_HEIGHT }
+                }}
+                onResponderRelease={event => {
+                    if (snapshot?.mouse) pointer(event, 'release')
+                    scrollTouchY.current = null
+                }}
+                onResponderTerminate={event => {
+                    if (snapshot?.mouse) pointer(event, 'release')
+                    scrollTouchY.current = null
+                }}
             >
                 {frame?.lines.map((cells, row) => (
                     <View key={row} style={{ position: 'absolute', top: row * LINE_HEIGHT, left: 0, width: frame.cols * cellWidth, height: LINE_HEIGHT }}>
@@ -155,24 +172,18 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
                 ]} />}
             </View>
             <Text style={{ color: theme.textMuted, fontSize: 12 }}>{frame ? `${frame.cols} × ${frame.rows} · ${frame.alternate ? 'Alternate screen' : `History ${frame.viewport}/${frame.bottom}`}` : 'No terminal output retained'}</Text>
-            <View key={context} style={styles.controls}>
-                {KEYS.map(key => <PillButton key={key} label={key} small disabled={!owned()} onPress={() => owned()?.key(key, snapshot!.generation)} />)}
-                {['C', 'D', 'Z', 'L', 'A', 'E', 'U', 'W'].map(letter => <PillButton key={letter} label={`Ctrl-${letter}`} small disabled={!owned()} onPress={() => owned()?.control(letter, snapshot!.generation)} />)}
-                <PillButton label='History up' small disabled={!owned()} onPress={() => owned()?.scroll(-6, snapshot!.generation)} />
-                <PillButton label='History down' small disabled={!owned()} onPress={() => owned()?.scroll(6, snapshot!.generation)} />
-            </View>
             <View key={`composer:${host}:${visible}`} style={styles.composer}>
                 <TextInput
-                    accessibilityLabel='Terminal input'
+                    accessibilityLabel='Terminal command line'
                     value={owned() ? draft : ''}
-                    secureTextEntry={hidden}
                     editable={!!owned()}
                     autoCapitalize='none'
                     autoCorrect={false}
                     spellCheck={false}
                     maxLength={16000}
-                    placeholder='Type a command or paste text'
+                    placeholder='Type a command'
                     placeholderTextColor={theme.textMuted}
+                    returnKeyType='send'
                     style={[styles.input, { color: theme.text, borderColor: theme.surfaceBorder }]}
                     onChangeText={text => {
                         if (editable()) { current.current.draft = text; setDraft(text) }
@@ -180,16 +191,6 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
                     onSubmitEditing={() => sendDraft(false)}
                     blurOnSubmit={false}
                 />
-                <View style={styles.controls}>
-                    <PillButton label='Send + Enter' disabled={!owned() || !draft} onPress={() => sendDraft(false)} />
-                    <PillButton label='Send Ctrl' disabled={!owned() || draft.length !== 1} onPress={() => {
-                        const instance = editable()
-                        if (instance?.control(current.current.draft, snapshot!.generation)) renewInput()
-                    }} />
-                    <PillButton label='Paste text' disabled={!owned() || !draft} onPress={() => sendDraft(true)} />
-                    <Pressable accessibilityRole='button' onPress={() => { if (editable()) { renewInput(false); setHidden(value => !value) } }}><Text style={{ color: theme.textMuted }}>{hidden ? 'Show input' : 'Hide input'}</Text></Pressable>
-                    <PillButton label='Clear input' disabled={!owned() || !draft} onPress={() => { if (editable()) renewInput() }} />
-                </View>
             </View>
         </View>
     )
@@ -213,7 +214,6 @@ const styles = StyleSheet.create({
     viewport: { height: 360, width: '100%', backgroundColor: CELL_BACKGROUND, overflow: 'hidden' },
     measure: { position: 'absolute', opacity: 0, fontFamily: MONOSPACE, fontSize: FONT_SIZE, lineHeight: LINE_HEIGHT, alignSelf: 'flex-start' },
     cursor: { position: 'absolute', borderWidth: 1, borderColor: '#e5e5e5', backgroundColor: '#e5e5e533' },
-    controls: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
-    composer: { gap: 8 },
+    composer: { gap: 0 },
     input: { borderWidth: 1, borderRadius: 8, padding: 12, fontFamily: MONOSPACE, fontSize: FONT_SIZE, minHeight: 44 },
 })

@@ -30,7 +30,7 @@ async function request(settings: AppSettings, service: 'api' | 'cdn', path: stri
         // Keep the CDN cookie session tied to the currently signed-in account.
         ...(service === 'cdn' ? { credentials: 'omit' as const } : {}),
         headers,
-    })
+    }, undefined, { cookieSessionOnly: service === 'cdn' })
     const body = await response.json().catch(() => null)
     if (!response.ok) throw new WorkspaceRequestError(body?.error || `Request failed (${response.status}). Please retry.`, response.status)
     if (!body || typeof body !== 'object') throw new Error('The server returned an unexpected response.')
@@ -49,6 +49,15 @@ export type GalleryFile = {
 export type GalleryAlbum = { id: string, name: string, photo_count: number, member_role?: string }
 export type GalleryFilter = { search: string, favorites: boolean, albumId: string }
 export const galleryPageSize = 60
+
+export async function loadGalleryMetadata(settings: AppSettings, filter: GalleryFilter, offset: number, limit = 200): Promise<{ files: GalleryFile[], total: number, limit: number, offset: number }> {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset), search: filter.search.trim(), media: 'images' })
+    if (filter.favorites && !filter.albumId) query.set('favorites', 'true')
+    const body = await request(settings, 'cdn', `files/user/${encodeURIComponent(settings.userId)}/metadata?${query}`)
+    if (!Array.isArray(body.items)) throw new Error('The image library metadata returned an unexpected response.')
+    const files = body.items.filter((entry: unknown): entry is GalleryFile => Boolean(entry && typeof entry === 'object' && 'id' in entry && typeof entry.id === 'string' && 'type' in entry && typeof entry.type === 'string' && entry.type.startsWith('image/')))
+    return { files, total: Number(body.total) || 0, limit: Number(body.limit) || limit, offset: Number(body.offset) || offset }
+}
 
 export async function loadGalleryPage(settings: AppSettings, filter: GalleryFilter, offset: number): Promise<{ files: GalleryFile[], hasMore: boolean, nextOffset: number }> {
     const query = new URLSearchParams({ limit: String(galleryPageSize), offset: String(offset), search: filter.search.trim(), media: 'images' })

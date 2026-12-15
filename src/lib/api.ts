@@ -50,7 +50,13 @@ function headers(settings: AppSettings) {
     return next
 }
 
-export async function apiFetch(settings: AppSettings | undefined, input: RequestInfo | URL, init: RequestInit = {}, transport: typeof fetch = globalThis.fetch) {
+export async function apiFetch(
+    settings: AppSettings | undefined,
+    input: RequestInfo | URL,
+    init: RequestInit = {},
+    transport: typeof fetch = globalThis.fetch,
+    options: { cookieSessionOnly?: boolean } = {},
+) {
     const requestUrl = String(input)
     const url = new URL(requestUrl)
     const managed = url.protocol === 'https:' && (url.hostname === 'hanasand.com' || url.hostname.endsWith('.hanasand.com'))
@@ -65,6 +71,7 @@ export async function apiFetch(settings: AppSettings | undefined, input: Request
     if (settings) {
         for (const [name, value] of Object.entries(headers(settings))) {
             if (multipart && name.toLowerCase() === 'content-type') continue
+            if (options.cookieSessionOnly && ['authorization', 'id', 'x-impersonation-token'].includes(name.toLowerCase())) continue
             if (value) setHeader(requestHeaders, name, value)
         }
     }

@@ -11,7 +11,7 @@ bun install
 bun run start
 ```
 
-Then use the Expo CLI to open a development build or simulator. The repository also provides `bun run ios`, `bun run android`, and `bun run prebuild` for native development. Rebuild the native app after adding a native dependency; a JavaScript update alone cannot add modules such as the Files picker. `bun run lint` and `bun run typecheck` check the JavaScript and TypeScript source; `bun run test:mobile` checks session storage and refresh, authenticated transport, AI history, mail attachments, profile sessions, CDN sessions and uploads, and native navigation.
+With Xcode 27 and newer, use Device Hub to install, launch, and inspect the app on the connected development device; the Simulator app workflow is unavailable. With older Xcode versions, use the Simulator app as usual. The repository also provides `bun run ios`, `bun run android`, and `bun run prebuild` for native development; build locally before installing through Device Hub or Simulator. Rebuild the native app after adding a native dependency; a JavaScript update alone cannot add modules such as the Files picker. `bun run lint` and `bun run typecheck` check the JavaScript and TypeScript source; `bun run test:mobile` checks session storage and refresh, authenticated transport, AI history, mail attachments, profile sessions, CDN sessions and uploads, and native navigation.
 
 Synthetic simulator entries live under `test/` and are excluded from `index.ts`. After exporting a fixture with `EXPO_PUBLIC_` overrides, export the normal entry with `--reset-cache` and verify its service URLs; Metro can retain an inlined fixture endpoint in its transform cache.
 
@@ -72,7 +72,7 @@ Build every platform locally with [EAS Build](https://docs.expo.dev/build/introd
 2. Add an Expo access token as the GitHub Actions repository secret `EXPO_TOKEN`. Keep this token in GitHub Secrets; do not put it in source, workflow variables, or app configuration. EAS also needs signing credentials for the selected platforms. Configure these for the EAS project before requesting builds; iOS device distribution requires Apple provisioning, and production store builds require the corresponding store signing setup.
 3. Run the workflow manually. Use `preview` to create installable internal builds (Android APK; iOS ad hoc distribution) or select `production` for App Store / Google Play artifacts. All workflow builds run locally on the macOS runner.
 
-Local EAS builds require Expo authentication and the platform's local build tools. The `preview` iOS profile targets registered physical devices. The `simulator` profile is iOS-only.
+Local EAS builds require Expo authentication and the platform's local build tools. The `preview` iOS profile targets registered physical devices. With Xcode 27 and newer, use Device Hub for installing and testing; with older Xcode versions, use the Simulator app and the iOS-only `simulator` profile when appropriate.
 
 Local EAS builds support one platform per command. After linking the project and signing in, run:
 
@@ -81,6 +81,11 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH eas build --platform ios --profile prev
 eas build --platform android --profile preview --local
 PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH eas build --platform ios --profile production --local
 eas build --platform android --profile production --local
+```
+
+For older Xcode versions only, an iOS Simulator build can be created with:
+
+```sh
 PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH eas build --platform ios --profile simulator --local
 ```
 

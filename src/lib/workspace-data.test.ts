@@ -2,12 +2,12 @@ import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import type { AppSettings } from '../types'
 
 // Run this file in its own Bun process: its apiFetch mock replaces the API module.
-const requests: Array<{ settings: AppSettings, url: string, init: RequestInit }> = []
+const requests: Array<{ settings: AppSettings, url: string, init: RequestInit, options?: { cookieSessionOnly?: boolean } }> = []
 let responseBody: unknown = []
 const responses: Array<{ body: unknown, status?: number }> = []
 mock.module('./api', () => ({
-    apiFetch: async (settings: AppSettings, input: RequestInfo | URL, init: RequestInit = {}) => {
-        requests.push({ settings, url: String(input), init })
+    apiFetch: async (settings: AppSettings, input: RequestInfo | URL, init: RequestInit = {}, _transport?: typeof fetch, options?: { cookieSessionOnly?: boolean }) => {
+        requests.push({ settings, url: String(input), init, options })
         const response = responses.shift()
         return Response.json(response ? response.body : responseBody, { status: response?.status || 200 })
     },
@@ -55,6 +55,7 @@ describe('CDN account session transport', () => {
         const request = requests[0]
         expect(request.settings).toBe(settings)
         expect(request.url).toBe('https://cdn.example.test/api/albums')
+        expect(request.options).toEqual({ cookieSessionOnly: true })
         expect(request.init.credentials).toBe('omit')
         const headers = new Headers(request.init.headers)
         expect(headers.get('Cookie')).toBe('id=synthetic-user; access_token=synthetic-token')
@@ -96,6 +97,7 @@ describe('CDN account session transport', () => {
         const request = requests[0]
         expect(request.settings).toBe(settings)
         expect(request.url).toBe('https://api.example.test/api/system/cron')
+        expect(request.options).toEqual({ cookieSessionOnly: false })
         expect(request.init.credentials).toBeUndefined()
         const headers = new Headers(request.init.headers)
         expect(headers.get('Cookie')).toBeNull()

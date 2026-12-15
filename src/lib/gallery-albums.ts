@@ -18,7 +18,7 @@ async function fetchCdn(settings: AppSettings, path: string, init: RequestInit =
     if (url.protocol !== 'https:' || url.username || url.password) throw new Error('A secure CDN connection is required.')
     const headers = headerRecord({ 'Content-Type': 'application/json', Origin: url.origin,
         Cookie: `id=${encodeURIComponent(settings.userId)}; access_token=${encodeURIComponent(settings.authToken)}` })
-    const response = await apiFetch(settings, url.toString(), { ...init, headers, credentials: 'omit' })
+    const response = await apiFetch(settings, url.toString(), { ...init, headers, credentials: 'omit' }, undefined, { cookieSessionOnly: true })
     return response
 }
 async function request(settings: AppSettings, path: string, init: RequestInit = {}) {

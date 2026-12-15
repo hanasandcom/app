@@ -501,7 +501,8 @@ export default function App() {
                             screenOptions={({ route }) => ({
                                 headerShown: false,
                                 tabBarShowLabel: true,
-                                tabBarLabel: route.name === 'Explore' ? 'Menu' : route.name === 'Home' ? 'AI' : route.name === 'Intelligence' ? 'Intel' : route.name === 'VirtualMachines' ? 'VMs' : route.name,
+                                tabBarLabel: route.name === 'VirtualMachines' ? 'Infra' : route.name === 'Explore' ? 'Menu' : route.name === 'Home' ? 'AI' : route.name === 'Intelligence' ? 'Intel' : route.name,
+                                tabBarAccessibilityLabel: route.name === 'VirtualMachines' ? 'Infra' : undefined,
                                 tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
                                 tabBarStyle: {
                                     position: 'absolute',
@@ -525,9 +526,9 @@ export default function App() {
                                     marginHorizontal: 2,
                                     ...(!primaryTabRoutes.includes(route.name) ? { display: 'none' as const } : {}),
                                 },
-                                tabBarIcon: ({ color, focused }) => {
+                                tabBarIcon: ({ color }) => {
                                     const Icon = tabIcons[route.name as keyof typeof tabIcons] || Compass
-                                    return <Icon color={color} size={focused ? 22 : 20} strokeWidth={2.1} />
+                                    return <Icon color={color} size={21} strokeWidth={2.1} />
                                 },
                                 sceneStyle: { backgroundColor: activePalette.background },
                             })}

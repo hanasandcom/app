@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { randomUUID } from 'expo-crypto'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { ArrowUp, Sparkles } from 'lucide-react-native'
+import { ArrowUp, ChevronDown, Clock3, Pencil, Sparkles } from 'lucide-react-native'
 import type { AiChatMessage, AppSettings, DesktopAgentStatus } from '../types'
 import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
 import { InlineNotice, PillButton, Screen } from '../components/ui'
@@ -29,14 +29,16 @@ export function HomeScreen({
     const [prompt, setPrompt] = useState('')
     const [busy, setBusy] = useState(false)
     const [membership, setMembership] = useState<AiMembershipState>({ scope: '', status: 'loading' })
-    const [membershipRevision, setMembershipRevision] = useState(0)
+    const [membershipRevision] = useState(0)
     const [selectedAgent, setSelectedAgent] = useState<'hanasand' | 'chatgpt'>('hanasand')
+    const [modelMenuOpen, setModelMenuOpen] = useState(false)
+    const [promptFocused, setPromptFocused] = useState(false)
     const [conversations, setConversations] = useState<AiConversation[]>([])
     const [activeConversationId, setActiveConversationId] = useState('')
     const [workspaceLoading, setWorkspaceLoading] = useState(true)
     const [workspaceError, setWorkspaceError] = useState('')
     const [historyVisible, setHistoryVisible] = useState(false)
-    const [workspaceRevision, setWorkspaceRevision] = useState(0)
+    const [workspaceRevision] = useState(0)
     const [portalItems, setPortalItems] = useState<PromptPortalItem[]>([])
     const [portalError, setPortalError] = useState('')
     const [portalUncertain, setPortalUncertain] = useState(false)
@@ -44,15 +46,12 @@ export function HomeScreen({
     const [portalHistory, setPortalHistory] = useState<AiPortalHistoryState>({ scope: '', status: 'loading' })
     const [portalRevision, setPortalRevision] = useState(0)
     const [desktopStatus, setDesktopStatus] = useState<DesktopAgentStatus | null>(null)
-    const [desktopIssue, setDesktopIssue] = useState('')
+    const [, setDesktopIssue] = useState('')
     const [desktopScreenshotUri, setDesktopScreenshotUri] = useState('')
     const [screenPreviewSize, setScreenPreviewSize] = useState({ width: 1, height: 1 })
     const [remoteKeyboardText, setRemoteKeyboardText] = useState('')
     const [remoteKeyboardVisible, setRemoteKeyboardVisible] = useState(false)
     const [remoteBusy, setRemoteBusy] = useState('')
-    const desktopConnectionLabel = desktopStatus?.ok
-        ? `${desktopStatus.hostname || 'Mac'} · ${desktopStatus.platform || 'desktop'}`
-        : desktopIssue || (remoteBusy === 'pc' ? 'Connecting to desktop…' : 'Desktop not connected')
     const remoteKeyboardInputRef = useRef<TextInput | null>(null)
     const aiMessagesRef = useRef<WorkspaceMessage[]>([])
     const saveAiMessagesRef = useRef(onSaveAiMessages)
@@ -221,14 +220,6 @@ export function HomeScreen({
         })
         messageSyncQueue.current = next
         return next
-    }
-    async function refreshWorkspace() {
-        setMembershipRevision(value => value + 1)
-        setPortalRevision(value => value + 1)
-        try {
-            await syncPendingMessages()
-            setWorkspaceRevision(value => value + 1)
-        } catch (cause) { setWorkspaceError(cause instanceof Error ? cause.message : 'Chat history could not be synced.') }
     }
     function startNewConversation() {
         const existing = conversationsRef.current.find(item => !persistedConversationIds.current.has(item.id) && !item.messages.length)
@@ -450,17 +441,12 @@ export function HomeScreen({
     }
 
     return (
-        <Screen title='Hanasand AI' subtitle='' scroll={false} contentStyle={styles.aiScreen}>
+        <Screen title='Hanasand AI' subtitle='' scroll={false} contentStyle={styles.aiScreen} right={<View style={{ flexDirection: 'row', gap: spacing.xs }}><Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => setHistoryVisible(value => !value)} disabled={busy || workspaceLoading} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={19} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={19} color={theme.text} /></Pressable></View>}>
             <View style={styles.aiRoot}>
-                <View style={styles.remoteButtonRow}>
-                    <PillButton small label='Conversations' disabled={busy || workspaceLoading} onPress={() => setHistoryVisible(value => !value)} />
-                    <PillButton small label='New chat' disabled={busy || workspaceLoading} onPress={startNewConversation} />
-                    <PillButton small label={pendingMessageSync.current.size ? 'Retry sync' : 'Refresh'} disabled={busy || workspaceLoading} onPress={() => void refreshWorkspace()} />
-                </View>
                 {!!activeConversation && <Text numberOfLines={1} style={styles.conversationTitle}>{activeConversation.title}</Text>}
                 <InlineNotice message={workspaceError} />
-                {membershipStatus === 'error' && <InlineNotice message={`${membership.error || 'AI history access could not be checked.'} Use Refresh to retry.`} />}
-                {!contextReady && membershipStatus !== 'error' && <Text style={styles.emptyChat}>{membershipStatus === 'loading' ? 'Checking AI history access…' : portalHistory.status === 'error' ? 'Conversation history is unavailable. Use Refresh to retry before sending.' : 'Loading complete conversation history…'}</Text>}
+                {membershipStatus === 'error' && <InlineNotice message={`${membership.error || 'AI history access could not be checked.'} Reopen this page to retry.`} />}
+                {!contextReady && membershipStatus !== 'error' && <Text style={styles.emptyChat}>{membershipStatus === 'loading' ? 'Checking AI history access…' : portalHistory.status === 'error' ? 'Conversation history is unavailable. Reopen this page to retry before sending.' : 'Loading complete conversation history…'}</Text>}
                 {workspaceLoading && <Text style={styles.emptyChat}>Loading conversations…</Text>}
                 {historyVisible && <ScrollView style={{ maxHeight: 180 }} contentContainerStyle={{ gap: 6 }}>
                     {conversations.filter(item => !item.archivedAt).map(item => <PillButton key={item.id} label={item.title} tone={item.id === activeConversationId ? 'accent' : 'default'} disabled={busy || workspaceLoading} onPress={() => selectConversation(item.id)} />)}
@@ -474,23 +460,15 @@ export function HomeScreen({
                     </View>
                 </>}
 
-                <Pressable
+                {!!desktopScreenshotUri && <Pressable
                     accessibilityRole='button'
-                    accessibilityLabel={desktopScreenshotUri ? 'Tap Mac screen preview to click the Mac' : desktopConnectionLabel}
-                    disabled={!desktopScreenshotUri}
+                    accessibilityLabel='Tap Mac screen preview to click the Mac'
                     onLayout={event => setScreenPreviewSize(event.nativeEvent.layout)}
-                    onPress={event => desktopScreenshotUri ? void clickDesktopPreview(event.nativeEvent.locationX, event.nativeEvent.locationY) : undefined}
+                    onPress={event => void clickDesktopPreview(event.nativeEvent.locationX, event.nativeEvent.locationY)}
                     style={({ pressed }) => [styles.macWindow, pressed && desktopScreenshotUri && styles.pressed]}
                 >
-                    {desktopScreenshotUri ? (
-                        <Image source={{ uri: desktopScreenshotUri }} style={styles.macPreview} resizeMode='contain' />
-                    ) : (
-                        <View style={styles.macPlaceholder}>
-                            <View style={[styles.infraDot, desktopStatus?.ok ? styles.infraDotLive : styles.infraDotIdle]} />
-                            <Text style={styles.macStatusText}>{desktopConnectionLabel}</Text>
-                        </View>
-                    )}
-                </Pressable>
+                    <Image source={{ uri: desktopScreenshotUri }} style={styles.macPreview} resizeMode='contain' />
+                </Pressable>}
 
                 <View style={styles.remoteButtonRow}>
                     <PillButton small label={desktopStatus?.ok ? 'Refresh desktop' : 'Connect desktop'} disabled={!!remoteBusy} onPress={() => void refreshDesktopStatus(true)} />
@@ -618,15 +596,14 @@ export function HomeScreen({
                     )}
                 </ScrollView>
 
-                {(canUseChatGpt || selectedAgent === 'chatgpt') && (
-                    <View style={{ flexDirection: 'row', alignSelf: 'flex-start', gap: 8, marginBottom: 2 }}>
-                        {([['hanasand', 'Hanasand GPT'], ['chatgpt', 'ChatGPT']] as const).map(([agent, label]) => (
-                            <Pressable key={agent} accessibilityRole='button' accessibilityState={{ selected: selectedAgent === agent }} disabled={busy || agent === 'chatgpt' && !canUseChatGpt} onPress={() => { setSelectedAgent(agent) }} style={{ borderRadius: 999, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: selectedAgent === agent ? theme.surfaceStrong : theme.ambientNeutral, paddingHorizontal: 12, paddingVertical: 7 }}>
-                                <Text style={{ color: selectedAgent === agent ? theme.accent : theme.text, fontSize: 12, fontWeight: '700' }}>{label}</Text>
-                            </Pressable>
-                        ))}
-                    </View>
-                )}
+                {(promptFocused || modelMenuOpen) && (canUseChatGpt || selectedAgent === 'chatgpt') && <View style={{ position: 'relative', alignSelf: 'flex-start' }}>
+                    {modelMenuOpen && <View style={{ position: 'absolute', left: 0, bottom: 42, zIndex: 20, minWidth: 160, padding: 5, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
+                        {([['hanasand', 'Hanasand GPT'], ['chatgpt', 'ChatGPT']] as const).map(([agent, label]) => <Pressable key={agent} accessibilityRole='button' accessibilityState={{ selected: selectedAgent === agent, disabled: agent === 'chatgpt' && !canUseChatGpt }} disabled={busy || agent === 'chatgpt' && !canUseChatGpt} onPress={() => { setSelectedAgent(agent); setModelMenuOpen(false) }} style={{ paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, opacity: agent === 'chatgpt' && !canUseChatGpt ? 0.45 : 1 }}><Text style={{ color: selectedAgent === agent ? theme.accent : theme.text, fontWeight: '600' }}>{label}</Text></Pressable>)}
+                    </View>}
+                    <Pressable accessibilityRole='button' accessibilityLabel='Choose AI model' accessibilityState={{ expanded: modelMenuOpen }} disabled={busy} onPress={() => setModelMenuOpen(value => !value)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5 }}>
+                        <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>{selectedAgent === 'chatgpt' ? 'ChatGPT' : 'Hanasand GPT'}</Text><ChevronDown size={14} color={theme.textMuted} />
+                    </Pressable>
+                </View>}
                 <View style={styles.promptShell}>
                     <Sparkles color={theme.textMuted} size={15} strokeWidth={2.1} />
                     <TextInput
@@ -636,6 +613,8 @@ export function HomeScreen({
                         placeholderTextColor={theme.textSoft}
                         style={styles.promptInput}
                         returnKeyType='send'
+                        onFocus={() => setPromptFocused(true)}
+                        onBlur={() => { setPromptFocused(false); setModelMenuOpen(false) }}
                         onSubmitEditing={() => void submitPrompt()}
                     />
                     {prompt.trim() ? (
