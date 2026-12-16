@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Text, View } from 'react-native'
+import { View } from 'react-native'
+import { Text } from '../../components/LocalizedText'
 import { GlassCard, InlineNotice, PillButton } from '../../components/ui'
 import { useAppTheme } from '../../theme/context'
 import { policyPayload, rateScopes, type RateOverride, type RatePolicy, type RateRoute } from '../../lib/rate-limits'

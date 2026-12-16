@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native'
+import { ActivityIndicator, Linking, Pressable, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { ArrowLeft, RotateCw } from 'lucide-react-native'
 import { WebView } from 'react-native-webview'
 import type { AppSettings } from '../types'

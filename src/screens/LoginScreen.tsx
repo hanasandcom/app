@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { Text, TextInput } from '../components/LocalizedText'
 import { LinearGradient } from 'expo-linear-gradient'
 import * as Crypto from 'expo-crypto'
 import * as WebBrowser from 'expo-web-browser'

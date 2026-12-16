@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { AppState, Text, View, type ScrollView } from 'react-native'
+import { AppState, View, type ScrollView } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import Svg, { Path } from 'react-native-svg'
 import type { AppSettings } from '../types'

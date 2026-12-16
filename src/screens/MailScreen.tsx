@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActionSheetIOS, Alert, BackHandler, Platform, Pressable, StyleSheet, Text, View } from 'react-native'
+import { ActionSheetIOS, Alert, BackHandler, Platform, Pressable, StyleSheet, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { ChevronDown, Mail, Paperclip, Search } from 'lucide-react-native'
 import * as Sharing from 'expo-sharing'
 import type { AppSettings } from '../types'
@@ -394,7 +395,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
             <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close mail search' : 'Search mail'} onPress={() => {
                 if (searchOpen) { setQuery(''); applySearch('') }
                 setSearchOpen(value => !value)
-            }} style={styles.headerIconButton}><Search color={theme.text} size={20} /></Pressable>
+            }} style={styles.headerIconButton}><Search color={theme.text} size={18} /></Pressable>
             <Pressable accessibilityRole='button' accessibilityLabel='Create message' onPress={() => compose('new')} disabled={!overview || loading || busy || !overview.canSend} style={({ pressed }) => [styles.createButton, pressed && { opacity: 0.82 }]}><Text style={styles.createLabel}>Create</Text></Pressable>
         </View> : undefined} refreshing={pullRefreshing} onRefresh={view === 'list' ? () => { if (!busy && !busyRef.current) void refresh(undefined, true) } : undefined}>
             {!!error && (view !== 'list' || messages.length > 0) && <InlineNotice message={error} />}
@@ -505,9 +506,9 @@ function createStyles(theme: ThemePalette) {
         message: { gap: 5, paddingVertical: spacing.md, borderBottomWidth: 1, borderColor: theme.surfaceBorderSoft },
         mailControls: { gap: 7, marginBottom: 2 },
         headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-        headerIconButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
-        createButton: { paddingHorizontal: 18, paddingVertical: 11, borderRadius: 999, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.surfaceStrong },
-        createLabel: { color: '#fff', fontSize: 14, fontWeight: '500' },
+        headerIconButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface },
+        createButton: { height: 38, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface },
+        createLabel: { color: theme.text, fontSize: 13, fontWeight: '600' },
         searchField: { minHeight: 50, borderRadius: 25, backgroundColor: theme.surfaceStrong, borderWidth: 1, borderColor: theme.surfaceBorderSoft, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 11 },
         searchInput: { flex: 1, minHeight: 48, color: theme.text, fontSize: 15, paddingVertical: 0 },
         searchAction: { color: theme.accent, fontSize: 13, fontWeight: '700', paddingVertical: 8 },

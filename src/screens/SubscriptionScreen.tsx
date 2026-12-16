@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Linking, Text, View } from 'react-native'
+import { Linking, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { accountToolKey, createAccountBillingPortal, loadAccountSubscription } from '../lib/account-system-tools'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'

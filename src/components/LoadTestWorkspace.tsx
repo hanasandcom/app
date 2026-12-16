@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { VoiceTextInput } from './VoiceTextInput'
-import { Text, View } from 'react-native'
+import { View } from 'react-native'
+import { Text } from './LocalizedText'
 import Svg, { Polyline } from 'react-native-svg'
 import { GlassCard, PillButton, SectionTitle } from './ui'
 import { useAppTheme } from '../theme/context'

@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
-import { Alert, Image, ScrollView, Text, View } from 'react-native'
+import { Alert, Image, ScrollView, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import * as FileSystem from 'expo-file-system/legacy'
 import * as Print from 'expo-print'

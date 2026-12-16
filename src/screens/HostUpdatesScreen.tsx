@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { Text, View } from 'react-native'
+import { View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { accountToolKey, loadHostUpdates, pendingUpdateTiming, type HostUpdates, type UpdateHost } from '../lib/account-system-tools'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'

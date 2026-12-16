@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useIsFocused } from '@react-navigation/native'
-import { Alert, Text, View, type ScrollView } from 'react-native'
+import { Alert, Pressable, View, type ScrollView } from 'react-native'
+import { Text } from '../components/LocalizedText'
+import { Plus, X } from 'lucide-react-native'
 import type { AppSettings, OrganizationSection } from '../types'
 import {
     accountRequest, fetchOrganizations, fetchOrganizationMembers, fetchOrganizationInvites,
@@ -29,13 +31,20 @@ export function OrganizationsScreen({ settings, selectedOrganizationId, onSelect
     const [tab, setTab] = useState<OrganizationSection>(initialSection || 'Overview')
     const scrollViewRef = useRef<ScrollView>(null)
     const focused = useIsFocused()
-    useEffect(() => { if (focused) setTab(initialSection || 'Overview') }, [focused, initialSection])
+    const focusedBefore = useRef(false)
+    useEffect(() => {
+        if (!focused) return
+        setTab(initialSection || 'Overview')
+        if (focusedBefore.current) setRevision(value => value + 1)
+        focusedBefore.current = true
+    }, [focused, initialSection])
     useEffect(() => { if (focused) scrollViewRef.current?.scrollTo({ y: 0, animated: false }) }, [focused, tab])
     const [members, setMembers] = useState<OrganizationMember[]>([])
     const [invites, setInvites] = useState<OrganizationInvite[]>([])
     const [draft, setDraft] = useState<OrganizationSettings>({})
     const [savedSettings, setSavedSettings] = useState<OrganizationSettings | null>(null)
     const [loading, setLoading] = useState(false)
+    const [pullRefreshing, setPullRefreshing] = useState(false)
     const [detailsLoading, setDetailsLoading] = useState(false)
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState('')
@@ -59,9 +68,32 @@ export function OrganizationsScreen({ settings, selectedOrganizationId, onSelect
             setOrganizations(value)
             setSelectedId(current => value.some(item => item.id === current) ? current : '')
         }).catch(cause => { if (active) { setError(errorMessage(cause)); setOrganizations([]) } })
-            .finally(() => { if (active) setLoading(false) })
+            .finally(() => { if (active) { setLoading(false); setPullRefreshing(false) } })
         return () => { active = false }
     }, [settings.apiBaseUrl, settings.authToken, settings.userId, settings.impersonationToken, revision])
+    useEffect(() => {
+        if (!focused) return
+        const timer = setInterval(() => {
+            void (async () => {
+                try {
+                    const value = await fetchOrganizations(settings)
+                    setOrganizations(value)
+                    setSelectedId(current => value.some(item => item.id === current) ? current : '')
+                    const current = value.find(item => item.id === selectedId)
+                    if (!current) return
+                    const [nextSettings, nextMembers, nextInvites] = await Promise.allSettled([
+                        fetchOrganizationSettings(settings, current.id),
+                        fetchOrganizationMembers(settings, current.id),
+                        mayManage ? fetchOrganizationInvites(settings, current.id) : Promise.resolve(null),
+                    ])
+                    if (nextSettings.status === 'fulfilled') setSavedSettings(nextSettings.value)
+                    if (nextMembers.status === 'fulfilled') setMembers(nextMembers.value)
+                    if (nextInvites.status === 'fulfilled' && nextInvites.value) setInvites(nextInvites.value)
+                } catch { /* Keep the current organization data visible if a background refresh fails. */ }
+            })()
+        }, 30_000)
+        return () => clearInterval(timer)
+    }, [focused, selectedId, mayManage, settings.apiBaseUrl, settings.authToken, settings.userId, settings.impersonationToken])
     useEffect(() => {
         let active = true
         setMembers([]); setInvites([]); setSavedSettings(null); setDraft({}); setDetailErrors([])
@@ -106,23 +138,17 @@ export function OrganizationsScreen({ settings, selectedOrganizationId, onSelect
         await mutation('settings', 'PUT', { ...draft, name: draft.name.trim(), slug: draft.slug?.trim() || '', retentionDays })
     }
 
-    return <Screen title={selected && tab !== 'Overview' ? tab : 'Organizations'} subtitle={selected?.name || 'Your workspaces'} scrollViewRef={scrollViewRef} right={<PillButton small label='Refresh' disabled={busy || loading || detailsLoading} onPress={() => setRevision(value => value + 1)} />}>
+    return <Screen title={selected && tab !== 'Overview' ? tab : 'Organizations'} scrollViewRef={scrollViewRef}
+        refreshing={pullRefreshing} onRefresh={() => { setPullRefreshing(true); setRevision(value => value + 1) }}
+        right={(!selected || tab === 'Overview') ? <Pressable accessibilityRole='button' accessibilityLabel={creating ? 'Cancel organization creation' : 'Create organization'}
+            disabled={busy || impersonating} onPress={() => setCreating(value => !value)}
+            style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surface, opacity: pressed ? 0.82 : 1 })}>
+            {creating ? <X color={theme.text} size={19} /> : <Plus color={theme.text} size={20} />}
+        </Pressable> : null}>
         {selected && <DropdownMenu label={tab} title='Organization sections' disabled={busy} items={(['Overview', 'Team', 'Settings'] as const).map(item => ({ label: item, selected: tab === item, onPress: () => setTab(item) }))} />}
         {impersonating && <InlineNotice tone='info' message='Organization changes are disabled while impersonating. Return to your own account first.' />}
         <InlineNotice message={error} /><InlineNotice message={notice} tone='success' />
-        {(!selected || tab === 'Overview') && <GlassCard style={styles.card}>
-            <SectionTitle eyebrow='Workspaces' title='Your organizations' body='Select an organization to view its team and settings.' />
-            <View style={styles.row}>
-                <PillButton label={creating ? 'Cancel creation' : 'Create organization'} tone='accent' disabled={busy || impersonating} onPress={() => setCreating(value => !value)} />
-                <DropdownMenu label={selected?.name || 'Choose organization'} title='Your organizations' disabled={busy || loading} items={[
-                    { label: 'Personal workspace', selected: !selectedId, onPress: () => choose('') },
-                    ...organizations.map(organization => ({
-                        label: `${organization.name} · ${organization.lifecycleStatus || organization.status || 'active'}`,
-                        selected: selectedId === organization.id,
-                        onPress: () => choose(organization.id),
-                    })),
-                ]} />
-            </View>
+        {creating && (!selected || tab === 'Overview') && <GlassCard style={styles.card}>
             {creating && <>
                 <LabeledInput label='Organization name' value={createName} onChangeText={setCreateName} />
                 <PillButton label='Create organization' tone='accent' disabled={busy || impersonating || !createName.trim()} onPress={() => void act(async () => {
@@ -131,9 +157,8 @@ export function OrganizationsScreen({ settings, selectedOrganizationId, onSelect
                     setCreating(false); setCreateName(''); choose(payload.organization.id)
                 }, 'Organization created.')} />
             </>}
-            {loading && <Text style={styles.meta}>Loading organizations…</Text>}
-            {!loading && !error && !organizations.length && <Text style={styles.meta}>You do not belong to an organization yet.</Text>}
         </GlassCard>}
+        {!loading && !error && !selected && !organizations.length && <Text style={styles.meta}>You do not belong to an organization yet.</Text>}
         {selected && <>
             {detailsLoading && <Text style={styles.meta}>Loading organization…</Text>}
             {detailErrors.map(item => <InlineNotice key={item} message={item} />)}

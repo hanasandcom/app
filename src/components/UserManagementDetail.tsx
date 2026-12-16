@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Image, Text, View } from 'react-native'
+import { Image, View } from 'react-native'
+import { Text } from './LocalizedText'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, SectionTitle } from './ui'
 import { useAppTheme } from '../theme/context'

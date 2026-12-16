@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useIsFocused } from '@react-navigation/native'
-import { Alert, Platform, Text, View } from 'react-native'
+import { Alert, Platform, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { deleteHanasandAccount, fetchProfileStats, friendlyPasskeyError, type MobileProfileStats } from '../lib/api'
 import {

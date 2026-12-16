@@ -1,4 +1,5 @@
-import { Text, View } from 'react-native'
+import { View } from 'react-native'
+import { Text } from '../../components/LocalizedText'
 import { GlassCard, PillButton } from '../../components/ui'
 import { useAppTheme } from '../../theme/context'
 import { metric, text, type PrivacyRow } from './model'

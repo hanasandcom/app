@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { VoiceTextInput } from '../../components/VoiceTextInput'
-import { Text, View } from 'react-native'
+import { View } from 'react-native'
+import { Text } from '../../components/LocalizedText'
 import { useAppTheme } from '../../theme/context'
 import { thesisInputKey } from './policy'
 

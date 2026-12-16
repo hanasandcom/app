@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { BackHandler, Pressable, Text, View } from 'react-native'
+import { BackHandler, Pressable, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { apiFetch } from '../lib/api'
 import { workspaceRequestTimeoutMs } from '../lib/workspace-timeout'

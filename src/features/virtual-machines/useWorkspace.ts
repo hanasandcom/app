@@ -91,7 +91,7 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
         if (!confirm) { dispatch(); return }
         Alert.alert(title, explanation, [{ text: 'Cancel', style: 'cancel' }, { text: 'Confirm', style: ['delete', 'stop_all'].includes(kind) ? 'destructive' : 'default', onPress: dispatch }])
     }
-    const openConsole = (generation: number) => request(generation, 'console', selected, 'Open VM console', 'Opening the console may start this VM if it is stopped.', async op => {
+    const openConsole = (generation: number, target = selected) => request(generation, 'console', target, 'Open VM console', 'Opening the console may start this VM if it is stopped.', async op => {
         const ownedEpoch = privateEpoch.current
         const live = services.openConsole(settings, ops, op, randomUUID(), {
             onBootOutput: data => { if (ops.sessionCurrent(settings) && privateEpoch.current === ownedEpoch) setBoot(value => `${value}${data}`.slice(-32768)) },

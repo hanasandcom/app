@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { AppState, Linking, Pressable, Text, View } from 'react-native'
+import { AppState, Linking, Pressable, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import { Search, X } from 'lucide-react-native'
 import type { AppSettings } from '../types'

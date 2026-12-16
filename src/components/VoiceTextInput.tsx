@@ -1,8 +1,10 @@
 import { createContext, forwardRef, type ReactNode, useContext, useId, useMemo, useRef, useState } from 'react'
-import { Alert, Platform, Pressable, StyleSheet, TextInput, View, type TextInputProps } from 'react-native'
+import { Alert, Platform, Pressable, StyleSheet, View, type TextInputProps } from 'react-native'
+import { TextInput } from './LocalizedText'
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition'
 import { Mic, MicOff } from 'lucide-react-native'
 import { useAppTheme } from '../theme/context'
+import type { AppLanguage } from '../lib/localization'
 
 type VoiceTarget = { id: string; baseValue: string; onChangeText?: (value: string) => void }
 type VoiceInputRequest = { id: string; value: string; onChangeText?: (value: string) => void }
@@ -16,17 +18,12 @@ function combineSpeech(base: string, transcript: string) {
     return `${base}${/\s$/.test(base) || /^[,.;:!?]/.test(transcript) ? '' : ' '}${transcript}`
 }
 
-function preferredLocale() {
-    try { return Intl.DateTimeFormat().resolvedOptions().locale || 'en-US' }
-    catch { return 'en-US' }
-}
-
 function localeKey(locale: string) {
     return locale.replaceAll('_', '-').toLowerCase()
 }
 
-async function recognitionLocale() {
-    const preferred = preferredLocale()
+async function recognitionLocale(language: AppLanguage) {
+    const preferred = ({ en: 'en-US', nb: 'nb-NO', es: 'es-ES' } satisfies Record<AppLanguage, string>)[language]
     try {
         const { locales } = await ExpoSpeechRecognitionModule.getSupportedLocales({})
         if (!locales.length) return preferred
@@ -49,7 +46,7 @@ function recognitionErrorMessage(error: string) {
     return 'Speech recognition could not start. Check microphone access and try again.'
 }
 
-export function VoiceInputProvider({ children }: { children: ReactNode }) {
+export function VoiceInputProvider({ children, language = 'en' }: { children: ReactNode; language?: AppLanguage }) {
     const [activeId, setActiveId] = useState('')
     const target = useRef<VoiceTarget | null>(null)
 
@@ -95,7 +92,7 @@ export function VoiceInputProvider({ children }: { children: ReactNode }) {
                         return
                     }
                 }
-                const lang = await recognitionLocale()
+                const lang = await recognitionLocale(language)
                 target.current = { id: input.id, baseValue: input.value, onChangeText: input.onChangeText }
                 setActiveId(input.id)
                 ExpoSpeechRecognitionModule.start({
@@ -110,7 +107,7 @@ export function VoiceInputProvider({ children }: { children: ReactNode }) {
                 Alert.alert('Voice input unavailable', 'Speech recognition could not start. Try again or check your device settings.')
             }
         },
-    }), [activeId])
+    }), [activeId, language])
 
     return <VoiceInputContext.Provider value={value}>{children}</VoiceInputContext.Provider>
 }

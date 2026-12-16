@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Text, View } from 'react-native'
+import { View } from 'react-native'
+import { Text } from './LocalizedText'
 import { filterBackupFiles, type BackupFile, type BackupOperation } from '../lib/database-operations'
 import { GlassCard, PillButton, SectionTitle } from './ui'
 import { DatabaseInput } from './DatabaseQuery'

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, AppState, Text, View } from 'react-native'
+import { Alert, AppState, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
 import type { AppSettings } from '../types'
 import {

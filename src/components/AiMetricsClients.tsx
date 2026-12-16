@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Text, View } from 'react-native'
+import { View } from 'react-native'
+import { Text } from './LocalizedText'
 import { GlassCard, PillButton, SectionTitle } from './ui'
 import { useAppTheme } from '../theme/context'
 import { aiPercent, aiValue, type AiMetricsClient, type AiSensor } from '../lib/ai-metrics'

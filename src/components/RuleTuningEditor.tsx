@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from './VoiceTextInput'
-import { Alert, Text, View } from 'react-native'
+import { Alert, View } from 'react-native'
+import { Text } from './LocalizedText'
 import type { AppSettings } from '../types'
 import type { OrganizationRule, RuleCondition, RuleDraft } from '../lib/organization-rules'
 import { validateRuleConditions } from '../lib/organization-rules'

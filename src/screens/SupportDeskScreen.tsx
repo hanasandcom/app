@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, AppState, Text, View, type ScrollView } from 'react-native'
+import { Alert, AppState, View, type ScrollView } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import { randomUUID } from 'expo-crypto'
 import type { AppSettings } from '../types'
@@ -14,7 +15,7 @@ import {
     replyToDeskTicket, setDeskTicketStatus, supportDeskScope, validateSupportAccountChange,
     visibleDeskTickets, type DeskFilters, type DeskTicket, type SupportDesk
 } from '../lib/support-desk'
-import { startSupportLive, type SupportLiveAdapter, type SupportLiveStatus } from '../lib/support-live'
+import { startSupportLive, type SupportLiveAdapter } from '../lib/support-live'
 
 export function SupportDeskScreen({ settings, liveAdapter }: { settings: AppSettings; liveAdapter?: SupportLiveAdapter }) {
     return <SupportDeskWorkspace key={supportDeskScope(settings)} settings={settings} liveAdapter={liveAdapter} />
@@ -27,7 +28,7 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
     const [selected, setSelected] = useState(''), [draft, setDraft] = useState(''), [accountOpen, setAccountOpen] = useState(false)
     const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [verified, setVerified] = useState(false)
     const [error, setError] = useState(''), [notice, setNotice] = useState(''), [uncertain, setUncertain] = useState(false)
-    const [connection, setConnection] = useState<SupportLiveStatus>('Connecting'), [reconnect, setReconnect] = useState(0)
+    const [reconnect, setReconnect] = useState(0)
     const [accountClear, setAccountClear] = useState(0), [customerRevision, setCustomerRevision] = useState(0)
     const live = useRef(true), visible = useRef(false), epoch = useRef(0), review = useRef(0), locked = useRef(false)
     const reading = useRef<AbortController | null>(null), writing = useRef<AbortController | null>(null), queued = useRef(false)
@@ -76,14 +77,19 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
         void load(false)
         return () => { review.current++; reading.current?.abort() }
     }, [focused, foreground])
+    useEffect(() => {
+        if (!focused || !foreground) return
+        const timer = setInterval(() => void load(false), 30_000)
+        return () => clearInterval(timer)
+    }, [focused, foreground])
     sync.current = () => { setCustomerRevision(value => value + 1); void load(false) }
     const liveEnabled = desk?.realtime === true
     useEffect(() => {
         if (!focused || !foreground || !liveEnabled) return
         const controller = new AbortController()
         let stop = () => {}
-        try { stop = startSupportLive(settings, { status: setConnection, changed: () => sync.current() }, controller.signal, liveAdapter) }
-        catch { setConnection('Live updates unavailable') }
+        try { stop = startSupportLive(settings, { status: () => {}, changed: () => sync.current() }, controller.signal, liveAdapter) }
+        catch { /* Periodic refresh remains available if live updates cannot connect. */ }
         return () => { controller.abort(); stop() }
     }, [focused, foreground, liveEnabled, reconnect, liveAdapter])
     async function load(explicit: boolean, target = selectedId.current) {
@@ -184,20 +190,15 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
             return field === 'password' ? 'Password changed. Existing customer sessions were revoked.' : 'Customer email address changed.'
         })
     }
-    return <Screen title='Support' subtitle={desk?.isSupport ? 'Customer conversations · global queue' : 'Conversations with the support team'} scrollViewRef={scroll}
-        right={<PillButton small label='Refresh' disabled={loading || busy} onPress={() => void load(true)} />}>
+    return <Screen title='Support' scrollViewRef={scroll}>
         <InlineNotice message={error} /><InlineNotice message={notice} tone='success' />
         {uncertain && <InlineNotice message='Refresh and review the conversation before another change. Server work may continue after this screen closes.' />}
         {!visible.current && <Text style={meta}>Support is paused while this screen is inactive.</Text>}
-        {loading && <Text accessibilityRole='progressbar' style={meta}>Loading Support…</Text>}
-        {visible.current && !error && <Text style={meta}>{liveEnabled ? connection : desk ? 'Live updates are not active for this queue.' : 'Support connection has not been verified.'}</Text>}
         {desk?.isSupport === false && <View style={{ display: visible.current ? 'flex' : 'none' }}>
             <ProfileSupportPanel settings={settings} revision={customerRevision} />
         </View>}
         {desk?.isSupport && visible.current && <>
-            <View style={row}><PillButton small label={filterOpen ? 'Hide filters' : 'Find conversations'} onPress={() => { review.current++; setFilterOpen(value => !value) }} />
-                <Text style={meta}>{visibleDeskTickets(desk.tickets, applied.current.status).length} matching · {desk.tickets.length} loaded · latest 100 maximum</Text>
-            </View>
+            <View style={row}><PillButton small label={filterOpen ? 'Hide filters' : 'Find conversations'} onPress={() => { review.current++; setFilterOpen(value => !value) }} /></View>
             {filterOpen && <SupportDeskFilters filters={filters} disabled={busy || loading}
                 onChange={value => { review.current++; setFilters(value) }} onApply={() => {
                     try { deskFilterQuery(filters); applied.current = { ...filters }; setFilterOpen(false); void load(false) }
@@ -208,7 +209,7 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
                 <SectionTitle eyebrow={ticket.status === 'closed' ? 'Resolved' : 'Open'} title={ticket.subject} body={ticket.user_name || ticket.user_id || 'Visitor'} />
                 <Text style={meta}>Updated {date(ticket.updated_at)} · Channel: {ticket.channel || 'Not supplied'}</Text>
                 {ticket.feedback_rating != null && <Text style={meta}>Customer feedback: {ticket.feedback_rating}/5{ticket.feedback_comment ? ` · ${ticket.feedback_comment}` : ''}</Text>}
-                <PillButton label={ticket.status === 'closed' ? 'Reopen conversation' : 'Resolve conversation'} disabled={!writable} onPress={status} />
+                <PillButton label={ticket.status === 'closed' ? 'Reopen' : 'Resolve conversation'} disabled={!writable} onPress={status} />
                 {messages.map(item => <View key={item.id} style={{ gap: 5, paddingVertical: 8, borderTopWidth: 1, borderColor: theme.surfaceBorderSoft }}>
                     <Text style={{ color: theme.text, fontWeight: '700' }}>{item.sender_name}</Text>
                     <Text selectable style={{ color: theme.text, lineHeight: 22 }}>{item.body}</Text>
@@ -233,7 +234,7 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
                 <Text style={{ color: theme.text, fontWeight: '700' }}>{item.subject}</Text>
                 <Text style={meta}>{item.user_name || item.user_id || 'Visitor'} · {item.status} · {date(item.updated_at)}</Text>
                 {!!item.last_message && <Text numberOfLines={2} style={meta}>{item.last_message}</Text>}
-                <PillButton small label={`Open conversation: ${item.subject}`} disabled={busy || loading} onPress={() => select(item)} />
+                <PillButton small label={item.status === 'closed' ? 'Reopen' : 'Open'} disabled={busy || loading} onPress={() => select(item)} />
             </GlassCard>)}
             {!ticket && !visibleDeskTickets(desk.tickets, applied.current.status).length && (resolvedOnlyQueue
                 ? <View style={{ gap: 8 }}>

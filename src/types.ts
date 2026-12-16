@@ -27,6 +27,7 @@ export type RootTabParamList = {
 export type AppSettings = {
     themeMode: 'obsidian' | 'graphite' | 'light'
     workspaceMode: 'coding' | 'daily'
+    language: 'en' | 'nb' | 'es'
     siteBaseUrl: string
     apiBaseUrl: string
     selectedOrganizationId?: string

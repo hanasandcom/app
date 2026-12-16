@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useFocusEffect } from '@react-navigation/native'
-import { Pressable, Text, View } from 'react-native'
+import { Pressable, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { ChevronDown, ChevronRight, ExternalLink, Settings2 } from 'lucide-react-native'
 import type { AppSettings } from '../types'
 import { Screen } from '../components/ui'
@@ -64,11 +65,11 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings }: { se
     }
 
     return <Screen title='Menu'>
-        <Pressable accessibilityRole='button' accessibilityLabel='App settings' onPress={onOpenSettings} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: pressed ? theme.accentSoft : theme.backgroundAlt, paddingHorizontal: 16, paddingVertical: 16 })}>
+        <Pressable accessibilityRole='button' accessibilityLabel='Settings' onPress={onOpenSettings} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: pressed ? theme.accentSoft : theme.backgroundAlt, paddingHorizontal: 16, paddingVertical: 16 })}>
             <Settings2 color={theme.text} size={20} strokeWidth={2} />
             <View style={{ flex: 1 }}>
-                <Text style={{ color: theme.text, fontSize: 16, fontWeight: '700' }}>App settings</Text>
-                <Text style={{ color: theme.textMuted, fontSize: 13, marginTop: 3 }}>Theme, workspace, and app preferences</Text>
+                <Text style={{ color: theme.text, fontSize: 16, fontWeight: '700' }}>Settings</Text>
+                <Text style={{ color: theme.textMuted, fontSize: 13, marginTop: 3 }}>Account and preferences</Text>
             </View>
             <ChevronRight size={18} color={theme.textSoft} />
         </Pressable>

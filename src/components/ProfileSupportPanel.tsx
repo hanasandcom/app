@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from './VoiceTextInput'
-import { Alert, Text, View, type TextInputProps } from 'react-native'
+import { Alert, View, type TextInputProps } from 'react-native'
+import { Text } from './LocalizedText'
 import { randomUUID } from 'expo-crypto'
 import type { AppSettings } from '../types'
 import { canEditCustomerSupportInput, canRefreshCustomerSupport, CustomerSupportReviews } from '../lib/profile-support'

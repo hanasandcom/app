@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { VoiceTextInput } from '../../components/VoiceTextInput'
-import { Switch, Text, View } from 'react-native'
+import { Switch, View } from 'react-native'
+import { Text } from '../../components/LocalizedText'
 import { PillButton } from '../../components/ui'
 import { useAppTheme } from '../../theme/context'
 import type { RateRoute } from '../../lib/rate-limits'

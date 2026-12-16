@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View, useWindowDimensions } from 'react-native'
+import { Alert, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { Text } from './LocalizedText'
 import { ArrowLeft, CircleDot, Cog, LifeBuoy, LogOut, Palette, Shield, Smartphone, UserRound } from 'lucide-react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { AppSettings } from '../types'
@@ -47,6 +48,7 @@ export function SettingsDrawer({
     const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
     const saveQueue = useRef<Promise<void>>(Promise.resolve())
     const contentScrollOffset = useRef(0)
+    const contentScrollRef = useRef<ScrollView | null>(null)
     settingsRef.current = settings
     const compactDrawer = width < 760
     const drawerWidth = compactDrawer ? Math.max(width - 24, 280) : Math.min(width * 0.88, 1040)
@@ -57,16 +59,18 @@ export function SettingsDrawer({
     const theme = useMemo(() => getThemePalette(draft.themeMode), [draft.themeMode])
     const dismissPan = useMemo(() => PanResponder.create({
         onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponderCapture: (_, gesture) => contentScrollOffset.current <= 0 && gesture.dy > 0
-            && (gesture.dy >= 120 || (gesture.dy >= 48 && gesture.vy >= 1.15)),
+        onMoveShouldSetPanResponderCapture: (_, gesture) => contentScrollOffset.current <= 1 && gesture.dy > 0
+            && gesture.dy > Math.abs(gesture.dx) * 1.15
+            && (gesture.dy >= 64 || (gesture.dy >= 40 && gesture.vy >= 0.65)),
         onPanResponderTerminationRequest: () => false,
         onPanResponderRelease: (_, gesture) => {
-            if (gesture.dy >= 120 || (gesture.dy >= 48 && gesture.vy >= 1.15)) onClose()
+            if (gesture.dy >= 64 || (gesture.dy >= 40 && gesture.vy >= 0.65)) onClose()
         },
     }), [onClose])
 
     useEffect(() => {
         if (open) {
+            contentScrollOffset.current = 0
             const current = saveTimer.current ? pendingDraft.current : settingsRef.current
             if (saveTimer.current) persistDraft(current)
             else pendingDraft.current = current
@@ -130,7 +134,11 @@ export function SettingsDrawer({
                                 return (
                                     <Pressable
                                         key={item.id}
-                                        onPress={() => setSection(item.id)}
+                                        onPress={() => {
+                                            contentScrollOffset.current = 0
+                                            contentScrollRef.current?.scrollTo({ y: 0, animated: false })
+                                            setSection(item.id)
+                                        }}
                                         style={({ pressed }) => [
                                             styles.navItem,
                                             compactDrawer && styles.navItemCompact,
@@ -149,6 +157,7 @@ export function SettingsDrawer({
                         </View>
                     </View>
                     <ScrollView
+                        ref={contentScrollRef}
                         scrollEnabled={section !== 'appearance' || !themeOptionsFit}
                         onScroll={event => { contentScrollOffset.current = event.nativeEvent.contentOffset.y }}
                         scrollEventThrottle={16}
@@ -156,8 +165,36 @@ export function SettingsDrawer({
                     >
                         {section === 'general' && (
                             <View style={styles.sectionColumn}>
-                                <Text style={[styles.sectionTitle, { color: theme.text }]}>General</Text>
-                                <Text style={[styles.sectionBody, { color: theme.textMuted }]}>Choose how Hanasand behaves by default.</Text>
+                                <View style={styles.languageGroup}>
+                                    <View style={{ gap: 4 }}>
+                                        <Text style={[styles.groupLabel, { color: theme.text }]}>Language</Text>
+                                        <Text style={[styles.preferenceBody, { color: theme.textMuted }]}>Choose the language used throughout the app.</Text>
+                                    </View>
+                                    <View style={styles.languageOptions}>
+                                        {([
+                                            { id: 'nb', label: 'Norsk' },
+                                            { id: 'en', label: 'English' },
+                                            { id: 'es', label: 'Español' },
+                                        ] as const).map(option => {
+                                            const active = draft.language === option.id
+                                            return (
+                                                <Pressable
+                                                    key={option.id}
+                                                    accessibilityRole='button'
+                                                    accessibilityState={{ selected: active }}
+                                                    onPress={() => update('language', option.id)}
+                                                    style={({ pressed }) => [
+                                                        styles.languageOption,
+                                                        { backgroundColor: active ? theme.accentSoft : theme.surface, borderColor: active ? theme.surfaceBorder : theme.surfaceBorderSoft },
+                                                        pressed && styles.pressed,
+                                                    ]}
+                                                >
+                                                    <Text style={[styles.languageOptionLabel, { color: theme.text }]}>{option.label}</Text>
+                                                </Pressable>
+                                            )
+                                        })}
+                                    </View>
+                                </View>
                                 <Text style={[styles.groupLabel, { color: theme.text }]}>Workspace mode</Text>
                                 <View style={styles.modeGrid}>
                                     <ModeCard
@@ -179,24 +216,11 @@ export function SettingsDrawer({
                                         theme={theme}
                                     />
                                 </View>
-                                <View style={[styles.preferenceCard, { backgroundColor: theme.surface, borderColor: theme.surfaceBorderSoft }]}>
-                                    <PreferenceRow
-                                        theme={theme}
-                                        title='Use desktop agent first'
-                                        body='Prefer the local desktop agent when it is reachable.'
-                                        value={draft.desktopAgentBaseUrl.startsWith('http')}
-                                        onChange={(value) => {
-                                            update('desktopAgentBaseUrl', value ? settings.desktopAgentBaseUrl || 'https://localhost:45731' : '')
-                                        }}
-                                    />
-                                </View>
                             </View>
                         )}
 
                         {section === 'appearance' && (
                             <View style={styles.sectionColumn}>
-                                <Text style={[styles.sectionTitle, { color: theme.text }]}>Theme</Text>
-                                <Text style={[styles.sectionBody, { color: theme.textMuted }]}>Choose one of two dark themes or a soft off-white light theme.</Text>
                                 <View style={styles.themeStack}>
                                     {themeOptions.map(option => (
                                         <Pressable
@@ -231,8 +255,6 @@ export function SettingsDrawer({
 
                         {section === 'account' && (
                             <View style={styles.sectionColumn}>
-                                <Text style={[styles.sectionTitle, { color: theme.text }]}>Account</Text>
-                                <Text style={[styles.sectionBody, { color: theme.textMuted }]}>Manage your profile, sign-in security, active sessions, and support.</Text>
                                 <View style={[styles.accountActions, { borderColor: theme.surfaceBorderSoft, backgroundColor: theme.surface }]}>
                                     {([
                                         ['Profile', UserRound],
@@ -301,32 +323,6 @@ function ModeCard({
             <Text style={[styles.modeBody, { color: theme.textMuted }]}>{body}</Text>
             <CircleDot color={active ? theme.accent : theme.textSoft} size={22} strokeWidth={2} />
         </Pressable>
-    )
-}
-
-function PreferenceRow({
-    title,
-    body,
-    value,
-    onChange,
-    theme,
-    disabled = false,
-}: {
-    title: string
-    body: string
-    value: boolean
-    onChange: (value: boolean) => void
-    theme: ReturnType<typeof getThemePalette>
-    disabled?: boolean
-}) {
-    return (
-        <View style={[styles.preferenceRow, { borderTopColor: theme.surfaceBorderSoft }]}>
-            <View style={{ flex: 1, paddingRight: spacing.md }}>
-                <Text style={[styles.preferenceTitle, { color: theme.text }]}>{title}</Text>
-                <Text style={[styles.preferenceBody, { color: theme.textMuted }]}>{body}</Text>
-            </View>
-            <Switch value={value} onValueChange={onChange} disabled={disabled} thumbColor={value ? theme.accent : theme.textSoft} trackColor={{ false: theme.accentSoft, true: theme.surfaceBorder }} />
-        </View>
     )
 }
 
@@ -430,6 +426,26 @@ const styles = StyleSheet.create({
     sectionColumn: {
         gap: spacing.lg,
     },
+    languageGroup: {
+        gap: spacing.sm,
+    },
+    languageOptions: {
+        flexDirection: 'row',
+        gap: spacing.sm,
+    },
+    languageOption: {
+        flex: 1,
+        minHeight: 42,
+        borderWidth: 1,
+        borderRadius: 14,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: spacing.sm,
+    },
+    languageOptionLabel: {
+        fontSize: 14,
+        fontWeight: '600',
+    },
     accountActions: {
         borderWidth: 1,
         borderRadius: radius.md,
@@ -498,24 +514,6 @@ const styles = StyleSheet.create({
     modeBody: {
         fontSize: 14,
         lineHeight: 21,
-    },
-    preferenceCard: {
-        borderRadius: radius.lg,
-        borderWidth: 1,
-        overflow: 'hidden',
-    },
-    preferenceRow: {
-        minHeight: 96,
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: spacing.lg,
-        paddingVertical: spacing.md,
-        borderTopWidth: 1,
-    },
-    preferenceTitle: {
-        fontSize: 17,
-        fontWeight: '700',
-        marginBottom: 6,
     },
     preferenceBody: {
         fontSize: 14,

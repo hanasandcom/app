@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppState, Text } from 'react-native'
+import { AppState } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
 import { DatabaseBrowser } from '../components/DatabaseBrowser'

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import { Alert, Image, Linking, Pressable, ScrollView, Text, View } from 'react-native'
+import { Alert, Image, Linking, Pressable, ScrollView, View } from 'react-native'
+import { Text } from './LocalizedText'
 import type { RootContent, PhrasingContent } from 'mdast'
 import { useAppTheme } from '../theme/context'
 import { markdownTree, openMarkdownLink, safeLink } from '../lib/markdown'

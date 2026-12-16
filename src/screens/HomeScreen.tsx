@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActivityIndicator, Alert, AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Alert, AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { randomUUID } from 'expo-crypto'
 import { useIsFocused } from '@react-navigation/native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -428,7 +429,7 @@ export function HomeScreen({
     }
 
     return (
-        <Screen title='Hanasand AI' subtitle='' scroll={false} showWorkspaceControls={!aiUnavailable} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={aiUnavailable ? null : <View style={{ flexDirection: 'row', gap: spacing.xs }}><Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => setHistoryVisible(value => !value)} disabled={busy || workspaceLoading} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={19} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={19} color={theme.text} /></Pressable></View>}>
+        <Screen title='Hanasand AI' subtitle='' scroll={false} showWorkspaceControls={!aiUnavailable} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={aiUnavailable ? null : <View style={{ flexDirection: 'row', gap: spacing.xs }}><Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => setHistoryVisible(value => !value)} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable></View>}>
             <KeyboardAvoidingView style={styles.aiRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
                 {aiUnavailable ? <View style={{ minHeight: 250, marginTop: 65, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: spacing.xl }}><Sparkles size={30} color={theme.textSoft} strokeWidth={1.6} /><Text style={{ color: theme.text, fontSize: 17, fontWeight: '700', textAlign: 'center' }}>Hanasand AI is temporarily unavailable.</Text><Text style={{ color: theme.textMuted, fontSize: 14, lineHeight: 21, textAlign: 'center' }}>Trying again automatically…</Text></View> : <>
                     <InlineNotice message={workspaceError} />

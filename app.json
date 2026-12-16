@@ -12,7 +12,7 @@
       "**/*"
     ],
     "ios": {
-    "buildNumber": "64",
+      "buildNumber": "65",
       "supportsTablet": true,
       "icon": "./assets/icon.png",
       "bundleIdentifier": "com.hanasand.app",
@@ -36,7 +36,14 @@
       }
     },
     "plugins": [
-      ["expo-build-properties", { "ios": { "deploymentTarget": "15.1" } }],
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "deploymentTarget": "15.1"
+          }
+        }
+      ],
       "./plugins/withIosPodDeploymentTarget",
       "expo-camera",
       "expo-media-library",

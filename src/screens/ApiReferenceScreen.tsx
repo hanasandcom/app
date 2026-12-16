@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AppState, Pressable, Text, View } from 'react-native'
+import { AppState, Pressable, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, LabeledInput, PillButton, Screen } from '../components/ui'

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { VoiceTextInput } from './VoiceTextInput'
-import { Alert, ScrollView, Text, View, type TextInputProps } from 'react-native'
+import { Alert, ScrollView, View, type TextInputProps } from 'react-native'
+import { Text } from './LocalizedText'
 import { GlassCard, PillButton, SectionTitle } from './ui'
 import { useAppTheme } from '../theme/context'
 import { databaseCell, type SqlResult } from '../lib/database-operations'

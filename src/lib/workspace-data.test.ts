@@ -17,6 +17,7 @@ const { favoriteGalleryFile, loadGalleryAlbums, loadWorkspaceCronJobs, uploadGal
 const settings: AppSettings = {
     themeMode: 'obsidian',
     workspaceMode: 'daily',
+    language: 'en',
     siteBaseUrl: 'https://hanasand.com',
     apiBaseUrl: 'https://api.example.test/api',
     selectedOrganizationId: 'personal',

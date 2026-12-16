@@ -1,4 +1,5 @@
-import { Text, View } from 'react-native'
+import { View } from 'react-native'
+import { Text } from '../../components/LocalizedText'
 import { useAppTheme } from '../../theme/context'
 export function SystemText({ children, heading = false }: { children: React.ReactNode; heading?: boolean }) {
     const theme = useAppTheme()

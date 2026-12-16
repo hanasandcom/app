@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActivityIndicator, Alert, AppState, Pressable, Text, View } from 'react-native'
+import { ActivityIndicator, Alert, AppState, Pressable, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import * as WebBrowser from 'expo-web-browser'
 import type { AppSettings } from '../types'

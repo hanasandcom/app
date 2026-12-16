@@ -1,8 +1,9 @@
 import { LinearGradient } from 'expo-linear-gradient'
 import { VoiceTextInput } from './VoiceTextInput'
-import { createContext, type ReactNode, type Ref, useContext, useMemo, useState } from 'react'
-import { Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type KeyboardTypeOptions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
-import { AlertCircle, CheckCircle2, ChevronDown, Info, Settings2, X } from 'lucide-react-native'
+import { createContext, type ReactNode, type Ref, useContext, useMemo, useRef, useState } from 'react'
+import { Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View, type KeyboardTypeOptions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
+import { Text } from './LocalizedText'
+import { AlertCircle, CheckCircle2, ChevronDown, Info, X } from 'lucide-react-native'
 import Svg, { Circle, Line, Path } from 'react-native-svg'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { radius, spacing, type ThemePalette } from '../theme/tokens'
@@ -69,9 +70,30 @@ export function Screen({
     const settingsDrawer = useContext(SettingsDrawerContext)
     const theme = useAppTheme()
     const insets = useSafeAreaInsets()
+    const userScrollActive = useRef(false)
     const styles = useMemo(() => createStyles(theme), [theme])
     const body = scroll
-        ? <ScrollView ref={scrollViewRef} onScroll={event => { settingsDrawer?.onContentScroll?.(event.nativeEvent.contentOffset.y); onScroll?.(event) }} scrollEventThrottle={100} keyboardShouldPersistTaps='handled' refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.accent} colors={[theme.accent]} /> : undefined} contentContainerStyle={[styles.content, contentStyle]}>{children}</ScrollView>
+        ? <ScrollView
+            ref={scrollViewRef}
+            onScroll={event => {
+                if (userScrollActive.current) settingsDrawer?.onContentScroll?.(event.nativeEvent.contentOffset.y)
+                onScroll?.(event)
+            }}
+            onScrollBeginDrag={event => {
+                userScrollActive.current = true
+                settingsDrawer?.onContentScroll?.(event.nativeEvent.contentOffset.y)
+            }}
+            onScrollEndDrag={event => {
+                if (userScrollActive.current) settingsDrawer?.onContentScroll?.(event.nativeEvent.contentOffset.y)
+                userScrollActive.current = false
+            }}
+            onMomentumScrollBegin={() => { userScrollActive.current = true }}
+            onMomentumScrollEnd={() => { userScrollActive.current = false }}
+            scrollEventThrottle={100}
+            keyboardShouldPersistTaps='handled'
+            refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.accent} colors={[theme.accent]} /> : undefined}
+            contentContainerStyle={[styles.content, contentStyle]}
+        >{children}</ScrollView>
         : <View style={[styles.content, styles.staticContent, contentStyle]}>{children}</View>
 
     return (
@@ -107,18 +129,13 @@ export function Screen({
             <View style={styles.rootEdges}>
                 <View style={[styles.header, compactHeader && styles.compactHeader, { paddingTop: Math.max(0, safeAreaTopInset(insets.top, Platform.OS) - spacing.xl) + spacing.sm }]}>
                     {left ? <View style={styles.headerLeft}>{left}</View> : null}
-                    <View style={{ flex: 1, minWidth: 112 }}>
-                        <Text style={[styles.title, compactHeader && styles.compactTitle]}>{title}</Text>
+                    <View style={styles.headerTitleWrap}>
+                        <Text numberOfLines={1} style={[styles.title, compactHeader && styles.compactTitle]}>{title}</Text>
                         {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
                         {showWorkspaceControls && settingsDrawer?.openWorkspace && <Pressable accessibilityRole='button' accessibilityLabel={`Switch workspace, ${settingsDrawer.workspaceName || 'Personal'}`} onPress={settingsDrawer.openWorkspace} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingTop: 5 }}><Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 12 }}>{settingsDrawer.workspaceName || 'Personal'}</Text><ChevronDown size={12} color={theme.textMuted} /></Pressable>}
                     </View>
                     <View style={styles.headerActions}>
                         {right}
-                        {settingsDrawer && showWorkspaceControls ? (
-                            <Pressable accessibilityRole='button' accessibilityLabel='Open app settings' onPress={settingsDrawer.openSettings} style={({ pressed }) => [styles.settingsButton, pressed && styles.pressedButton]}>
-                                <Settings2 color={theme.textMuted} size={18} strokeWidth={2.1} />
-                            </Pressable>
-                        ) : null}
                     </View>
                 </View>
                 {body}
@@ -200,12 +217,14 @@ export function DropdownMenu({
     title = 'More options',
     items,
     icon,
+    iconOnly = false,
     disabled = false,
 }: {
     label: string
     title?: string
     items: DropdownMenuItem[]
     icon?: ReactNode
+    iconOnly?: boolean
     disabled?: boolean
 }) {
     const theme = useAppTheme()
@@ -213,10 +232,10 @@ export function DropdownMenu({
     const [visible, setVisible] = useState(false)
     const styles = useMemo(() => createStyles(theme), [theme])
     return <>
-        <Pressable accessibilityRole='button' accessibilityLabel={`${title}: ${label}`} accessibilityState={{ disabled }} disabled={disabled}
-            onPress={() => setVisible(true)} style={({ pressed }) => [styles.menuTrigger, disabled && styles.buttonDisabled, pressed && !disabled && { opacity: 0.8 }]}>
+        <Pressable accessibilityRole='button' accessibilityLabel={iconOnly ? title : `${title}: ${label}`} accessibilityState={{ disabled }} disabled={disabled}
+            onPress={() => setVisible(true)} style={({ pressed }) => [iconOnly ? styles.iconMenuTrigger : styles.menuTrigger, disabled && styles.buttonDisabled, pressed && !disabled && { opacity: 0.8 }]}>
             {icon}
-            <Text numberOfLines={1} style={styles.menuTriggerText}>{label}</Text><ChevronDown size={16} color={theme.textMuted} />
+            {!iconOnly && <><Text numberOfLines={1} style={styles.menuTriggerText}>{label}</Text><ChevronDown size={16} color={theme.textMuted} /></>}
         </Pressable>
         <Modal visible={visible} transparent animationType='fade' onRequestClose={() => setVisible(false)}>
             <View style={[styles.menuBackdrop, {
@@ -557,10 +576,11 @@ function createStyles(theme: ThemePalette) {
             ...StyleSheet.absoluteFillObject,
             opacity: 0.36,
         },
-        header: { paddingHorizontal: spacing.lg, paddingBottom: spacing.md, gap: 6, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start' },
+        header: { minHeight: 64, paddingHorizontal: spacing.lg, paddingBottom: spacing.md, gap: 6, flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'flex-start' },
         compactHeader: { paddingBottom: spacing.xs, alignItems: 'center' },
         headerLeft: { marginRight: spacing.xs },
-        headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginLeft: 'auto', alignSelf: 'flex-end' },
+        headerTitleWrap: { flex: 1, minWidth: 0, overflow: 'hidden' },
+        headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginLeft: 'auto', alignSelf: 'flex-start', marginTop: -2, flexShrink: 0 },
         content: { paddingHorizontal: spacing.lg, paddingBottom: 168, gap: spacing.md },
         staticContent: { flex: 1 },
         eyebrow: { color: theme.textSoft, fontSize: 12, textTransform: 'uppercase', letterSpacing: 2 },
@@ -585,6 +605,7 @@ function createStyles(theme: ThemePalette) {
         buttonDisabled: { opacity: 0.55 },
         buttonLabel: { color: theme.text, fontWeight: '600', fontSize: 14 },
         menuTrigger: { minHeight: 44, borderRadius: radius.md, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surfaceStrong, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+        iconMenuTrigger: { width: 38, height: 38, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surface },
         menuTriggerText: { flexShrink: 1, color: theme.text, fontSize: 14, fontWeight: '600' },
         menuBackdrop: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: 'rgba(0,0,0,0.56)' },
         menuPanel: { maxHeight: '78%', borderRadius: radius.lg, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.backgroundRaised, overflow: 'hidden' },
@@ -652,20 +673,6 @@ function createStyles(theme: ThemePalette) {
         inputLabel: { color: theme.textMuted, fontSize: 13, fontWeight: '600' },
         input: { minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surfaceStrong, paddingHorizontal: 14, color: theme.text, fontSize: 15 },
         inputMultiline: { minHeight: 110, textAlignVertical: 'top', paddingVertical: 14 },
-        settingsButton: {
-            width: 42,
-            height: 42,
-            borderRadius: 15,
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderWidth: 1,
-            borderColor: theme.surfaceBorderSoft,
-            backgroundColor: theme.ambientNeutral,
-        },
-        pressedButton: {
-            opacity: 0.84,
-            transform: [{ scale: 0.98 }],
-        },
         topSheen: {
             position: 'absolute',
             top: 0,

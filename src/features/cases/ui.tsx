@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { VoiceTextInput } from '../../components/VoiceTextInput'
-import { Text, View } from 'react-native'
+import { View } from 'react-native'
+import { Text } from '../../components/LocalizedText'
 import { useAppTheme } from '../../theme/context'
 import { PillButton } from '../../components/ui'
 import { text, type Row } from './model'

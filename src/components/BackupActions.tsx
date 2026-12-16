@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { Alert, Text, View } from 'react-native'
+import { Alert, View } from 'react-native'
+import { Text } from './LocalizedText'
 import { GlassCard, InlineNotice, PillButton, SectionTitle } from './ui'
 import { DatabaseInput } from './DatabaseQuery'
 import { validateBackupDraft, type BackupAction, type BackupDashboard, type BackupDraft } from '../lib/database-operations'

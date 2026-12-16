@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Text } from 'react-native'
+import { Text } from './LocalizedText'
 import { GlassCard, PillButton, SectionTitle } from './ui'
 import { SupportDeskInput } from './SupportDeskFilters'
 import { useAppTheme } from '../theme/context'

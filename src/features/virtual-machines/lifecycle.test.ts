@@ -161,6 +161,11 @@ test('reviewed opening starts a newly stopped VM only after fresh manageable acc
     const denied = fixture({ status: 'Stopped', manage: false }); await expect(denied.channel.opened).rejects.toThrow('permission')
     expect(denied.starts).toEqual([]); expect(denied.urls).toEqual([])
 })
+test('stopped VM start request has a bounded deadline and retains an unknown outcome if no receipt arrives', async () => {
+    const f = fixture({ status: 'Stopped', overrides: { deadlines: { start: 8 }, dependencies: { power: async () => new Promise(() => {}) } } })
+    await expect(f.channel.opened).rejects.toMatchObject({ message: expect.stringContaining('start request'), uncertain: true })
+    expect(f.starts).toEqual([])
+})
 test('hide during permission await or proof creation prevents late socket creation without retaining a console operation', async () => {
     for (const phase of ['permission', 'proof'] as const) {
         let release!: () => void

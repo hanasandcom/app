@@ -19,7 +19,7 @@ export type ConsoleDependencies = {
 }
 export type ConsoleOptions = {
     dependencies?: Partial<ConsoleDependencies>
-    deadlines?: { prepare?: number; proof?: number }
+    deadlines?: { prepare?: number; proof?: number; start?: number }
     onBootOutput?: (data: string) => void; onBootStatus?: (message: string) => void; onClear?: () => void
 }
 export type VmConsole = {
@@ -64,7 +64,7 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
         controller.abort(); operation.signal.removeEventListener('abort', abort); removePrivate()
         queue.length = 0; queueBytes = 0
         if (socket) { socket.onopen = null; socket.onmessage = null; socket.onclose = null; socket.onerror = null; try { socket.close() } catch { /* Closed transport cannot be reused. */ } }
-        if (!settled) { settled = true; rejectOpened(new VmError(effect ? 'Console opening outcome is unknown. Review current VM state before another attempt.' : message, 0, effect)) }
+        if (!settled) { settled = true; rejectOpened(new VmError(message, 0, effect)) }
         try { options.onClear?.() } catch { /* Private state cleanup cannot prevent socket closure. */ }
         emit(state); listeners.clear()
     }
@@ -112,7 +112,12 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
         if (value.deleted_at) throw new VmError('Restore this VM before opening its console.')
         if (value.status?.toLowerCase() === 'stopped') {
             effect = true; change({ type: 'state', state: 'connecting', message: 'Starting the VM as reviewed…' })
-            await dependencies.power(s, vm, permission, 'start', controller.signal)
+            let timeout: ReturnType<typeof setTimeout> | undefined
+            const startDeadline = new Promise<never>((_, reject) => {
+                timeout = setTimeout(() => reject(new VmError('The VM did not respond to the start request. Its state may be unclear; refresh before retrying.', 0, true)), options.deadlines?.start ?? 5000)
+            })
+            try { await Promise.race([dependencies.power(s, vm, permission, 'start', controller.signal), startDeadline]) }
+            finally { clearTimeout(timeout) }
             // The start request returned a receipt. Later WebSocket authentication,
             // readiness, and transport failures do not make that VM action uncertain.
             effect = false
@@ -183,7 +188,7 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
             activeSocket.onerror = () => { if (socket === activeSocket && !closed) reconnect() }
         }
         await connectSocket()
-    })().catch(error => close(error instanceof VmError && !error.uncertain ? error.message : 'The console could not be opened. Refresh the VM and try again.'))
+    })().catch(error => close(error instanceof VmError ? error.message : 'The console could not be opened. Refresh the VM and try again.'))
     return {
         id: `${nonce}:${++sessionSequence}:${target}`, opened,
         subscribe(listener) { try { listener(state) } catch { close('Console display failed. Reopen manually.'); return () => {} } if (closed) return () => {}; listeners.add(listener); if (queue.length && !flushTimer) flushTimer = setTimeout(flush, 0); return () => { listeners.delete(listener) } },

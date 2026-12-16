@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, AppState, Pressable, Text, View } from 'react-native'
+import { Alert, AppState, Pressable, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
 import { Search } from 'lucide-react-native'
 import type { AppSettings } from '../types'
@@ -126,7 +127,7 @@ function Users({ settings, onSelectOrganization }: Props) {
     return <Screen title='Users' right={<Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search users'} onPress={() => {
         if (searchOpen) { setQuery(''); setShown(30) }
         setSearchOpen(value => !value)
-    }} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><Search color={theme.text} size={21} /></Pressable>} refreshing={refreshing} onRefresh={() => { if (usable()) void refresh(true, true) }}>
+    }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search color={theme.text} size={18} /></Pressable>} refreshing={refreshing} onRefresh={() => { if (usable()) void refresh(true, true) }}>
         <InlineNotice message={error} /><InlineNotice tone='success' message={notice} />
         {operations.current.locked && <InlineNotice message='Changes are locked. Pull down to review users before another action.' />}
         {busy && !snapshot && <Text style={{ color: theme.textMuted }}>Loading…</Text>}

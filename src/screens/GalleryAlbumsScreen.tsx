@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { AccessibilityInfo, Alert, Animated, Image, Pressable, Share, StyleSheet, Text, View, type ImageResizeMode, type ImageStyle, type StyleProp } from 'react-native'
+import { AccessibilityInfo, Alert, Animated, Image, Pressable, Share, StyleSheet, View, type ImageResizeMode, type ImageStyle, type StyleProp } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { LinearGradient } from 'expo-linear-gradient'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'

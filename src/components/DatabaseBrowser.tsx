@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Text, View } from 'react-native'
+import { View } from 'react-native'
+import { Text } from './LocalizedText'
 import type { AppSettings } from '../types'
 import { browseDatabase, databaseBytes, type DatabaseInstance, type DatabaseItem, type DatabasePage } from '../lib/database-operations'
 import { GlassCard, InlineNotice, PillButton, SectionTitle } from './ui'

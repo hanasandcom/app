@@ -44,7 +44,7 @@ test('safe VM reads retry transient network failures and server errors without r
 
     attempts = 0
     handler = async () => { attempts++; throw new TypeError('do not retry an effectful GET') }
-    await expect(api.collectDetails(s, vm(), signal())).rejects.toThrow('outcome is unknown')
+    await expect(api.collectDetails(s, vm(), signal())).rejects.toThrow('could not confirm whether your request completed')
     expect(attempts).toBe(1)
 })
 test('custom HTTPS receives explicit authentication and organization scope; permission discovery is Identity owned', async () => {
@@ -192,7 +192,7 @@ test('unsafe service URL, traversal targets, oversize and nonJSON responses fail
     await expect(api.loadInventory(s, signal(), { transport: async () => new Response('{}', { headers: { 'content-length': '8388609' } }) })).rejects.toThrow('size limit')
     await expect(api.power(s, vm(), permission(), 'start', signal(), { transport: async () => new Response('unreadable') })).rejects.toMatchObject({ uncertain: true })
     await expect(api.loadVm(s, 'synthetic-vm', signal(), { transport: async () => new Response('<!doctype html>', { status: 404, headers: { 'content-type': 'text/html' } }) }))
-        .rejects.toMatchObject({ status: 404, message: 'VM service returned HTTP 404 without JSON. Check the API address and retry.' })
+        .rejects.toMatchObject({ status: 404, message: 'Request failed. Refresh to try again.' })
     expect(transport.utf8Size('Ø😀')).toBe(6)
 })
 

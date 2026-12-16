@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
-import { PanResponder, Text, View } from 'react-native'
+import { PanResponder, View } from 'react-native'
+import { Text } from './LocalizedText'
 import Svg, { Circle, G, Path } from 'react-native-svg'
 import { PillButton } from './ui'
 import { useAppTheme } from '../theme/context'

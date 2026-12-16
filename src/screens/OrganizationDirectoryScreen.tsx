@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AppState, Pressable, Text, View } from 'react-native'
+import { AppState, Pressable, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
 import { Search } from 'lucide-react-native'
 import type { AppSettings } from '../types'
@@ -107,8 +108,8 @@ function Directory({ settings, onSelectOrganization }: {
             accessibilityLabel={searchOpen ? 'Close organization search' : 'Search organizations'}
             accessibilityState={{ expanded: searchOpen }}
             onPress={() => { setSearchOpen(value => !value); if (searchOpen) { setQuery(''); setShown(50) } }}
-            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-            <Search color={theme.text} size={21} />
+            style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}>
+            <Search color={theme.text} size={18} />
         </Pressable>} refreshing={refreshing} onRefresh={() => void refresh(true)}>
             <InlineNotice message={error} />
             <InlineNotice message={notice} tone='info' />

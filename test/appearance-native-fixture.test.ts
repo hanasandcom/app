@@ -10,6 +10,6 @@ test('appearance simulator fixture is opt-in, isolated from normal app startup, 
     expect(fixture).toContain('useAppTheme()')
     expect(fixture).toContain('<AppThemeProvider mode={settings.themeMode}>')
     expect(fixture).not.toContain('fetch(')
-    expect(drawer).toContain("drawerCompact: {\n        flexDirection: 'column',\n        height: '100%',\n    }")
-    expect(drawer).toContain('<ScrollView contentContainerStyle={[styles.content, compactDrawer && styles.contentCompact]}>')
+    expect(drawer).toContain("drawerCompact: {\n        flexDirection: 'column',\n        width: '100%',\n        flexShrink: 1,\n    }")
+    expect(drawer).toContain('contentContainerStyle={[styles.content, compactDrawer && styles.contentCompact]}')
 })

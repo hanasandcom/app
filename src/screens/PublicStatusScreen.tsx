@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { Alert, Modal, Pressable, Text, View } from 'react-native'
+import { Alert, Modal, Pressable, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
 import { Filter, X } from 'lucide-react-native'
 import { Screen, PillButton } from '../components/ui'

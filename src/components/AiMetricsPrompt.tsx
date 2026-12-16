@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from './VoiceTextInput'
-import { Alert, Text, View } from 'react-native'
+import { Alert, View } from 'react-native'
+import { Text } from './LocalizedText'
 import { GlassCard, InlineNotice, PillButton, SectionTitle } from './ui'
 import { AiMetricsText } from './AiMetricsClients'
 import { useAppTheme } from '../theme/context'

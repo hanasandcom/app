@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import { Text, View } from 'react-native'
+import { View } from 'react-native'
+import { Text } from '../../components/LocalizedText'
 import { useAppTheme } from '../../theme/context'
 export function VmText({ children, strong = false }: { children: ReactNode; strong?: boolean }) {
     const theme = useAppTheme()

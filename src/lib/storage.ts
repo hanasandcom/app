@@ -14,6 +14,7 @@ const AUTHENTICATOR_SECRET_PREFIX = 'hanasand-mobile.totp.'
 export const defaultSettings: AppSettings = {
     themeMode: 'obsidian',
     workspaceMode: 'coding',
+    language: 'en',
     siteBaseUrl: 'https://hanasand.com',
     apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL || 'https://api.hanasand.com/api',
     selectedOrganizationId: '',
@@ -122,12 +123,16 @@ function normalizeSettings(value: unknown): AppSettings {
     const workspaceMode = partial.workspaceMode === 'daily' || partial.workspaceMode === 'coding'
         ? partial.workspaceMode
         : defaultSettings.workspaceMode
+    const language = partial.language === 'nb' || partial.language === 'es' || partial.language === 'en'
+        ? partial.language
+        : defaultSettings.language
 
     const merged = {
         ...defaultSettings,
         ...partial,
         themeMode,
         workspaceMode,
+        language,
     }
 
     // Older app builds pointed general API calls at the website origin. Keep

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import * as Crypto from 'expo-crypto'
-import { Alert, ScrollView, Text, View } from 'react-native'
+import { Alert, ScrollView, View } from 'react-native'
+import { Text } from '../../components/LocalizedText'
 import { GlassCard, InlineNotice, PillButton } from '../../components/ui'
 import { ThesisError, type Inventory, type ReviewEvent, type SourceNode, type ThesisApi } from './api'
 import { Actions, ThesisField, ThesisText } from './ui'

@@ -60,6 +60,7 @@ const { startMobileImpersonation, stopMobileImpersonation, isHanasandOrganizatio
 const settings: AppSettings = {
     themeMode: 'obsidian',
     workspaceMode: 'coding',
+    language: 'en',
     siteBaseUrl: 'https://hanasand.com',
     apiBaseUrl: 'https://example.test/api',
     cdnBaseUrl: 'https://cdn.example.test/api',

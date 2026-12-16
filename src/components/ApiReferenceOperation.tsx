@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Pressable, View } from 'react-native'
+import { Text } from './LocalizedText'
 import { GlassCard, PillButton } from './ui'
 import { useAppTheme } from '../theme/context'
 import { jsonChunks, object, referencedSchemas, resolveReference, securityLabel, text, type ApiDocument, type ReferenceOperation } from '../lib/api-reference'

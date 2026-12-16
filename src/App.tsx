@@ -4,7 +4,8 @@ import { NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef
 import { BottomTabBar, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
-import { Alert, Animated, AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native'
+import { Alert, Animated, AppState, Platform, Pressable, StyleSheet, View } from 'react-native'
+import { Text } from './components/LocalizedText'
 import { BlurView } from 'expo-blur'
 import * as WebBrowser from 'expo-web-browser'
 import { StatusBar } from 'expo-status-bar'
@@ -39,14 +40,15 @@ import { clearPersistedMailList, defaultSettings, loadAiChat, loadSettings, load
 import { clearRecentGalleryCache } from './lib/gallery-albums'
 import { getThemePalette, type ThemeMode } from './theme/tokens'
 import { AppThemeProvider } from './theme/context'
+import { appText, AppLanguageProvider, type AppLanguage } from './lib/localization'
 import { PendingDeletionError, refreshHanasandSession, startDesktopAgentCoverTraffic, stopDesktopAgentCoverTraffic, stopMobileImpersonation } from './lib/api'
 import { classifyRefreshFailure, sameSettingsSession, SessionTransition } from './lib/session'
 import { caseId as monitoringCaseId } from './features/cases/model'
 
 const Tab = createBottomTabNavigator<RootTabParamList>()
 const primaryTabRoutes: Array<keyof RootTabParamList> = ['Intelligence', 'Images', 'Mail', 'VirtualMachines', 'Home', 'Explore']
-function AppRoot({ children, backgroundColor }: { children: ReactNode; backgroundColor: string }) {
-    return <GestureHandlerRootView style={{ flex: 1, backgroundColor }}><SafeAreaProvider><VoiceInputProvider>{children}</VoiceInputProvider></SafeAreaProvider></GestureHandlerRootView>
+function AppRoot({ children, backgroundColor, language }: { children: ReactNode; backgroundColor: string; language: AppLanguage }) {
+    return <GestureHandlerRootView style={{ flex: 1, backgroundColor }}><SafeAreaProvider><AppLanguageProvider language={language}><VoiceInputProvider language={language}>{children}</VoiceInputProvider></AppLanguageProvider></SafeAreaProvider></GestureHandlerRootView>
 }
 type PendingDeletionDetails = { id: string; restoreToken: string; deletionScheduledAt: string }
 
@@ -93,6 +95,7 @@ export default function App() {
     const [organizations, setOrganizations] = useState<Organization[]>([])
     const [organizationError, setOrganizationError] = useState('')
     const [organizationRevision, setOrganizationRevision] = useState(0)
+    const [organizationRefreshing, setOrganizationRefreshing] = useState(false)
     const [pendingDeletion, setPendingDeletion] = useState<PendingDeletionDetails | null>(null)
 
     useEffect(() => {
@@ -157,6 +160,7 @@ export default function App() {
         let active = true
         const controller = new AbortController()
         const saveRevision = settingsWriteRevision()
+        setOrganizationRefreshing(true)
         setOrganizationError('')
         void fetchOrganizationsWithRetry(settings, controller.signal).then(async items => {
             if (!active || !sessionTransition.current(sessionIntentVersion, settings, currentSettings.current)) return
@@ -172,8 +176,19 @@ export default function App() {
                 }
             }
         }).catch(error => { if (active && sessionTransition.current(sessionIntentVersion, settings, currentSettings.current)) setOrganizationError(error instanceof Error ? error.message : 'Unable to load organizations.') })
+            .finally(() => { if (active) setOrganizationRefreshing(false) })
         return () => { active = false; controller.abort() }
     }, [settings?.apiBaseUrl, settings?.userId, settings?.authToken, organizationRevision, sessionIntentVersion])
+
+    useEffect(() => {
+        if (!workspaceOpen || !settings?.authToken || !settings.userId) return
+        const controller = new AbortController()
+        const refresh = () => void fetchOrganizationsWithRetry(settings, controller.signal)
+            .then(items => { if (!controller.signal.aborted) setOrganizations(items.filter(item => !item.lifecycleStatus || item.lifecycleStatus === 'active')) })
+            .catch(() => {})
+        const timer = setInterval(refresh, 30_000)
+        return () => { controller.abort(); clearInterval(timer) }
+    }, [workspaceOpen, settings?.apiBaseUrl, settings?.userId, settings?.authToken])
 
     async function selectWorkspace(id: string) {
         if (!settings) return false
@@ -447,7 +462,7 @@ export default function App() {
     if (!settings.authToken || !settings.userId) {
         if (pendingDeletion) {
             return (
-                <AppRoot backgroundColor={activePalette.background}>
+                <AppRoot backgroundColor={activePalette.background} language={settings.language}>
                     <StatusBar style={settings.themeMode === 'light' ? 'dark' : 'light'} />
                     <AppThemeProvider mode={settings.themeMode}>
                         <PendingDeletionScreen
@@ -463,7 +478,7 @@ export default function App() {
             )
         }
         return (
-            <AppRoot backgroundColor={activePalette.background}>
+            <AppRoot backgroundColor={activePalette.background} language={settings.language}>
                 <StatusBar style={settings.themeMode === 'light' ? 'dark' : 'light'} />
                 <AppThemeProvider mode={settings.themeMode}>
                     <LoginScreen
@@ -489,7 +504,7 @@ export default function App() {
     }
 
     return (
-        <AppRoot backgroundColor={activePalette.background}>
+        <AppRoot backgroundColor={activePalette.background} language={settings.language}>
             <StatusBar style={settings.themeMode === 'light' ? 'dark' : 'light'} />
             <AppThemeProvider mode={settings.themeMode}>
                 <SettingsDrawerProvider openSettings={() => setSettingsOpen(true)} openWorkspace={() => setWorkspaceOpen(true)} workspaceName={activeOrganization?.name || 'Personal'} onContentScroll={reportContentScroll}>
@@ -553,26 +568,28 @@ export default function App() {
                             screenOptions={({ route }) => ({
                                 headerShown: false,
                                 tabBarShowLabel: true,
-                                tabBarLabel: route.name === 'VirtualMachines' ? 'Infra' : route.name === 'Explore' ? 'Menu' : route.name === 'Home' ? 'AI' : route.name === 'Intelligence' ? 'Intel' : route.name,
+                                tabBarLabel: appText(route.name === 'VirtualMachines' ? 'Infra' : route.name === 'Explore' ? 'Menu' : route.name === 'Home' ? 'AI' : route.name === 'Intelligence' ? 'Intel' : route.name, settings.language),
                                 tabBarAccessibilityLabel: route.name === 'VirtualMachines' ? 'Infra' : undefined,
                                 tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
                                 tabBarStyle: {
                                     position: 'absolute',
-                                    bottom: Platform.OS === 'ios' ? 26 : 22,
-                                    left: 30,
-                                    right: 30,
-                                    height: Platform.OS === 'ios' ? 68 : 62,
+                                    bottom: Platform.OS === 'ios' ? 24 : 20,
+                                    width: '90%',
+                                    alignSelf: 'center',
+                                    start: '5%',
+                                    end: '5%',
+                                    left: '5%',
+                                    right: '5%',
+                                    height: Platform.OS === 'ios' ? 66 : 62,
                                     paddingBottom: Platform.OS === 'ios' ? 7 : 5,
-                                    paddingTop: 6,
-                                    borderTopWidth: 0,
+                                    paddingTop: 5,
                                     borderRadius: 30,
-                                    backgroundColor: settings.themeMode === 'light' ? 'rgba(246,246,242,0.72)' : 'rgba(18,18,17,0.68)',
+                                    backgroundColor: settings.themeMode === 'light' ? 'rgba(246,246,242,0.82)' : 'rgba(18,18,17,0.86)',
                                     borderWidth: 1,
                                     borderColor: activePalette.surfaceBorder,
-                                    borderBottomWidth: 0,
-                                    overflow: 'hidden',
+                                    borderTopWidth: 1.2,
                                 },
-                                tabBarBackground: () => <BlurView intensity={72} tint={settings.themeMode === 'light' ? 'light' : 'dark'} style={StyleSheet.absoluteFill} />,
+                                tabBarBackground: () => <BlurView intensity={72} tint={settings.themeMode === 'light' ? 'light' : 'dark'} style={[StyleSheet.absoluteFill, { borderRadius: 30, overflow: 'hidden' }]} />,
                                 tabBarActiveTintColor: activePalette.text,
                                 tabBarInactiveTintColor: activePalette.textSoft,
                                 tabBarItemStyle: {
@@ -582,7 +599,7 @@ export default function App() {
                                 },
                                 tabBarIcon: ({ color }) => {
                                     const Icon = tabIcons[route.name as keyof typeof tabIcons] || Compass
-                                    return <Icon color={color} size={21} strokeWidth={2.1} />
+                                    return <Icon color={color} size={19} strokeWidth={2.1} />
                                 },
                                 sceneStyle: { backgroundColor: activePalette.background },
                             })}
@@ -647,7 +664,7 @@ export default function App() {
                             </View>
                         )}
                     </NavigationContainer>
-                    <WorkspacePicker open={workspaceOpen} organizations={organizations} selectedId={settings.selectedOrganizationId || 'personal'} error={organizationError} onClose={() => setWorkspaceOpen(false)} onSelect={id => void selectWorkspace(id)} onRetry={() => setOrganizationRevision(value => value + 1)} onManage={() => { setWorkspaceOpen(false); navigation.navigate('Organizations', { section: 'Overview' }) }} />
+                    <WorkspacePicker open={workspaceOpen} organizations={organizations} selectedId={settings.selectedOrganizationId || 'personal'} error={organizationError} refreshing={organizationRefreshing} onClose={() => setWorkspaceOpen(false)} onSelect={id => void selectWorkspace(id)} onRefresh={() => setOrganizationRevision(value => value + 1)} onManage={() => { setWorkspaceOpen(false); navigation.navigate('Organizations', { section: 'Overview' }) }} />
                     <SettingsDrawer
                         key={JSON.stringify([sessionIntentVersion, settings.apiBaseUrl, settings.siteBaseUrl, settings.userId, settings.authToken, settings.impersonationToken, settings.impersonatingUserId])}
                         open={settingsOpen}

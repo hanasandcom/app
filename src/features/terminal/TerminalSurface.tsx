@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../../components/VoiceTextInput'
-import { AppState, Platform, StyleSheet, Text, View, type GestureResponderEvent, type TextInput } from 'react-native'
+import { AppState, Platform, StyleSheet, View, type GestureResponderEvent, type TextInput } from 'react-native'
+import { Text } from '../../components/LocalizedText'
 import { useAppTheme } from '../../theme/context'
 import type { TerminalChannel } from './channel'
 import { CELL_BACKGROUND, type TerminalCell } from './cells'

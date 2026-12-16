@@ -254,6 +254,13 @@ test('website filter compatibility: numeric minimum CPU, normalized GiB, editor 
     expect(filterVms(rows, { ...defaultVmFilter, lifecycle: 'active' }).map(v => v.name)).toEqual(['big'])
     expect(memoryGiB('4096 MiB')).toBe(4); expect(memoryGiB('4294967296B')).toBe(4); expect(memoryGiB(null)).toBeNull()
 })
+test('deleted VM visibility matches both retention markers and can be ordered before active records', () => {
+    const rows = [vm({ name: 'active-vm', status: 'Stopped' }).value,
+        vm({ name: 'deleted-at-vm', deleted_at: '2026-12-01T00:00:00Z' }).value,
+        vm({ name: 'delete-after-vm', delete_after: '2026-12-31T00:00:00Z' }).value]
+    expect(filterVms(rows, { ...defaultVmFilter, lifecycle: 'active' }).map(item => item.name)).toEqual(['active-vm'])
+    expect(filterVms(rows, { ...defaultVmFilter, lifecycle: 'deleted' }).map(item => item.name)).toEqual(['delete-after-vm', 'deleted-at-vm'])
+})
 const draft: CreateVmInput = { name: 'synthetic-vm', os: 'ubuntu-24.04', resources: { cpu: '2', memory: '4GiB', disk: '20GiB' }, services: ['nodejs'], website: { title: 'Title', tagline: 'Tag', sections: [{ heading: 'Heading', body: 'Body' }], contactEmail: 'fictional@example.test', gallery: [{ url: 'https://example.test/image', alt: 'Image', caption: 'Caption' }] } }
 const plan: SetupPlan = { summary: 'A plan', services: ['minecraft-java'], packages: ['curl'], website: draft.website!, minecraftServerType: 'PAPER', projectFiles: [{ path: 'example.ts', content: 'fictional' }] }
 test('title patch preserves gallery, contact and section content', () => {
@@ -294,7 +301,11 @@ test('actual UI wiring pins host boundaries, private result guards, explicit eff
     const [screen, detail, create, hook, reads] = await Promise.all(['../../screens/VirtualMachinesScreen.tsx', './DetailPanel.tsx', './CreatePanel.tsx', './useWorkspace.ts', './read.ts'].map(path => Bun.file(new URL(path, import.meta.url)).text()))
     expect(screen).not.toContain('key={`workspace-controls:${g}`}'); expect(screen).toContain('w.refresh(g, true)')
     expect(screen).toContain('<View style={{ gap: 12 }}>')
-    expect(screen).toContain('<Pressable key={vm.name}')
+    expect(screen).toContain('<GlassCard key={vm.name}')
+    expect(screen).toContain('accessibilityLabel={`Open ${vm.name}`}')
+    expect(screen).toContain('accessibilityLabel={`Restore ${vm.name}`}')
+    expect(screen).toContain('lifecycle: showDeleted ? \'all\' : \'active\'')
+    expect(screen).toContain('backgroundColor: theme.isLight ? \'#f3e0e0\' : \'rgba(150,55,60,0.22)\'')
     expect(screen).toContain('<DetailPanel key={w.selected}')
     expect(screen).toContain('>VMs</Text>')
     expect(screen).not.toContain('Owned and accessible inventory')

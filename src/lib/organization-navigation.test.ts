@@ -33,7 +33,8 @@ describe('organization menu navigation', () => {
         // Menu -> Team -> manual Overview -> Menu -> Team keeps the same
         // route parameter. Focus must also trigger section synchronization.
         expect(screen).toContain('const focused = useIsFocused()')
-        expect(screen).toContain('useEffect(() => { if (focused) setTab(initialSection || \'Overview\') }, [focused, initialSection])')
+        expect(screen).toContain('setTab(initialSection || \'Overview\')')
+        expect(screen).toContain('if (focusedBefore.current) setRevision(value => value + 1)')
         expect(['/organizations/team', '/organizations/settings', '/organizations/team'].map(organizationSectionForPath)).toEqual(['Team', 'Settings', 'Team'])
     })
 
@@ -48,21 +49,22 @@ describe('organization menu navigation', () => {
 
     it('puts selected Team and Settings content first while keeping the chooser in Overview or no organization', () => {
         expect(screen).toContain('title={selected && tab !== \'Overview\' ? tab : \'Organizations\'}')
-        expect(screen).toContain('subtitle={selected?.name || \'Your workspaces\'}')
-        expect(screen).toContain('{(!selected || tab === \'Overview\') && <GlassCard')
+        expect(screen).toContain('{creating && (!selected || tab === \'Overview\') && <GlassCard')
         const tabs = screen.indexOf('([\'Overview\', \'Team\', \'Settings\'] as const).map')
         expect(tabs).toBeGreaterThan(0)
-        expect(tabs).toBeLessThan(screen.indexOf('title=\'Your organizations\''))
         expect(tabs).toBeLessThan(screen.indexOf('title=\'Members\''))
-        expect(screen).toContain('label={creating ? \'Cancel creation\' : \'Create organization\'}')
+        expect(screen).toContain('accessibilityLabel={creating ? \'Cancel organization creation\' : \'Create organization\'}')
     })
 
     it('resets only scroll position on focus or tab changes through the existing ScrollView', () => {
         expect(screen).toContain('const scrollViewRef = useRef<ScrollView>(null)')
         expect(screen).toContain('scrollViewRef={scrollViewRef}')
-        expect(screen).toContain('useEffect(() => { if (focused) scrollViewRef.current?.scrollTo({ y: 0, animated: false }) }, [focused, tab])')
+        expect(screen).toContain('scrollViewRef.current?.scrollTo({ y: 0, animated: false })')
+        expect(screen).toContain('[focused, tab]')
         expect(ui).toContain('scrollViewRef?: Ref<ScrollView>')
-        expect(ui).toContain('<ScrollView ref={scrollViewRef} keyboardShouldPersistTaps=\'handled\' contentContainerStyle={[styles.content, contentStyle]}>')
+        expect(ui).toContain('ref={scrollViewRef}')
+        expect(ui).toContain('keyboardShouldPersistTaps=\'handled\'')
+        expect(ui).toContain('contentContainerStyle={[styles.content, contentStyle]}')
         const scrollEffect = screen.split('\n').find(line => line.includes('scrollViewRef.current?.scrollTo'))
         expect(scrollEffect).not.toMatch(/setSelectedId|setDraft|setInviteEmails|setCreateName|onSelectOrganization/)
     })

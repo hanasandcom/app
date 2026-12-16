@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Pressable, View } from 'react-native'
+import { Text } from '../components/LocalizedText'
 import { KeyRound, Terminal } from 'lucide-react-native'
 import type { AppSettings } from '../types'
 import { accountToolKey, loadHostAccess } from '../lib/account-system-tools'
