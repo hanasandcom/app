@@ -234,6 +234,11 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
             showToastAfterDelay(w.error)
         }
     }, [startingTarget, w.error, showToastAfterDelay])
+    useEffect(() => {
+        if (!w.error.startsWith('Unstable connection.')) return
+        setActionError(w.error)
+        showToastAfterDelay(w.error)
+    }, [w.error, showToastAfterDelay])
     useEffect(() => { if (!w.error) setActionError('') }, [w.error])
     const lastMessage = useRef('')
     useEffect(() => {
@@ -267,7 +272,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
             </>}
             {w.ops.writing && w.ops.activeOperationKind !== 'console' && <InlineNotice message='An operation is in progress. Leaving interrupts observation, so its outcome may need manual reconciliation.' />}
             {!ownAccount(settings) && <InlineNotice message='VM actions and credentials are unavailable while impersonating. Read access remains subject to the server.' />}
-            {!!w.error && w.error !== actionError && <InlineNotice message={w.error} tone='error' />}
+            {!!w.error && w.error !== actionError && !w.error.startsWith('Unstable connection.') && <InlineNotice message={w.error} tone='error' />}
             {w.snapshot.errors.map((error, index) => <InlineNotice key={index} message={error} tone='error' />)}
             {w.snapshot.accessDenied && <InlineNotice message='Access to this VM workspace is no longer available. Its cached inventory has been cleared.' tone='error' />}
             {w.ops.unknown && w.ops.unknown.kind !== 'console' && <GlassCard>
@@ -284,9 +289,9 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                         {selectionMode && <Text style={{ color: theme.textMuted, fontSize: 13 }}>{selectedVms.length} selected</Text>}
                     </View>
                     <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                        <Pressable accessibilityRole='button' accessibilityLabel={showDeleted ? 'Hide VMs scheduled for deletion' : 'Show VMs scheduled for deletion'} accessibilityState={{ selected: showDeleted }} onPress={() => { setShowDeleted(value => !value); setLimit(30) }} style={{ minHeight: 38, paddingHorizontal: 12, borderRadius: 14, backgroundColor: deletedSurface, borderWidth: 1, borderColor: deletedBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 }}>
+                        {deletedCount > 0 && <Pressable accessibilityRole='button' accessibilityLabel={showDeleted ? 'Hide VMs scheduled for deletion' : 'Show VMs scheduled for deletion'} accessibilityState={{ selected: showDeleted }} onPress={() => { setShowDeleted(value => !value); setLimit(30) }} style={{ minHeight: 38, paddingHorizontal: 12, borderRadius: 14, backgroundColor: deletedSurface, borderWidth: 1, borderColor: deletedBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 }}>
                             <Text style={{ color: theme.danger, fontSize: 13, fontWeight: '600' }}>{deletedCount} scheduled for deletion</Text><Trash2 size={16} color={theme.danger} />
-                        </Pressable>
+                        </Pressable>}
                         <DropdownMenu title='Actions' label='' icon={<MoreHorizontal size={20} color={theme.text} />} iconOnly items={[
                             { label: selectionMode ? 'Done selecting' : 'Select', selected: selectionMode, onPress: () => { setSelectionMode(value => !value); setSelectedVms([]) } },
                             ...(selectionMode ? [
@@ -301,7 +306,6 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                     </View>
                 </View>
                 {!rows ? <VmText>{w.snapshot.accessDenied ? 'No accessible VMs in this workspace.' : w.ops.reading ? 'Loading VM inventory…' : 'Inventory unavailable.'}</VmText> : <>
-                    {!w.snapshot.reads.inventory && <VmText>Partial inventory; actions remain locked until a complete refresh.</VmText>}
                     {!filtered.length && <VmText>No loaded VMs match these filters.</VmText>}
                     {filtered.slice(0, limit).map(vm => {
                         const status = vm.status?.toLowerCase()

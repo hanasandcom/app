@@ -11,6 +11,7 @@ import { ownAccount, VmError } from './transport'
 import type { Vm } from './model'
 import type { VmConsole } from './console'
 import type { VmServices } from './services'
+import { clearVmInventoryCache, loadVmInventoryCache, saveVmInventoryCache, vmInventoryCacheScope } from './inventory-cache'
 export function useVmWorkspace(settings: AppSettings, services: VmServices) {
     const ops = useRef(new VmController(settings)).current
     const [snapshot, setSnapshot] = useState(emptySnapshot), [selected, setSelected] = useState('')
@@ -20,7 +21,22 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
     const [boot, setBoot] = useState(''), [bootStatus, setBootStatus] = useState('')
     const [, render] = useState(0), mounted = useRef(true), focused = useRef(false), foreground = useRef(AppState.currentState === 'active')
     const selection = useRef(''), privateEpoch = useRef(0)
+    const completedInventoryCacheScope = useRef('')
+    const cacheScope = vmInventoryCacheScope(settings)
     const publish = () => { if (mounted.current) render(n => n + 1) }
+    useEffect(() => {
+        completedInventoryCacheScope.current = ''
+        let cancelled = false
+        void loadVmInventoryCache(settings).then(cached => {
+            if (cancelled || !cached || completedInventoryCacheScope.current === cacheScope) return
+            setSnapshot(current => {
+                if (current.accessDenied) return current
+                if (current.inventory?.scope === cached.scope && current.inventory.checkedAt > cached.checkedAt) return current
+                return { ...current, inventory: cached }
+            })
+        })
+        return () => { cancelled = true }
+    }, [cacheScope])
     useEffect(() => ops.onClearPrivate(() => {
         privateEpoch.current++; setSecret(''); setConnection(''); setChannel(null); setBoot(''); setBootStatus('')
     }), [ops])
@@ -30,9 +46,24 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
         setError(''); publish()
         try {
             const value = await readVmWorkspace(settings, read, services, partial => {
-                if (ops.current(read.generation)) setSnapshot(previous => preserveVmSnapshot(previous, partial))
+                if (!ops.current(read.generation)) return
+                if (partial.accessDenied) {
+                    completedInventoryCacheScope.current = cacheScope
+                    void clearVmInventoryCache(settings)
+                } else if (partial.reads.inventory && partial.inventory) {
+                    completedInventoryCacheScope.current = cacheScope
+                    void saveVmInventoryCache(settings, partial.inventory.value)
+                }
+                setSnapshot(previous => preserveVmSnapshot(previous, partial))
             }, previous)
             if (!ops.current(read.generation)) return
+            if (value.accessDenied) {
+                completedInventoryCacheScope.current = cacheScope
+                void clearVmInventoryCache(settings)
+            } else if (value.reads.inventory && value.inventory) {
+                completedInventoryCacheScope.current = cacheScope
+                void saveVmInventoryCache(settings, value.inventory.value)
+            }
             setSnapshot(current => preserveVmSnapshot(current, value))
             if (read.intent && value.vm) { selection.current = read.target; setSelected(read.target) }
             ops.finishRead(read, { target: read.target, authorized: value.reads.inventory && (!read.kind || !['create', 'reprovision', 'setup_plan'].includes(read.kind) || canCreateVm(settings, value.organizations)), reads: value.reads })
@@ -42,7 +73,7 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
                 ops.finishRead(read, { target: read.target, authorized: false, reads: emptySnapshot().reads })
             }
         } finally { publish() }
-    }, [ops, settings, services])
+    }, [cacheScope, ops, settings, services])
     useFocusEffect(useCallback(() => {
         mounted.current = true; focused.current = true; ops.visible = foreground.current; setVisible(ops.visible)
         if (ops.visible) void refresh(ops.generation, false)
@@ -88,6 +119,8 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
                     if (ops.finish(op, definite)) {
                         const failure = !definite && kind === 'console'
                             ? 'The VM could not be started. Please try again.'
+                            : !definite && kind === 'delete'
+                                ? `Unstable connection. Could not confirm deletion of VM ${op.target}. Refresh before trying again.`
                             : definite
                                 ? cause instanceof Error ? cause.message : 'The VM console could not be opened. Try again.'
                                 : 'The operation outcome is unknown. Refresh current state before trying again.'

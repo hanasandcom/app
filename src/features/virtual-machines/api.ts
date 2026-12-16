@@ -126,7 +126,7 @@ export async function revealSudoPassword(s: AppSettings, vm: Scoped<Vm>, current
 export async function changeDeletion(s: AppSettings, vm: Scoped<Vm>, access: Scoped<PlatformAccess>, action: 'delete' | 'restore', confirmation: string | undefined, signal: AbortSignal, options?: VmRequestOptions) {
     platform(s, access); const value = requireCurrent(s, vm)
     if (action !== 'delete' && action !== 'restore' || action === 'delete' && confirmation !== value.name || action === 'restore' && !value.deleted_at) throw new VmError('Review the current VM deletion state and exact confirmation.')
-    const r = await vmRequest(s, `vm/${encodeURIComponent(value.name)}${action === 'restore' ? '/restore' : ''}`, action === 'restore' ? 'POST' : 'DELETE', signal, options, action === 'delete' ? { confirmation } : undefined, true, 150000)
+    const r = await vmRequest(s, `vm/${encodeURIComponent(value.name)}${action === 'restore' ? '/restore' : ''}`, action === 'restore' ? 'POST' : 'DELETE', signal, options, action === 'delete' ? { confirmation } : undefined, true, action === 'delete' ? 5000 : 150000)
     return receipt(r, 200, result => { const body = object(result); return { message: string(body.message), vm: sameVm(body.vm, value.name, s) } })
 }
 // POST only: the registered legacy GET /vms/stop is also a mutation and is intentionally never used.
