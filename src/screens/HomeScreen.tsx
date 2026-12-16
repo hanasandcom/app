@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { randomUUID } from 'expo-crypto'
 import { useIsFocused } from '@react-navigation/native'
@@ -61,6 +61,7 @@ export function HomeScreen({
     const [modelMenuOpen, setModelMenuOpen] = useState(false)
     const [promptFocused, setPromptFocused] = useState(false)
     const [keyboardVisible, setKeyboardVisible] = useState(false)
+    const [keyboardHeight, setKeyboardHeight] = useState(0)
     const [conversations, setConversations] = useState<AiConversation[]>([])
     const [activeConversationId, setActiveConversationId] = useState('')
     const [workspaceLoading, setWorkspaceLoading] = useState(true)
@@ -117,8 +118,15 @@ export function HomeScreen({
 
     useEffect(() => { saveAiMessagesRef.current = onSaveAiMessages }, [onSaveAiMessages])
     useEffect(() => {
-        const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true))
-        const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false))
+        const updateKeyboard = (event: { endCoordinates: { height: number } }) => {
+            setKeyboardHeight(event.endCoordinates.height)
+            setKeyboardVisible(event.endCoordinates.height > 0)
+        }
+        const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow', updateKeyboard)
+        const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => {
+            setKeyboardHeight(0)
+            setKeyboardVisible(false)
+        })
         return () => { show.remove(); hide.remove() }
     }, [])
     useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; runControllerRef.current?.abort() } }, [])
@@ -461,7 +469,7 @@ export function HomeScreen({
 
     return (
         <Screen title='Hanasand AI' subtitle='' scroll={false} showWorkspaceControls={!aiUnavailable} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={aiUnavailable ? null : <View style={{ flexDirection: 'row', gap: spacing.xs }}><Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => setHistoryVisible(value => !value)} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable></View>}>
-            <KeyboardAvoidingView style={styles.aiRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <View style={styles.aiRoot}>
                 {aiUnavailable ? <View style={{ minHeight: 250, marginTop: 65, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: spacing.xl }}><Sparkles size={30} color={theme.textSoft} strokeWidth={1.6} /><Text style={{ color: theme.text, fontSize: 17, fontWeight: '700', textAlign: 'center' }}>Hanasand AI is temporarily unavailable.</Text><Text style={{ color: theme.textMuted, fontSize: 14, lineHeight: 21, textAlign: 'center' }}>Trying again automatically…</Text></View> : <>
                     <InlineNotice message={workspaceError} />
                     {!contextReady && <Text style={styles.emptyChat}>{membershipStatus === 'loading' ? 'Checking AI history access…' : portalHistory.status === 'error' ? 'Conversation history is unavailable. Reopen this page to retry before sending.' : 'Loading complete conversation history…'}</Text>}
@@ -579,7 +587,7 @@ export function HomeScreen({
                             <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>{selectedAgent === 'chatgpt' ? 'ChatGPT' : 'Hanasand GPT'}</Text><ChevronDown size={14} color={theme.textMuted} />
                         </Pressable>
                     </View>}
-                    <View style={styles.promptShell}>
+                    <View style={[styles.promptShell, keyboardVisible && { marginBottom: keyboardHeight }]}>
                         <Sparkles color={theme.textMuted} size={15} strokeWidth={2.1} />
                         <VoiceTextInput
                             value={prompt}
@@ -606,7 +614,7 @@ export function HomeScreen({
                         ) : null}
                     </View>
                 </>}
-            </KeyboardAvoidingView>
+            </View>
         </Screen>
     )
 }
