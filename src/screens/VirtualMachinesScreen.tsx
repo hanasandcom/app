@@ -21,6 +21,23 @@ type PowerAction = 'start' | 'stop' | 'restart'
 type PowerProgress = { target: string; action: PowerAction; lines: string[] }
 type PowerConfirmation = { targets: string[]; action: PowerAction }
 type VmToastState = { id: number; message: string }
+function deletionCountdown(deleteAfter: string | null, now: number) {
+    const date = deleteAfter ? new Date(deleteAfter) : null
+    if (!date || !Number.isFinite(date.getTime())) return 'Will be deleted'
+    const remaining = date.getTime() - now
+    if (remaining <= 0) return 'Deleting…'
+    if (remaining < 60_000) return `Will be deleted in ${Math.ceil(remaining / 1000)} seconds`
+    if (remaining < 60 * 60_000) return `Will be deleted in ${Math.ceil(remaining / 60_000)} minutes`
+    const today = new Date(now); today.setHours(0, 0, 0, 0)
+    const deletionDay = new Date(date); deletionDay.setHours(0, 0, 0, 0)
+    const calendarDays = Math.round((deletionDay.getTime() - today.getTime()) / 86_400_000)
+    if (calendarDays === 1) return 'Will be deleted tomorrow'
+    if (calendarDays > 1 && calendarDays <= 7) return `Will be deleted in ${calendarDays} days`
+    const day = String(date.getDate()).padStart(2, '0')
+    const month = String(date.getMonth() + 1).padStart(2, '0')
+    const year = date.getFullYear() === new Date(now).getFullYear() ? '' : `.${String(date.getFullYear()).slice(-2)}`
+    return `Will be deleted ${day}.${month}${year}`
+}
 export function VirtualMachinesScreen(props: VirtualMachinesScreenProps) { return <VmWorkspaceScreen key={vmScope(props.settings)} {...props} /> }
 function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: VirtualMachinesScreenProps) {
     const theme = useAppTheme()
@@ -39,11 +56,18 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     const [powerProgress, setPowerProgress] = useState<PowerProgress | null>(null)
     const [actionError, setActionError] = useState('')
     const [toast, setToast] = useState<VmToastState | null>(null)
+    const [deletionClock, setDeletionClock] = useState(() => Date.now())
     const deletedSurface = theme.isLight ? '#f3e0e0' : 'rgba(150,55,60,0.22)'
     const deletedBorder = theme.isLight ? '#d8aaaa' : 'rgba(210,100,105,0.42)'
     const toastSequence = useRef(0)
     const toastDelay = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const g = w.ops.generation, rows = w.snapshot.inventory?.value
+    const hasScheduledDeletion = !!rows?.some(vm => !!(vm.deleted_at || vm.delete_after))
+    useEffect(() => {
+        if (!hasScheduledDeletion) return
+        const timer = setInterval(() => setDeletionClock(Date.now()), 1000)
+        return () => clearInterval(timer)
+    }, [hasScheduledDeletion])
     const needle = globalSearch.trim().toLocaleLowerCase()
     const filtered = rows ? filterVms(rows, { ...filter, lifecycle: showDeleted ? 'all' : 'active' }).filter(vm => !needle || Object.values(vm).some(value => String(value || '').toLocaleLowerCase().includes(needle))).sort((a, b) => Number(!!(b.deleted_at || b.delete_after)) - Number(!!(a.deleted_at || a.delete_after)) || a.name.localeCompare(b.name)) : []
     const deletedCount = rows?.filter(vm => !!(vm.deleted_at || vm.delete_after)).length || 0
@@ -304,7 +328,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                                     } else { w.select(g, vm.name); setMode('details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }
                                 }} style={({ pressed }) => ({ flex: 1, gap: 3, opacity: !w.visible || w.ops.writing || !w.snapshot.reads.inventory ? 0.55 : pressed ? 0.76 : 1 })}>
                                     <VmText strong>{vm.name}</VmText>
-                                    <VmText>{scheduledForDeletion ? 'Scheduled deletion' : vm.status || 'Status unavailable'} · {vm.limits_cpu || '?'} CPU · {vm.limits_memory || 'Memory unavailable'}</VmText>
+                                    <VmText>{scheduledForDeletion ? deletionCountdown(vm.delete_after, deletionClock) : vm.status || 'Status unavailable'} · {vm.limits_cpu || '?'} CPU · {vm.limits_memory || 'Memory unavailable'}</VmText>
                                     <VmText>{vm.organization_name || vm.organization_id || 'Personal'} · Owner {vm.owner}</VmText>
                                 </Pressable>
                                 {selectionMode ? <Pressable accessibilityRole='button' accessibilityLabel={`${isSelected ? 'Deselect' : 'Select'} ${vm.name}`} accessibilityState={{ disabled: !canSelect, selected: isSelected }} disabled={!canSelect} onPress={() => setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', opacity: canSelect ? 1 : 0.35 }}>{isSelected ? <CheckCircle2 size={22} color={theme.accent} /> : <Circle size={22} color={theme.textMuted} />}</Pressable> : <View style={{ flexDirection: 'row', gap: 4 }}>
