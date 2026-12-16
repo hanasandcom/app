@@ -11,7 +11,7 @@ import type { ImageReviewAsset, SwipeDecision } from '../types'
 import type { AppSettings } from '../types'
 import { deleteGalleryFile, favoriteGalleryFile, loadGalleryAlbums, loadGalleryMetadata, loadGalleryPage, updateGalleryFile, uploadGalleryPhoto, workspaceAccountKey, WorkspaceRequestError, type GalleryAlbum, type GalleryFile, type GalleryFilter } from '../lib/workspace-data'
 import { GalleryAlbumImage, GalleryAlbumsScreen, GalleryPhotoSkeleton } from './GalleryAlbumsScreen'
-import { addAlbumPhotos, loadAlbumDetail, loadGalleryAlbumImage } from '../lib/gallery-albums'
+import { addAlbumPhotos, loadAlbumDetail, loadGalleryAlbumImage, loadRecentGallerySnapshot, saveRecentGallerySnapshot } from '../lib/gallery-albums'
 import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle, useBottomBarScrollReporter } from '../components/ui'
 import { spacing } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
@@ -188,6 +188,7 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
     const gridEntries = useMemo(() => visibleGalleryFiles.length ? galleryGridEntries(visibleGalleryFiles, columns, selectionSort) : loading ? Array.from({ length: 6 }, (_, index) => ({ key: `loading:${index}`, loading: true })) : [], [visibleGalleryFiles, columns, loading, selectionSort])
     const sequence = useRef(0)
     const offset = useRef(0)
+    const hasRenderedFiles = useRef(false)
     const autoLoadOffset = useRef<number | null>(null)
     const loadingOlder = useRef(false)
     const longPressedImage = useRef('')
@@ -220,8 +221,21 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
     }), [columns])
     useEffect(() => () => { sequence.current += 1 }, [])
     useEffect(() => {
+        let active = true
+        const isDefaultGallery = !filter.search.trim() && !filter.favorites && !filter.albumId && (filter.media || 'images') === 'images' && (filter.sort || 'taken') === 'taken'
+        if (isDefaultGallery) {
+            void loadRecentGallerySnapshot(settings).then(snapshot => {
+                if (!active || !snapshot || hasRenderedFiles.current) return
+                hasRenderedFiles.current = true
+                setFiles(snapshot.files)
+                offset.current = snapshot.nextOffset
+                setHasMore(snapshot.hasMore)
+                if (snapshot.total > 0) setTotalImages(snapshot.total)
+                setLoading(false)
+            }).catch(() => {})
+        }
         const timer = setTimeout(() => { void load(false) }, 250)
-        return () => { clearTimeout(timer); sequence.current += 1 }
+        return () => { active = false; clearTimeout(timer); sequence.current += 1 }
     }, [filter, settings.authToken])
     useEffect(() => { void loadAlbums() }, [settings.authToken])
     useEffect(() => {
@@ -278,7 +292,7 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
     }
     async function load(more: boolean, refreshedSettings = settings): Promise<{ success: boolean, hasMore: boolean, files: GalleryFile[] }> {
         const request = ++sequence.current
-        setLoading(true)
+        setLoading(!more && !hasRenderedFiles.current)
         setError('')
         try {
             let page: Awaited<ReturnType<typeof loadGalleryPage>>
@@ -289,9 +303,14 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
                 page = await loadGalleryPage(nextSettings, filter, more ? offset.current : 0)
             }
             if (request !== sequence.current) return { success: false, hasMore: false, files: [] }
+            hasRenderedFiles.current = true
             setFiles(current => more ? [...current, ...page.files.filter(file => !current.some(item => item.id === file.id))] : page.files)
             offset.current = page.nextOffset
             setHasMore(page.hasMore)
+            const isDefaultGallery = !filter.search.trim() && !filter.favorites && !filter.albumId && (filter.media || 'images') === 'images' && (filter.sort || 'taken') === 'taken'
+            if (!more && isDefaultGallery) {
+                void saveRecentGallerySnapshot(settings, { files: page.files, nextOffset: Math.min(page.nextOffset, 50), hasMore: page.hasMore, total: totalImages || 0 }).catch(() => {})
+            }
             return { success: true, hasMore: page.hasMore, files: page.files }
         } catch (cause) {
             if (request === sequence.current) setError(galleryErrorMessage(cause, 'Unable to load images.'))
@@ -390,6 +409,7 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
     function changeFilter(next: GalleryFilter) {
         sequence.current += 1
         setFiles([])
+        hasRenderedFiles.current = false
         setLoading(true)
         offset.current = 0
         autoLoadOffset.current = null

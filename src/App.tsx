@@ -35,7 +35,8 @@ import { nativeToolForPath } from './lib/native-tool-navigation'
 import { organizationSectionForPath } from './lib/organization-navigation'
 import { fetchOrganizationsWithRetry, logOutCurrentAccountSession, type Organization } from './lib/profile-api'
 import type { SiteNavigationItem } from './data/site-navigation'
-import { defaultSettings, loadAiChat, loadSettings, loadStoredThemeMode, saveAiChat, saveSettings, saveThemePreference, settingsWriteRevision } from './lib/storage'
+import { clearPersistedMailList, defaultSettings, loadAiChat, loadSettings, loadStoredThemeMode, saveAiChat, saveSettings, saveThemePreference, settingsWriteRevision } from './lib/storage'
+import { clearRecentGalleryCache } from './lib/gallery-albums'
 import { getThemePalette, type ThemeMode } from './theme/tokens'
 import { AppThemeProvider } from './theme/context'
 import { PendingDeletionError, refreshHanasandSession, startDesktopAgentCoverTraffic, stopDesktopAgentCoverTraffic, stopMobileImpersonation } from './lib/api'
@@ -364,8 +365,9 @@ export default function App() {
         const intent = sessionTransition.begin(sessionIntentVersion, settings, currentSettings.current)
         if (intent === null) throw new Error('Your session changed. Review the current account before logging out.')
         setSessionIntentVersion(sessionTransition.version)
+        const previous = currentSettings.current!
         const next = {
-            ...currentSettings.current!,
+            ...previous,
             authToken: '',
             userId: '',
             impersonationToken: '',
@@ -374,6 +376,10 @@ export default function App() {
         }
         try {
             await saveSettings(next)
+            await Promise.allSettled([
+                clearPersistedMailList(previous.userId, previous.impersonatingUserId || '', `${previous.apiBaseUrl}/${previous.selectedOrganizationId || ''}`),
+                clearRecentGalleryCache(previous),
+            ])
             setPendingDeletion(deletion)
             currentSettings.current = next; setSettings(next)
         } finally {

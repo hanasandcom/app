@@ -1,13 +1,108 @@
+import * as Crypto from 'expo-crypto'
+import AsyncStorage from '@react-native-async-storage/async-storage'
+import { Directory, File, Paths } from 'expo-file-system'
 import type { AppSettings } from '../types'
 import { apiFetch } from './api'
 import { getHeader, headerRecord } from './headers'
-import type { GalleryFile } from './workspace-data'
+import { workspaceAccountKey, type GalleryFile } from './workspace-data'
 
 export type AlbumRole = 'owner' | 'viewer' | 'contributor'
 export type AlbumMember = { user_id: string, role: 'viewer' | 'contributor' }
 export type ManagedAlbum = { id: string, name: string, owner: string, is_public: boolean, photo_count?: number, member_role?: AlbumRole }
 export type AlbumPhoto = GalleryFile & { added_by: string }
 export type AlbumDetail = ManagedAlbum & { role: AlbumRole, items: AlbumPhoto[], total: number, limit: number, offset: number, members?: AlbumMember[] }
+
+const recentGalleryPrefix = 'hanasand-mobile/cache/gallery-recent-v1/'
+const recentGalleryPhotosPrefix = 'hanasand-mobile/cache/gallery-photos-v1/'
+const recentGalleryIds = new Map<string, Set<string>>()
+const recentGalleryThumbnailLimit = 50
+export type RecentGallerySnapshot = { files: GalleryFile[], nextOffset: number, hasMore: boolean, total: number }
+function galleryScope(settings: AppSettings) { return workspaceAccountKey(settings) }
+async function galleryScopeHash(settings: AppSettings) {
+    return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, galleryScope(settings))
+}
+function galleryThumbnailDirectory(scopeHash: string) {
+    const parent = new Directory(Paths.document, 'hanasand-gallery-thumbnails')
+    parent.create({ idempotent: true, intermediates: true })
+    const directory = new Directory(parent, scopeHash)
+    directory.create({ idempotent: true, intermediates: true })
+    return directory
+}
+function galleryRecentStorageKey(scopeHash: string) { return `${recentGalleryPrefix}${scopeHash}` }
+function galleryPhotosStorageKey(scopeHash: string) { return `${recentGalleryPhotosPrefix}${scopeHash}` }
+async function storedPhotoManifest(scopeHash: string): Promise<Record<string, string>> {
+    try {
+        const raw = await AsyncStorage.getItem(galleryPhotosStorageKey(scopeHash))
+        const value = raw ? JSON.parse(raw) as unknown : null
+        return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, string> : {}
+    } catch { return {} }
+}
+export async function loadRecentGallerySnapshot(settings: AppSettings): Promise<RecentGallerySnapshot | null> {
+    const scope = galleryScope(settings)
+    const hash = await galleryScopeHash(settings)
+    try {
+        const raw = await AsyncStorage.getItem(galleryRecentStorageKey(hash))
+        const snapshot = raw ? JSON.parse(raw) as RecentGallerySnapshot : null
+        if (!snapshot || !Array.isArray(snapshot.files) || !Number.isInteger(snapshot.nextOffset) || snapshot.nextOffset < 0 || typeof snapshot.hasMore !== 'boolean') return null
+        const files = snapshot.files.filter(file => file && typeof file.id === 'string' && typeof file.name === 'string' && typeof file.type === 'string').slice(0, recentGalleryThumbnailLimit)
+        recentGalleryIds.set(scope, new Set(files.map(file => file.id)))
+        return { ...snapshot, files, total: Number.isFinite(snapshot.total) ? snapshot.total : 0 }
+    } catch { return null }
+}
+export async function saveRecentGallerySnapshot(settings: AppSettings, snapshot: RecentGallerySnapshot) {
+    const scope = galleryScope(settings)
+    const files = snapshot.files.slice(0, recentGalleryThumbnailLimit)
+    recentGalleryIds.set(scope, new Set(files.map(file => file.id)))
+    const hash = await galleryScopeHash(settings)
+    await AsyncStorage.setItem(galleryRecentStorageKey(hash), JSON.stringify({ ...snapshot, files }))
+    const directory = galleryThumbnailDirectory(hash)
+    const manifest = await storedPhotoManifest(hash)
+    const retained = new Set(files.map(file => file.id))
+    for (const [id, filename] of Object.entries(manifest)) {
+        if (retained.has(id)) continue
+        try { const file = new File(directory, filename); if (file.exists) file.delete() } catch { /* Stale cache files are safe to ignore. */ }
+        delete manifest[id]
+    }
+    await AsyncStorage.setItem(galleryPhotosStorageKey(hash), JSON.stringify(manifest))
+}
+export async function clearRecentGalleryCache(settings: AppSettings) {
+    const scope = galleryScope(settings)
+    recentGalleryIds.delete(scope)
+    const hash = await galleryScopeHash(settings)
+    await Promise.all([AsyncStorage.removeItem(galleryRecentStorageKey(hash)), AsyncStorage.removeItem(galleryPhotosStorageKey(hash))])
+    const directory = new Directory(Paths.document, 'hanasand-gallery-thumbnails', hash)
+    if (directory.exists) directory.delete()
+}
+async function cachedRecentThumbnail(settings: AppSettings, id: string) {
+    const scope = galleryScope(settings)
+    let ids = recentGalleryIds.get(scope)
+    if (!ids) {
+        await loadRecentGallerySnapshot(settings)
+        ids = recentGalleryIds.get(scope)
+    }
+    if (!ids?.has(id)) return ''
+    const hash = await galleryScopeHash(settings)
+    const filename = (await storedPhotoManifest(hash))[id]
+    if (!filename) return ''
+    const file = new File(galleryThumbnailDirectory(hash), filename)
+    return file.exists ? file.uri : ''
+}
+async function persistRecentThumbnail(settings: AppSettings, id: string, type: string, bytes: Uint8Array): Promise<string> {
+    const scope = galleryScope(settings)
+    const ids = recentGalleryIds.get(scope)
+    if (!ids?.has(id)) return ''
+    const hash = await galleryScopeHash(settings)
+    const manifest = await storedPhotoManifest(hash)
+    if (!recentGalleryIds.get(scope)?.has(id)) return ''
+    const extension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/heic': 'heic', 'image/heif': 'heif' } as Record<string, string>)[type] || 'img'
+    const imageHash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, id)
+    const filename = `${imageHash}.${extension}`
+    const file = new File(galleryThumbnailDirectory(hash), filename)
+    file.write(bytes)
+    manifest[id] = filename
+    await AsyncStorage.setItem(galleryPhotosStorageKey(hash), JSON.stringify(manifest))
+    return file.uri
+}
 
 // Match workspace-data's working native CDN adapter: supplied session cookies,
 // explicit same-origin Origin, and no shared native cookie jar.
@@ -142,6 +237,10 @@ function imageSlot(signal?: AbortSignal): Promise<() => void> {
 // remain available on the website. Native arrayBuffer fallback checks actual
 // result size after receiving it, so this is not a native receive-memory cap.
 export async function loadGalleryAlbumImage(settings: AppSettings, id: string, thumbnail = true, signal?: AbortSignal): Promise<string> {
+    if (thumbnail) {
+        const cached = await cachedRecentThumbnail(settings, id).catch(() => '')
+        if (cached) return cached
+    }
     const release = await imageSlot(signal)
     try {
         const response = await fetchCdn(settings, `files/${segment(id)}${thumbnail ? '?variant=thumbnail' : ''}`, { signal, cache: 'no-store' })
@@ -175,6 +274,10 @@ export async function loadGalleryAlbumImage(settings: AppSettings, id: string, t
         } else bytes = new Uint8Array(await response.arrayBuffer())
         if (!bytes.length || bytes.length > maxBytes) throw new Error('This photo is empty or too large to preview in the app.')
         if (signal?.aborted) throw new Error('Photo request cancelled.')
+        if (thumbnail) {
+            const cachedUri = await persistRecentThumbnail(settings, id, type, bytes).catch(() => '')
+            if (cachedUri) return cachedUri
+        }
         let binary = ''
         for (let offset = 0; offset < bytes.length; offset += 16384) binary += String.fromCharCode(...bytes.subarray(offset, offset + 16384))
         return `data:${type};base64,${btoa(binary)}`

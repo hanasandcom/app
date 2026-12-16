@@ -9,6 +9,7 @@ import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../co
 import { spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
 import { useRefreshOnReentry } from '../hooks/useRefreshOnReentry'
+import { loadPersistedMailList, savePersistedMailList } from '../lib/storage'
 
 const recipients = (items: MailMessage['from']) => items.map(item => item.name ? `${item.name} <${item.email}>` : item.email).join(', ')
 const errorMessage = (cause: unknown) => {
@@ -24,7 +25,7 @@ const MAIL_CACHE_SIZE = 50
 type MailListSnapshot = { overview: MailOverview | null; messages: MailMessage[]; cursor: string | null }
 const mailListCache = new Map<string, MailListSnapshot>()
 function mailListCacheKey(settings: AppSettings, scope: MailScope, search: string) {
-    return JSON.stringify([settings.userId, settings.impersonatingUserId || '', scope.mailboxUser || '', scope.mailboxId || '', search])
+    return JSON.stringify([settings.apiBaseUrl, settings.selectedOrganizationId || '', settings.userId, settings.impersonatingUserId || '', scope.mailboxUser || '', scope.mailboxId || '', search])
 }
 function saveMailListCache(key: string, snapshot: MailListSnapshot) {
     mailListCache.delete(key)
@@ -69,7 +70,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const [cursor, setCursor] = useState<string | null>(initialSnapshot?.cursor || null)
     const [selectedMessage, setSelectedMessage] = useState<MailMessage | null>(null)
     const [view, setView] = useState<'list' | 'message' | 'compose'>('list')
-    const [loading, setLoading] = useState(false)
+    const [loading, setLoading] = useState(!initialSnapshot)
     const [busy, setBusy] = useState(false)
     const [pullRefreshing, setPullRefreshing] = useState(false)
     const [error, setError] = useState('')
@@ -94,6 +95,8 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         setOverview(cached?.overview || null)
         setMessages(cached?.messages || [])
         setCursor(cached?.cursor || null)
+        setLoading(!cached)
+        setError('')
         setSelectedMessage(null)
         setView('list')
         setComposer(createMailComposer(''))
@@ -137,7 +140,23 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     async function refresh(after?: string, pull = false) {
         const requestId = ++sequence.current
         if (!authenticated) { setLoading(false); return }
-        setLoading(true)
+        const cacheKey = mailListCacheKey(settings, scope, activeQuery)
+        const environmentScope = `${settings.apiBaseUrl}/${settings.selectedOrganizationId || ''}`
+        const persistDefaultInbox = !activeQuery && !scope.mailboxUser && !scope.mailboxId
+        let cached = mailListCache.get(cacheKey)
+        if (!after && !cached && persistDefaultInbox) {
+            try {
+                cached = await loadPersistedMailList<MailListSnapshot>(settings.userId, settings.impersonatingUserId || '', environmentScope) || undefined
+                if (cached && requestId === sequence.current) {
+                    saveMailListCache(cacheKey, cached)
+                    setOverview(cached.overview)
+                    setMessages(cached.messages)
+                    setCursor(cached.cursor)
+                }
+            } catch { /* The live request can still load if local cache storage is unavailable. */ }
+        }
+        if (requestId !== sequence.current) return
+        setLoading(!cached)
         setPullRefreshing(pull)
         setError('')
         try {
@@ -152,13 +171,24 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
             if ('accessibleAccounts' in page) setOverview(nextOverview)
             setMessages(nextMessages)
             setCursor(page.nextCursor)
-            const key = mailListCacheKey(settings, scope, activeQuery)
-            const cached = mailListCache.get(key)
-            saveMailListCache(key, {
+            const nextSnapshot = {
                 overview: nextOverview || cached?.overview || null,
-                messages: (after ? cached?.messages || nextMessages : nextMessages).slice(0, MAIL_CACHE_SIZE),
-                cursor: after ? cached?.cursor || null : page.nextCursor,
-            })
+                messages: nextMessages.slice(0, MAIL_CACHE_SIZE),
+                cursor: page.nextCursor,
+            }
+            saveMailListCache(cacheKey, nextSnapshot)
+            if (persistDefaultInbox && nextSnapshot.overview) {
+                // Keep the durable list cache to message summaries. Full message bodies
+                // and attachments are fetched only when a message is opened.
+                const summaries = nextSnapshot.messages.map(item => ({
+                    id: item.id, subject: item.subject, preview: item.preview, receivedAt: item.receivedAt,
+                    from: item.from, to: item.to, cc: item.cc, replyTo: item.replyTo,
+                    hasAttachment: item.hasAttachment, isRead: item.isRead, isFlagged: item.isFlagged,
+                    textBody: '', attachments: [],
+                }))
+                const persistentSnapshot = { ...nextSnapshot, messages: summaries, overview: { ...nextSnapshot.overview, messages: summaries, selectedMessage: null } }
+                void savePersistedMailList(settings.userId, settings.impersonatingUserId || '', environmentScope, persistentSnapshot).catch(() => {})
+            }
         } catch (cause) {
             if (requestId === sequence.current) setError(errorMessage(cause))
         } finally {

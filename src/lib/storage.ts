@@ -6,6 +6,7 @@ const SETTINGS_KEY = 'hanasand-mobile/settings'
 const MAILBOX_CONNECTIONS_KEY = 'hanasand-mobile/mailbox-connections'
 const AUTHENTICATOR_KEY = 'hanasand-mobile/authenticator'
 const AI_CHAT_KEY = 'hanasand-mobile/ai-chat'
+const MAIL_LIST_CACHE_PREFIX = 'hanasand-mobile/cache/mail/'
 const AUTH_TOKEN_KEY = 'hanasand-mobile.auth-token'
 const IMPERSONATION_TOKEN_KEY = 'hanasand-mobile.impersonation-token'
 const AUTHENTICATOR_SECRET_PREFIX = 'hanasand-mobile.totp.'
@@ -89,6 +90,23 @@ async function getStoredValue(key: string) {
 
 async function setStoredValue(key: string, value: string) {
     await AsyncStorage.setItem(key, value)
+}
+
+function mailListCacheStorageKey(userId: string, impersonatingUserId = '', environmentScope = '') {
+    return `${MAIL_LIST_CACHE_PREFIX}${encodeURIComponent(userId)}/${encodeURIComponent(impersonatingUserId)}/${encodeURIComponent(environmentScope)}`
+}
+
+export async function loadPersistedMailList<T>(userId: string, impersonatingUserId = '', environmentScope = ''): Promise<T | null> {
+    const raw = await getStoredValue(mailListCacheStorageKey(userId, impersonatingUserId, environmentScope))
+    return raw ? parseJSON(raw) as T | null : null
+}
+
+export async function savePersistedMailList(userId: string, impersonatingUserId: string, environmentScope: string, value: unknown) {
+    await setStoredValue(mailListCacheStorageKey(userId, impersonatingUserId, environmentScope), JSON.stringify(value))
+}
+
+export async function clearPersistedMailList(userId: string, impersonatingUserId = '', environmentScope = '') {
+    await AsyncStorage.removeItem(mailListCacheStorageKey(userId, impersonatingUserId, environmentScope))
 }
 
 function normalizeSettings(value: unknown): AppSettings {
