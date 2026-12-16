@@ -5,6 +5,8 @@ node_modules/
 build/
 .build/
 dist/
+/build-*.ipa
+/build-*.tar.gz
 android/
 ios/
 .env
