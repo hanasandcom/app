@@ -2,18 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, Pressable, Text, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import type { AppSettings } from '../types'
-import { GlassCard, InlineNotice, LabeledInput, PillButton, Screen, StatChip } from '../components/ui'
+import { GlassCard, InlineNotice, LabeledInput, PillButton, Screen } from '../components/ui'
 import { ApiReferenceJson, ApiReferenceOperation } from '../components/ApiReferenceOperation'
 import { useAppTheme } from '../theme/context'
 import { applicationEndpoints } from '../data/api-reference-data'
-import { loadOpenApi, object, operations, operationMatches, referenceScope, ReferenceRequests, text, type ApiDocument } from '../lib/api-reference'
+import { loadOpenApi, object, operations, operationMatches, referenceScope, ReferenceRequests, type ApiDocument } from '../lib/api-reference'
 
 type Props = { settings: AppSettings; mode: 'reference' | 'json'; onOpenJson: () => void; onOpenGuide: () => void; transport?: typeof fetch }
 type Section = 'Public API' | 'Application API' | 'Schemas'
 export function ApiReferenceScreen(props: Props) {
     return <Reference key={referenceScope(props.settings, props.mode)} {...props} />
 }
-function Reference({ settings, mode, onOpenJson, onOpenGuide, transport }: Props) {
+function Reference({ settings, mode, onOpenJson, transport }: Props) {
     const theme = useAppTheme()
     const [document, setDocument] = useState<ApiDocument | null>(null)
     const [busy, setBusy] = useState(false)
@@ -30,12 +30,12 @@ function Reference({ settings, mode, onOpenJson, onOpenGuide, transport }: Props
     async function refresh() {
         if (!visible() || running.current) return
         const operation = requests.current.start()
-        running.current = true; setBusy(true); setError(''); setDocument(null)
+        running.current = true; setBusy(true); setError('')
         try {
             const result = await loadOpenApi(settings.siteBaseUrl, operation.controller.signal, transport)
             if (requests.current.canApply(operation, visible())) setDocument(result)
         } catch (cause) {
-            if (requests.current.canApply(operation, visible())) setError(cause instanceof Error ? cause.message : 'API documentation is unavailable. Refresh to retry.')
+            if (requests.current.canApply(operation, visible())) setError(cause instanceof Error ? cause.message : 'API documentation is unavailable. Reopen this page to try again.')
         } finally {
             if (requests.current.canApply(operation, visible())) { running.current = false; setBusy(false) }
         }
@@ -61,34 +61,19 @@ function Reference({ settings, mode, onOpenJson, onOpenGuide, transport }: Props
     const needle = query.trim().toLowerCase()
     const rows = (section === 'Application API' ? appOperations : publicOperations).filter((row) => operationMatches(row, query))
     const schemaRows = Object.entries(schemas).filter(([name, value]) => `${name} ${JSON.stringify(value)}`.toLowerCase().includes(needle)).sort(([a], [b]) => a.localeCompare(b))
-    const servers = document && Array.isArray(document.servers) ? document.servers.filter(object) : []
     const label = { color: theme.textMuted }
     function search(next: string) { setQuery(next); setShown(30); setSchema('') }
     return <Screen title={mode === 'json' ? 'OpenAPI JSON' : 'API reference'} subtitle='API documentation'>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <PillButton label={busy ? 'Loading documentation…' : 'Refresh documentation'} disabled={busy} onPress={() => void refresh()} />
-            {mode === 'reference' && <PillButton label='OpenAPI JSON' onPress={onOpenJson} />}
-            <PillButton label='Public guide · Website' onPress={onOpenGuide} />
-        </View>
+        {mode === 'reference' && <PillButton label='OpenAPI JSON' onPress={onOpenJson} />}
         <InlineNotice message={error} />
         {document && <>
-            <GlassCard style={{ gap: 10 }}>
-                <Text selectable style={{ color: theme.text, fontWeight: '700', fontSize: 20 }}>{document.info.title}</Text>
-                {!!document.info.description && <Text selectable style={label}>{document.info.description}</Text>}
-                <Text selectable style={label}>Base URL: {text(servers[0]?.url) || 'Not declared in the contract'}</Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                    <StatChip label='Version' value={document.info.version} />
-                    <StatChip label='Operations' value={String(publicOperations.length)} />
-                    <StatChip label='Schemas' value={String(Object.keys(schemas).length)} />
-                </View>
-            </GlassCard>
             {mode === 'json' ? <GlassCard><ApiReferenceJson value={document} /></GlassCard> : <>
                 <LabeledInput label='Search endpoints and schemas' value={query} onChangeText={search} autoCapitalize='none' autoCorrect={false} placeholder='Path, method, description or schema' />
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                     {(['Public API', 'Application API', 'Schemas'] as Section[]).map((item) => <PillButton key={item} small label={item} tone={section === item ? 'accent' : 'default'} onPress={() => { setSection(item); setShown(30); setSchema('') }} />)}
                 </View>
                 {section === 'Application API' && <InlineNotice tone='info' message='Application API reference. Examples use fictional data.' />}
-                <Text style={label}>{section === 'Schemas' ? schemaRows.length : rows.length} matching {section === 'Schemas' ? 'schemas' : 'operations'} · showing up to {shown}</Text>
+                <Text style={label}>{section === 'Schemas' ? schemaRows.length : rows.length} matching {section === 'Schemas' ? 'schemas' : 'operations'}</Text>
                 {section !== 'Schemas' && rows.slice(0, shown).map((row) => <ApiReferenceOperation key={`${section}:${row.method}:${row.path}`} document={document} row={row} application={section === 'Application API'} />)}
                 {section === 'Schemas' && schemaRows.slice(0, shown).map(([name, value]) => <GlassCard key={name} style={{ gap: 10 }}>
                     <Pressable accessibilityRole='button' accessibilityState={{ expanded: schema === name }} onPress={() => setSchema(schema === name ? '' : name)} style={{ minHeight: 44, justifyContent: 'center' }}>
@@ -100,6 +85,6 @@ function Reference({ settings, mode, onOpenJson, onOpenGuide, transport }: Props
                 {(section === 'Schemas' ? schemaRows.length : rows.length) > shown && <PillButton label='Show 30 more entries' onPress={() => setShown(shown + 30)} />}
             </>}
         </>}
-        {!document && !busy && !error && <InlineNotice tone='info' message='Refresh to load the public API contract.' />}
+        {!document && !busy && !error && <InlineNotice tone='info' message='API documentation is temporarily unavailable. Reopen this page to try again.' />}
     </Screen>
 }

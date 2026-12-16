@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AppState, Text, View } from 'react-native'
+import { AppState, Pressable, Text, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
+import { Search } from 'lucide-react-native'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, LabeledInput, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
@@ -25,7 +26,9 @@ function Directory({ settings, onSelectOrganization }: {
     const [sort, setSort] = useState<DirectorySort>('name')
     const [direction, setDirection] = useState<'asc' | 'desc'>('asc')
     const [shown, setShown] = useState(50)
+    const [searchOpen, setSearchOpen] = useState(false)
     const [busy, setBusy] = useState(false)
+    const [refreshing, setRefreshing] = useState(false)
     const [fresh, setFresh] = useState(false)
     const [switchRequested, setSwitchRequested] = useState(false)
     const [error, setError] = useState('')
@@ -34,16 +37,18 @@ function Directory({ settings, onSelectOrganization }: {
     const mounted = useRef(true), focused = useRef(true)
     const foreground = useRef(AppState.currentState === 'active')
     const running = useRef(false), requested = useRef(false)
+    const snapshotRef = useRef(snapshot); snapshotRef.current = snapshot
     const visible = () => mounted.current && focused.current && foreground.current
     function hide() {
         requests.current.invalidate()
         running.current = false
-        setBusy(false); setFresh(false)
+        setBusy(false); setRefreshing(false); setFresh(false)
     }
     useFocusEffect(useCallback(() => {
         mounted.current = true; focused.current = true
         if (foreground.current) void refresh()
-        return () => { focused.current = false; hide() }
+        const interval = setInterval(() => { if (visible() && !running.current) void refresh() }, 30_000)
+        return () => { clearInterval(interval); focused.current = false; hide() }
     }, []))
     useEffect(() => {
         mounted.current = true
@@ -55,19 +60,20 @@ function Directory({ settings, onSelectOrganization }: {
         })
         return () => { mounted.current = false; requests.current.invalidate(); listener.remove() }
     }, [])
-    async function refresh() {
+    async function refresh(pull = false) {
         if (running.current || !visible()) return
         const operation = requests.current.start()
         running.current = true; requested.current = false
-        setBusy(true); setFresh(false); setSwitchRequested(false); setError(''); setNotice('')
+        const hasCachedSnapshot = Boolean(snapshotRef.current)
+        setBusy(!hasCachedSnapshot || pull); setRefreshing(pull); if (!hasCachedSnapshot || pull) setFresh(false); setSwitchRequested(false); setError(''); setNotice('')
         try {
             const value = await loadOrganizationDirectory(settings, operation.controller.signal)
             if (!requests.current.canApply(operation, visible())) return
-            setSnapshot(value); setFresh(true)
+            snapshotRef.current = value; setSnapshot(value); setFresh(true)
         } catch (cause) {
             if (requests.current.canApply(operation, visible())) setError(message(cause))
         } finally {
-            if (requests.current.finish(operation)) { running.current = false; if (visible()) setBusy(false) }
+            if (requests.current.finish(operation)) { running.current = false; if (visible()) { setBusy(false); setRefreshing(false) } }
         }
     }
     async function select(organization: DirectoryOrganization) {
@@ -79,12 +85,12 @@ function Directory({ settings, onSelectOrganization }: {
             // A global directory entry is never authority to join or switch into that organization.
             const current = await loadOrganizationDirectory(settings, operation.controller.signal)
             if (!requests.current.canApply(operation, visible())) return
-            setSnapshot(current); setFresh(true)
+            snapshotRef.current = current; setSnapshot(current); setFresh(true)
             const target = current.organizations.find((item) => item.id === organization.id)
             if (!target || !canSwitchDirectoryOrganization(settings, target, current.memberships))
-                throw new Error('This organization is no longer available through your active memberships. Refresh to review access.')
+                throw new Error('This organization is no longer available through your active memberships. Pull down to review access.')
             requested.current = true; setSwitchRequested(true)
-            setNotice(`Opening ${target.name}. If the workspace does not change, refresh before another attempt.`)
+            setNotice(`Opening ${target.name}. If the workspace does not change, pull down to refresh before another attempt.`)
             onSelectOrganization(target.id)
         } catch (cause) {
             if (requests.current.canApply(operation, visible())) { setFresh(false); setNotice(''); setError(message(cause)) }
@@ -97,14 +103,16 @@ function Directory({ settings, onSelectOrganization }: {
     const displayed = rows.slice(0, shown)
     const impersonating = Boolean(settings.impersonationToken || settings.impersonatingUserId)
     return (
-        <Screen title='Organizations' subtitle='Hanasand administration'
-            right={<PillButton small label={busy ? 'Loading…' : 'Refresh'} disabled={busy} onPress={() => void refresh()} />}>
+        <Screen title='Organizations' right={<Pressable accessibilityRole='button'
+            accessibilityLabel={searchOpen ? 'Close organization search' : 'Search organizations'}
+            accessibilityState={{ expanded: searchOpen }}
+            onPress={() => { setSearchOpen(value => !value); if (searchOpen) { setQuery(''); setShown(50) } }}
+            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <Search color={theme.text} size={21} />
+        </Pressable>} refreshing={refreshing} onRefresh={() => void refresh(true)}>
             <InlineNotice message={error} />
             <InlineNotice message={notice} tone='info' />
-            <GlassCard style={{ gap: 12 }}>
-                <Text style={{ color: theme.textMuted }}>
-                    Only organizations you already belong to can be opened.
-                </Text>
+            {searchOpen && <GlassCard style={{ gap: 12 }}>
                 {impersonating && <InlineNotice tone='info' message='Workspace switching is disabled while impersonating. Return to your own account first.' />}
                 <LabeledInput label='Search organizations' value={query} onChangeText={(value) => { setQuery(value); setShown(50) }} />
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
@@ -115,15 +123,11 @@ function Directory({ settings, onSelectOrganization }: {
                     <PillButton small label={direction === 'asc' ? '↑ Asc' : '↓ Desc'}
                         onPress={() => { setDirection(direction === 'asc' ? 'desc' : 'asc'); setShown(50) }} />
                 </View>
-                {snapshot && <Text style={{ color: theme.textMuted }}>
-                    {displayed.length} of {rows.length} matches shown · {organizations.length} organizations loaded
-                </Text>}
-                {snapshot && !fresh && <Text style={{ color: theme.textMuted }}>Previous snapshot. Refresh access before switching.</Text>}
                 {!snapshot && busy && <Text style={{ color: theme.textMuted }}>Loading organization directory…</Text>}
                 {snapshot && !rows.length && <Text style={{ color: theme.textMuted }}>
                     {organizations.length ? 'No organizations match your search.' : 'No organizations found.'}
                 </Text>}
-            </GlassCard>
+            </GlassCard>}
             {displayed.map((organization) => {
                 const current = settings.selectedOrganizationId === organization.id
                 const accessible = snapshot && canSwitchDirectoryOrganization(settings, organization, snapshot.memberships)
@@ -150,4 +154,4 @@ function Directory({ settings, onSelectOrganization }: {
 function formatDate(value: string | null) {
     return value ? `${new Date(value).toLocaleString(undefined, { timeZone: 'UTC' })} UTC` : 'Not recorded'
 }
-function message(cause: unknown) { return cause instanceof Error ? cause.message : 'The directory is unavailable. Refresh to try again.' }
+function message(cause: unknown) { return cause instanceof Error ? cause.message : 'The directory is unavailable. Pull down to try again.' }

@@ -23,6 +23,7 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
     const [savedError, setSavedError] = useState('')
     const [savedBusy, setSavedBusy] = useState(false)
     const [savedRevision, setSavedRevision] = useState(0)
+    const [suggestionWidth, setSuggestionWidth] = useState(0)
     const [view, setView] = useState<'activity' | 'sources' | 'techniques' | 'targets'>('activity')
     const [limit, setLimit] = useState(20)
     const lifecycle = useRef(0)
@@ -110,6 +111,7 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
     const heading = { color: theme.text, fontSize: 17, fontWeight: '700' as const }
     const row = { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 }
     const suggestions = ['APT29', 'APT42', 'APT28 · Fancy Bear', 'APT1 · Comment Crew', 'APT41', 'Cozy Bear', 'Fancy Bear', 'Sandworm Team', 'Wizard Spider', 'Lazarus Group']
+    const suggestionRows = packSuggestionRows(suggestions, suggestionWidth)
     const evidence = (url: string | null) => url ? <PillButton small label='Open source' onPress={() => { void Linking.openURL(url).catch(() => setError('Unable to open this source.')) }} /> : null
     return <Screen title='Threat search' refreshing={savedBusy} onRefresh={() => setSavedRevision(revision => revision + 1)}>
         <GlassCard style={{ gap: 12 }}>
@@ -127,7 +129,11 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
             <View style={row}><PillButton small label={savedBusy ? 'Updating…' : 'Save current search'} disabled={savedBusy || !result || busy || !!settings.impersonationToken || !!settings.impersonatingUserId} onPress={() => void changeSaved(result?.query || query, true)} /></View>
         </GlassCard> : !result && !query.trim() ? <GlassCard style={{ gap: 10 }}>
             <Text style={heading}>Suggested searches</Text>
-            <View style={[row, { alignItems: 'stretch' }]}>{suggestions.map(item => <View key={item} style={{ flexGrow: 1, flexBasis: '44%', minWidth: 140 }}><PillButton small label={item} disabled={busy} onPress={() => void search(item.split(' · ')[0])} /></View>)}</View>
+            <View onLayout={event => setSuggestionWidth(event.nativeEvent.layout.width)} style={{ gap: 8 }}>
+                {suggestionRows.map((items, index) => <View key={`suggestion-row-${index}`} style={{ flexDirection: 'row', justifyContent: 'center', gap: 8 }}>
+                    {items.map(item => <PillButton key={item} small singleLine label={item} disabled={busy} onPress={() => void search(item.split(' · ')[0])} />)}
+                </View>)}
+            </View>
             {!!savedError && <InlineNotice message={savedError} />}
         </GlassCard> : null}
         {result && <>
@@ -154,4 +160,36 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
             </GlassCard>
         </>}
     </Screen>
+}
+
+function packSuggestionRows(labels: string[], availableWidth: number): string[][] {
+    if (!availableWidth) return [labels]
+    const gap = 8
+    const items = labels.map((label, index) => ({ label, index, width: Math.ceil([...label].reduce((sum, char) => sum + (char === ' ' ? 3.7 : char === '·' ? 4 : /[MW]/.test(char) ? 10 : /[ilI1]/.test(char) ? 4 : 7), 0) + 28) + gap }))
+        .sort((a, b) => b.width - a.width || a.index - b.index)
+    const capacity = availableWidth + gap
+    const minRows = Math.max(1, Math.ceil(items.reduce((sum, item) => sum + item.width, 0) / capacity))
+    for (let count = minRows; count <= labels.length; count++) {
+        const bins: { used: number, items: typeof items }[] = Array.from({ length: count }, () => ({ used: 0, items: [] }))
+        const place = (index: number): boolean => {
+            if (index === items.length) return true
+            const item = items[index]!
+            const seen = new Set<number>()
+            for (const bin of bins) {
+                if (seen.has(bin.used)) continue
+                seen.add(bin.used)
+                if (bin.used + item.width > capacity) continue
+                bin.used += item.width
+                bin.items.push(item)
+                if (place(index + 1)) return true
+                bin.items.pop()
+                bin.used -= item.width
+                if (bin.used === 0) break
+            }
+            return false
+        }
+        if (place(0)) return bins.filter(bin => bin.items.length).sort((a, b) => b.used - a.used)
+            .map(bin => bin.items.sort((a, b) => a.index - b.index).map(item => item.label))
+    }
+    return [labels]
 }

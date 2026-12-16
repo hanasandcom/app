@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Pressable, ScrollView, Text, View } from 'react-native'
+import { Pressable, Text, View } from 'react-native'
 import { GlassCard, PillButton } from './ui'
 import { useAppTheme } from '../theme/context'
 import { jsonChunks, object, referencedSchemas, resolveReference, securityLabel, text, type ApiDocument, type ReferenceOperation } from '../lib/api-reference'
@@ -12,9 +12,7 @@ export function ApiReferenceJson({ value }: { value: unknown }) {
     const current = Math.min(page, pages.length - 1)
     return <View style={{ gap: 10 }}>
         <Text style={{ color: theme.textMuted }}>JSON page {current + 1} of {pages.length} · Select text to copy</Text>
-        <ScrollView horizontal>
-            <Text selectable style={{ color: theme.text, fontFamily: 'monospace', fontSize: 12, lineHeight: 18 }}>{pages[current]}</Text>
-        </ScrollView>
+        <Text selectable selectionColor={theme.accent} style={{ color: theme.text, fontFamily: 'monospace', fontSize: 12, lineHeight: 18 }}>{pages[current]}</Text>
         {pages.length > 1 && <View style={{ flexDirection: 'row', gap: 8 }}>
             <PillButton small label='Previous JSON page' disabled={current === 0} onPress={() => setPage(current - 1)} />
             <PillButton small label='Next JSON page' disabled={current === pages.length - 1} onPress={() => setPage(current + 1)} />

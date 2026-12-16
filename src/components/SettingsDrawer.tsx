@@ -1,19 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { VoiceTextInput } from './VoiceTextInput'
-import { Alert, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View, useWindowDimensions, type KeyboardTypeOptions } from 'react-native'
-import { ArrowLeft, CircleDot, Cog, LifeBuoy, LogOut, Palette, Shield, SlidersHorizontal, Smartphone, UserRound } from 'lucide-react-native'
+import { Alert, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View, useWindowDimensions } from 'react-native'
+import { ArrowLeft, CircleDot, Cog, LifeBuoy, LogOut, Palette, Shield, Smartphone, UserRound } from 'lucide-react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { AppSettings } from '../types'
 import { getThemePalette, type ThemeMode, radius, spacing } from '../theme/tokens'
 import { safeAreaDrawerTopInset } from '../lib/safe-area'
 
 type AccountSection = 'Profile' | 'Security' | 'Sessions' | 'Support'
-type SettingsSection = 'general' | 'appearance' | 'configuration' | 'account'
+type SettingsSection = 'general' | 'appearance' | 'account'
 
 const sectionItems: Array<{ id: SettingsSection; label: string; icon: typeof Cog }> = [
     { id: 'appearance', label: 'Theme', icon: Palette },
     { id: 'general', label: 'General', icon: Cog },
-    { id: 'configuration', label: 'Configuration', icon: SlidersHorizontal },
     { id: 'account', label: 'Account', icon: UserRound },
 ]
 
@@ -166,6 +164,8 @@ export function SettingsDrawer({
                                         active={draft.workspaceMode === 'coding'}
                                         title='For coding'
                                         body='More technical responses and tighter control.'
+                                        exampleLabel='Technical answer'
+                                        example='const name = item?.name ?? "—"'
                                         onPress={() => update('workspaceMode', 'coding')}
                                         theme={theme}
                                     />
@@ -173,6 +173,8 @@ export function SettingsDrawer({
                                         active={draft.workspaceMode === 'daily'}
                                         title='For daily work'
                                         body='Same power, fewer technical details by default.'
+                                        exampleLabel='Quick summary'
+                                        example='Revenue rose 12% this quarter.'
                                         onPress={() => update('workspaceMode', 'daily')}
                                         theme={theme}
                                     />
@@ -227,27 +229,6 @@ export function SettingsDrawer({
                             </View>
                         )}
 
-                        {section === 'configuration' && (
-                            <View style={styles.sectionColumn}>
-                                <Text style={[styles.sectionTitle, { color: theme.text }]}>Configuration</Text>
-                                <Text style={[styles.sectionBody, { color: theme.textMuted }]}>Core endpoints for the Hanasand stack. Authentication is handled by your login session.</Text>
-                                <SettingsInput theme={theme} label='Site base URL' value={draft.siteBaseUrl} onChangeText={(value) => update('siteBaseUrl', value)} urlInput />
-                                <SettingsInput theme={theme} label='API base URL' value={draft.apiBaseUrl} onChangeText={(value) => update('apiBaseUrl', value)} urlInput />
-                                <SettingsInput theme={theme} label='CDN API URL' value={draft.cdnBaseUrl} onChangeText={(value) => update('cdnBaseUrl', value)} urlInput />
-                                <SettingsInput theme={theme} label='Desktop agent URL' value={draft.desktopAgentBaseUrl} onChangeText={(value) => update('desktopAgentBaseUrl', value)} urlInput />
-                                <Text style={[styles.groupLabel, { color: theme.text }]}>Remote shortcuts</Text>
-                                <Text style={[styles.sectionBody, { color: theme.textMuted }]}>Optional links and server paths used by remote tools.</Text>
-                                <SettingsInput theme={theme} label='VPN URL scheme' value={draft.vpnUrlScheme} onChangeText={(value) => update('vpnUrlScheme', value)} autoCapitalize='none' />
-                                <SettingsInput theme={theme} label='Remote desktop host' value={draft.remoteDesktopHost} onChangeText={(value) => update('remoteDesktopHost', value)} autoCapitalize='none' />
-                                <SettingsInput theme={theme} label='Remote desktop user' value={draft.remoteDesktopUser} onChangeText={(value) => update('remoteDesktopUser', value)} autoCapitalize='none' />
-                                <SettingsInput theme={theme} label='VNC host' value={draft.vncHost} onChangeText={(value) => update('vncHost', value)} autoCapitalize='none' />
-                                <SettingsInput theme={theme} label='Server base URL' value={draft.serverBaseUrl} onChangeText={(value) => update('serverBaseUrl', value)} urlInput />
-                                <SettingsInput theme={theme} label='Start path' value={draft.serverStartPath} onChangeText={(value) => update('serverStartPath', value)} autoCapitalize='none' />
-                                <SettingsInput theme={theme} label='Stop path' value={draft.serverStopPath} onChangeText={(value) => update('serverStopPath', value)} autoCapitalize='none' />
-                                <SettingsInput theme={theme} label='Logs path' value={draft.serverLogsPath} onChangeText={(value) => update('serverLogsPath', value)} autoCapitalize='none' />
-                            </View>
-                        )}
-
                         {section === 'account' && (
                             <View style={styles.sectionColumn}>
                                 <Text style={[styles.sectionTitle, { color: theme.text }]}>Account</Text>
@@ -287,12 +268,16 @@ function ModeCard({
     active,
     title,
     body,
+    exampleLabel,
+    example,
     onPress,
     theme,
 }: {
     active: boolean
     title: string
     body: string
+    exampleLabel: string
+    example: string
     onPress: () => void
     theme: ReturnType<typeof getThemePalette>
 }) {
@@ -308,7 +293,10 @@ function ModeCard({
                 pressed && styles.pressed,
             ]}
         >
-            <View style={[styles.modePreview, { backgroundColor: 'rgba(0,0,0,0.24)' }]} />
+            <View style={[styles.modePreview, { backgroundColor: theme.backgroundAlt, borderColor: theme.surfaceBorderSoft }]}>
+                <Text style={[styles.modePreviewLabel, { color: theme.textMuted }]}>{exampleLabel}</Text>
+                <Text numberOfLines={2} style={[styles.modePreviewText, { color: theme.text }]}>{example}</Text>
+            </View>
             <Text style={[styles.modeTitle, { color: theme.text }]}>{title}</Text>
             <Text style={[styles.modeBody, { color: theme.textMuted }]}>{body}</Text>
             <CircleDot color={active ? theme.accent : theme.textSoft} size={22} strokeWidth={2} />
@@ -338,49 +326,6 @@ function PreferenceRow({
                 <Text style={[styles.preferenceBody, { color: theme.textMuted }]}>{body}</Text>
             </View>
             <Switch value={value} onValueChange={onChange} disabled={disabled} thumbColor={value ? theme.accent : theme.textSoft} trackColor={{ false: theme.accentSoft, true: theme.surfaceBorder }} />
-        </View>
-    )
-}
-
-function SettingsInput({
-    label,
-    value,
-    onChangeText,
-    theme,
-    secureTextEntry = false,
-    autoCapitalize = 'sentences',
-    urlInput = false,
-}: {
-    label: string
-    value: string
-    onChangeText: (value: string) => void
-    theme: ReturnType<typeof getThemePalette>
-    secureTextEntry?: boolean
-    autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters'
-    urlInput?: boolean
-}) {
-    const keyboardType: KeyboardTypeOptions = urlInput ? 'url' : 'default'
-    return (
-        <View style={{ gap: 8 }}>
-            <Text style={[styles.inputLabel, { color: theme.textMuted }]}>{label}</Text>
-            <VoiceTextInput
-                value={value}
-                onChangeText={onChangeText}
-                placeholderTextColor={theme.textSoft}
-                autoCapitalize={urlInput ? 'none' : autoCapitalize}
-                autoCorrect={false}
-                keyboardType={keyboardType}
-                secureTextEntry={secureTextEntry}
-                textContentType={secureTextEntry ? 'password' : 'none'}
-                style={[
-                    styles.input,
-                    {
-                        color: theme.text,
-                        borderColor: theme.surfaceBorderSoft,
-                        backgroundColor: theme.surface,
-                    },
-                ]}
-            />
         </View>
     )
 }
@@ -521,7 +466,8 @@ const styles = StyleSheet.create({
         flexWrap: 'wrap',
     },
     modeCard: {
-        width: 270,
+        width: '100%',
+        flexBasis: '100%',
         borderRadius: radius.lg,
         borderWidth: 1,
         padding: spacing.lg,
@@ -530,6 +476,20 @@ const styles = StyleSheet.create({
     modePreview: {
         height: 120,
         borderRadius: 18,
+        borderWidth: 1,
+        padding: spacing.md,
+        justifyContent: 'center',
+        gap: spacing.sm,
+    },
+    modePreviewLabel: {
+        fontSize: 12,
+        fontWeight: '600',
+        letterSpacing: 0.3,
+    },
+    modePreviewText: {
+        fontSize: 15,
+        lineHeight: 21,
+        fontWeight: '500',
     },
     modeTitle: {
         fontSize: 18,

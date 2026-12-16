@@ -155,12 +155,14 @@ export function PillButton({
     tone = 'default',
     small = false,
     disabled = false,
+    singleLine = false,
 }: {
     label: string
     onPress: () => void
     tone?: 'default' | 'accent' | 'danger'
     small?: boolean
     disabled?: boolean
+    singleLine?: boolean
 }) {
     const theme = useAppTheme()
     const styles = useMemo(() => createStyles(theme), [theme])
@@ -180,7 +182,7 @@ export function PillButton({
                 pressed && !disabled && { opacity: 0.84, transform: [{ scale: 0.98 }] },
             ]}
         >
-            <Text style={[styles.buttonLabel, tone === 'accent' && { color: theme.accent }, tone === 'danger' && { color: theme.danger }]}>{label}</Text>
+            <Text numberOfLines={singleLine ? 1 : undefined} style={[styles.buttonLabel, tone === 'accent' && { color: theme.accent }, tone === 'danger' && { color: theme.danger }]}>{label}</Text>
         </Pressable>
     )
 }

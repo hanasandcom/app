@@ -8,6 +8,7 @@ import { workspacePageDefinition, type WorkspaceField, type WorkspaceSection } f
 import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import { spacing } from '../theme/tokens'
+import { PublicStatusScreen } from './PublicStatusScreen'
 
 type RecordValue = Record<string, unknown>
 type SectionState = { definition: WorkspaceSection; rows: RecordValue[]; error?: string; notice?: string; nextCursor?: string; pageError?: string }
@@ -185,7 +186,12 @@ function itemTitle(row: RecordValue, definition: WorkspaceSection, fallback: str
     return typeof title === 'string' || typeof title === 'number' ? String(title) : fallback
 }
 
-export function WorkspacePageScreen({ settings, path, title }: { settings: AppSettings; path: string; title: string }) {
+export function WorkspacePageScreen(props: { settings: AppSettings; path: string; title: string }) {
+    if (props.path === '/status') return <PublicStatusScreen />
+    return <WorkspaceDataPage {...props} />
+}
+
+function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; path: string; title: string }) {
     const theme = useAppTheme()
     const definition = workspacePageDefinition(path)
     const [sections, setSections] = useState<SectionState[]>([])

@@ -180,7 +180,6 @@ export function ProfileScreen({ settings, onLogout, onDeleted, initialSection }:
                         </>}
                     </View>
                 })}
-                <Text style={styles.meta}>Locations are approximate and may reflect a VPN or your provider’s network. IP geolocation by DB-IP.</Text>
             </GlassCard>}
             {section === 'SSH keys' && <GlassCard style={styles.card}>
                 <SectionTitle eyebrow='Security' title='SSH keys' body={`${keys.length} keys`} />

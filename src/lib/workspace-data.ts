@@ -41,12 +41,16 @@ export type GalleryFile = {
     id: string
     name: string
     type: string
+    description?: string | null
+    size_bytes?: number | string
     uploaded_at?: string
     source_modified_at?: string
     photo_taken_at?: string
     photo_taken_offset_minutes?: number
     is_favorite?: boolean
     location_label?: string
+    latitude?: number | string | null
+    longitude?: number | string | null
 }
 export type GalleryAlbum = { id: string, name: string, photo_count: number, member_role?: string }
 export type GalleryFilter = { search: string, favorites: boolean, albumId: string }
@@ -81,6 +85,21 @@ export async function loadGalleryAlbums(settings: AppSettings): Promise<GalleryA
 
 export async function favoriteGalleryFile(settings: AppSettings, id: string, favorite: boolean) {
     await request(settings, 'cdn', `files/${encodeURIComponent(id)}/favorite`, { method: 'PATCH', body: JSON.stringify({ favorite }) })
+}
+
+export async function updateGalleryFile(settings: AppSettings, file: GalleryFile, values: { name: string }) {
+    const name = values.name.trim()
+    if (!name || name.length > 255 || /[\r\n\0]/.test(name)) throw new Error('Choose a valid file name.')
+    const body = await request(settings, 'cdn', `files/${encodeURIComponent(file.id)}`, {
+        method: 'PUT', body: JSON.stringify({ name }),
+    })
+    if (body.updated !== file.id) throw new Error('The image details could not be confirmed. Refresh your library.')
+    return { ...file, name }
+}
+
+export async function deleteGalleryFile(settings: AppSettings, file: GalleryFile) {
+    const body = await request(settings, 'cdn', `files/${encodeURIComponent(file.id)}`, { method: 'DELETE' })
+    if (body.deleted !== file.id || body.trashed !== true) throw new Error('The image could not be moved to Recently Deleted. Refresh your library.')
 }
 
 export const galleryMaxPhotoBytes = 50 * 1024 * 1024
