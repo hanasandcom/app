@@ -5,6 +5,8 @@ import { Text } from '../components/LocalizedText'
 import { randomUUID } from 'expo-crypto'
 import { useIsFocused } from '@react-navigation/native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { Gesture, GestureDetector } from 'react-native-gesture-handler'
+import { runOnJS } from 'react-native-worklets'
 import { ArrowUp, ChevronDown, Clock3, Pencil, Sparkles } from 'lucide-react-native'
 import type { AiChatMessage, AppSettings, DesktopAgentStatus } from '../types'
 import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
@@ -105,6 +107,13 @@ export function HomeScreen({
     const activeConversation = conversations.find(item => item.id === activeConversationId)
     const latestMessages = workspaceMessages(activeConversation?.messages || [], portalConversationRef.current === portalScope ? portalItems : [])
     const readOnly = activeConversation?.collaboration?.role === 'reviewer'
+    const historySwipe = useMemo(() => Gesture.Pan()
+        .activeOffsetX(20)
+        .failOffsetY([-14, 14])
+        .enabled(!busy && !workspaceLoading && conversations.some(item => !item.archivedAt))
+        .onEnd(event => {
+            if (event.translationX > 80) runOnJS(setHistoryVisible)(true)
+        }), [busy, conversations, workspaceLoading])
 
     useEffect(() => { saveAiMessagesRef.current = onSaveAiMessages }, [onSaveAiMessages])
     useEffect(() => {
@@ -493,6 +502,7 @@ export function HomeScreen({
                         </Pressable>
                     )}
 
+                    <GestureDetector gesture={historySwipe}>
                     <FlatList
                         key={activeConversationId}
                         style={styles.chatScroll}
@@ -559,6 +569,7 @@ export function HomeScreen({
                         )}
                         ListEmptyComponent={<Text style={styles.emptyChat}>Start a conversation or choose a previous chat.</Text>}
                     />
+                    </GestureDetector>
 
                     {(promptFocused || modelMenuOpen) && (canUseChatGpt || selectedAgent === 'chatgpt') && <View style={{ position: 'relative', alignSelf: 'flex-start' }}>
                         {modelMenuOpen && <View style={{ position: 'absolute', left: 0, bottom: 42, zIndex: 20, minWidth: 160, padding: 5, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
