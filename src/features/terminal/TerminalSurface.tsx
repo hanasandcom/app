@@ -17,10 +17,11 @@ export interface TerminalSurfaceProps {
     channel: TerminalChannel
     active: boolean
     onFailure: (message: string) => void
+    fill?: boolean
 }
 
 /** A fixed cell viewport: output never shares a native host with the keyboard composer. */
-export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceProps) {
+export function TerminalSurface({ channel, active, onFailure, fill = false }: TerminalSurfaceProps) {
     const theme = useAppTheme()
     const [foreground, setForeground] = useState(AppState.currentState === 'active')
     const [snapshot, setSnapshot] = useState<TerminalSnapshot | null>(null)
@@ -145,7 +146,7 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
     const frame = visible && engine.current?.matches(channel) ? snapshot?.frame : null
 
     return (
-        <View style={styles.container}>
+        <View style={[styles.container, fill && { flex: 1, minHeight: 0 }]}>
             <Text style={{ color: theme.textMuted }}>{snapshot?.state === 'ready' ? 'Connected' : snapshot?.state === 'closed' ? 'Closed' : 'Connecting'}{snapshot?.message ? ` · ${snapshot.message}` : ''}</Text>
             <Text
                 pointerEvents='none'
@@ -159,7 +160,7 @@ export function TerminalSurface({ channel, active, onFailure }: TerminalSurfaceP
             <View
                 key={`viewport:${context}`}
                 accessibilityLabel='Terminal output. Tap to type; swipe to scroll history.'
-                style={styles.viewport}
+                style={[styles.viewport, fill && { flex: 1, height: undefined, minHeight: 240 }]}
                 onLayout={event => setBounds({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
                 onStartShouldSetResponder={() => !!owned()}
                 onMoveShouldSetResponder={() => !!owned()}

@@ -111,16 +111,40 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
         const value = requireCurrent(s, vm); requireManage(s, permission, target)
         if (value.deleted_at) throw new VmError('Restore this VM before opening its console.')
         if (value.status?.toLowerCase() === 'stopped') {
-            effect = true; change({ type: 'state', state: 'connecting', message: 'Starting the VM as reviewed…' })
+            effect = true; change({ type: 'state', state: 'connecting', message: 'Starting VM...' })
             let timeout: ReturnType<typeof setTimeout> | undefined
+            const startController = new AbortController()
+            let timedOut = false
             const startDeadline = new Promise<never>((_, reject) => {
-                timeout = setTimeout(() => reject(new VmError('The VM did not respond to the start request. Its state may be unclear; refresh before retrying.', 0, true)), options.deadlines?.start ?? 5000)
+                timeout = setTimeout(() => {
+                    timedOut = true
+                    startController.abort()
+                    reject(new VmError('The VM did not respond to the start request.', 0, true))
+                }, options.deadlines?.start ?? 5000)
             })
-            try { await Promise.race([dependencies.power(s, vm, permission, 'start', controller.signal), startDeadline]) }
+            try {
+                await Promise.race([dependencies.power(s, vm, permission, 'start', startController.signal), startDeadline])
+                effect = false
+            } catch (error) {
+                if (!timedOut && !(error instanceof VmError && error.uncertain)) throw error
+                // A late host acknowledgement can race the request deadline. Check the
+                // exact VM before reporting failure so an accepted start is not resent.
+                const verify = new AbortController()
+                let verifyTimer: ReturnType<typeof setTimeout> | undefined
+                try {
+                    const verifyDeadline = new Promise<never>((_, reject) => {
+                        verifyTimer = setTimeout(() => { verify.abort(); reject(new VmError('VM start status check timed out.')) }, 5000)
+                    })
+                    const latest = await Promise.race([dependencies.loadVm(s, target, verify.signal), verifyDeadline])
+                    if (!['running', 'frozen'].includes(latest.value.status?.toLowerCase() || '')) throw new VmError('The VM did not respond to the start request.', 0, true)
+                    effect = false
+                } catch {
+                    throw new VmError('The VM did not respond to the start request.', 0, true)
+                } finally { clearTimeout(verifyTimer) }
+            }
             finally { clearTimeout(timeout) }
             // The start request returned a receipt. Later WebSocket authentication,
             // readiness, and transport failures do not make that VM action uncertain.
-            effect = false
             if (!current()) return
             permission = await dependencies.loadPublicServices(s, target, controller.signal)
             if (!current()) return

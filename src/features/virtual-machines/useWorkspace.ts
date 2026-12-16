@@ -8,6 +8,7 @@ import { emptySnapshot, preserveVmSnapshot, readVmWorkspace } from './read'
 import { acceptsVmResult, freshVmOperation, type FreshVm } from './action'
 import { canCreateVm } from './authority'
 import { ownAccount, VmError } from './transport'
+import type { Vm } from './model'
 import type { VmConsole } from './console'
 import type { VmServices } from './services'
 export function useVmWorkspace(settings: AppSettings, services: VmServices) {
@@ -76,15 +77,23 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
                 try {
                     const grant = await freshVmOperation(settings, services, ops, op)
                     const result = await run(op, grant)
-                    if (ops.finish(op, true) && kind !== 'console') setMessage(result)
+                    if (ops.finish(op, true) && kind !== 'console') {
+                        setMessage(result)
+                        void refresh(ops.generation, false, op.target)
+                    }
                 } catch (cause) {
                     // Only a verified non-dispatch/rejection may clear an intent; transport uncertainty stays scoped across remounts.
                     const definite = cause instanceof VmError ? !cause.uncertain : kind === 'console'
                     if (!definite && kind === 'console') ops.rememberUncertain(op)
-                    if (ops.finish(op, definite)) setError(definite
-                        ? cause instanceof Error ? cause.message : 'The VM console could not be opened. Try again.'
-                        : kind === 'console' ? 'The VM could not be confirmed as started. Refresh its status before reconnecting.'
-                            : 'The operation outcome is unknown. Refresh current state before trying again.')
+                    if (ops.finish(op, definite)) {
+                        const failure = !definite && kind === 'console'
+                            ? 'The VM could not be started. Please try again.'
+                            : definite
+                                ? cause instanceof Error ? cause.message : 'The VM console could not be opened. Try again.'
+                                : 'The operation outcome is unknown. Refresh current state before trying again.'
+                        setError(failure)
+                        void refresh(ops.generation, false, op.target).finally(() => setError(failure))
+                    }
                 } finally { publish() }
             })()
         }
@@ -102,8 +111,17 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
         await live.opened
         return ''
     }, true, false)
+    const updateVmStatus = (target: string, status: string) => {
+        setSnapshot(current => {
+            const update = (vm: Vm) => vm.name.toLowerCase() === target.toLowerCase() ? { ...vm, status } : vm
+            const inventory = current.inventory ? { ...current.inventory, value: current.inventory.value.map(update) } : current.inventory
+            const vm = current.vm && update(current.vm.value) !== current.vm.value ? { ...current.vm, value: update(current.vm.value) } : current.vm
+            return { ...current, inventory, vm }
+        })
+    }
     return { ops, snapshot, selected, message, error, visible, secret, connection, channel, boot, bootStatus,
         refresh, select, request, openConsole, publish,
+        updateVmStatus,
         setSecret: (op: VmOperation, value: string) => { if (acceptsVmResult(ops, op, settings)) setSecret(value) },
         setConnection: (op: VmOperation, value: string) => { if (acceptsVmResult(ops, op, settings)) setConnection(value) },
         dismissPrivate: () => { channel?.close(); setSecret(''); setConnection(''); setChannel(null); setBoot(''); setBootStatus('') },

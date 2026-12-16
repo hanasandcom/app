@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActivityIndicator, Alert, AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { randomUUID } from 'expo-crypto'
 import { useIsFocused } from '@react-navigation/native'
@@ -18,6 +18,26 @@ function formatDuration(durationMs?: number) {
     if (!durationMs) return ''
     if (durationMs < 1000) return `${Math.round(durationMs)} ms`
     return `${(durationMs / 1000).toFixed(1)} s`
+}
+
+function ThinkingIndicator({ color }: { color: string }) {
+    const position = useRef(new Animated.Value(0)).current
+    useEffect(() => {
+        const animation = Animated.loop(Animated.sequence([
+            Animated.timing(position, { toValue: 1, duration: 900, easing: Easing.linear, useNativeDriver: true }),
+            Animated.timing(position, { toValue: 0, duration: 0, useNativeDriver: true }),
+        ]))
+        animation.start()
+        return () => animation.stop()
+    }, [position])
+    const translateX = position.interpolate({ inputRange: [0, 1], outputRange: [-4, 22] })
+    return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 22 }}>
+        <Sparkles size={14} color={color} strokeWidth={1.8} />
+        <Text style={{ color, fontSize: 13, lineHeight: 19 }}>Thinking...</Text>
+        <View style={{ width: 20, height: 18, overflow: 'hidden', justifyContent: 'center' }}>
+            <Animated.View style={{ width: 3, height: 15, borderRadius: 2, backgroundColor: '#fff', transform: [{ translateX }, { rotate: '24deg' }] }} />
+        </View>
+    </View>
 }
 
 export function HomeScreen({
@@ -406,13 +426,15 @@ export function HomeScreen({
                 return
             }
             const userMessage: WorkspaceMessage = { id: randomUUID(), role: 'user', content: trimmed, createdAt: nextAiMessageTimestamp(aiMessagesRef.current) }
-            assistant = { id: randomUUID(), role: 'assistant', content: 'Connecting to Hanasand GPT…', createdAt: userMessage.createdAt + 1, pending: true, modelName: 'Hanasand GPT' }
+            assistant = { id: randomUUID(), role: 'assistant', content: '', createdAt: userMessage.createdAt + 1, pending: true, modelName: 'Hanasand GPT' }
             await saveMessages([...aiMessagesRef.current, userMessage, assistant])
             setPrompt('')
             const assistantId = assistant.id
             const reply = await runHanasandPrompt(settings, conversation.id, trimmed, context, content => {
                 if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content, pending: true } : item), false)
-            }, controller.signal)
+            }, controller.signal, toolUses => {
+                if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolUses, pending: true } : item), false)
+            })
             if (!controller.signal.aborted) await saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolUses: reply.toolUses, fileSummaries: reply.fileSummaries } : item))
         } catch (cause) {
             const content = controller.signal.aborted ? 'The live response connection ended on this device. Refresh the conversation before sending again.' : cause instanceof Error ? cause.message : 'The AI request failed.'
@@ -493,7 +515,9 @@ export function HomeScreen({
                                 ]}
                             >
                                 <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
-                                <MarkdownView source={message.content || (message.pending ? 'Thinking...' : '')} fontSize={13} compact />
+                                {message.pending && !message.content.trim()
+                                    ? <ThinkingIndicator color={theme.textMuted} />
+                                    : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
                                 {message.role === 'assistant' && !!message.durationMs && (
                                     <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
                                 )}
@@ -505,11 +529,17 @@ export function HomeScreen({
                                 )}
                                 {message.role === 'assistant' && !!message.toolUses?.length && (
                                     <View style={styles.detailBox}>
-                                        <Text style={styles.detailLabel}>Tools</Text>
+                                        <Text style={styles.detailLabel}>{message.pending ? 'Working' : 'Tools'}</Text>
                                         {message.toolUses.map((tool, index) => (
-                                            <Text key={`${tool.name}-${index}`} style={styles.detailText}>
-                                                {tool.name}{tool.durationMs ? ` · ${formatDuration(tool.durationMs)}` : ''}{tool.summary ? `: ${tool.summary}` : ''}
-                                            </Text>
+                                            <View key={tool.id || `${tool.name}-${index}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                                                {tool.state === 'running' && <ActivityIndicator size='small' color={theme.textMuted} />}
+                                                {tool.state === 'completed' && <Text style={styles.detailText}>✓</Text>}
+                                                {tool.state === 'error' && <Text style={{ ...styles.detailText, color: theme.danger }}>!</Text>}
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={styles.detailText}>{tool.name}{tool.durationMs ? ` · ${formatDuration(tool.durationMs)}` : ''}</Text>
+                                                    {!!tool.summary && <Text numberOfLines={2} style={styles.detailText}>{tool.summary}</Text>}
+                                                </View>
+                                            </View>
                                         ))}
                                     </View>
                                 )}

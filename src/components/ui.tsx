@@ -1,6 +1,6 @@
 import { LinearGradient } from 'expo-linear-gradient'
 import { VoiceTextInput } from './VoiceTextInput'
-import { createContext, type ReactNode, type Ref, useContext, useMemo, useRef, useState } from 'react'
+import { createContext, type ReactNode, type Ref, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View, type KeyboardTypeOptions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import { Text } from './LocalizedText'
 import { AlertCircle, CheckCircle2, ChevronDown, Info, X } from 'lucide-react-native'
@@ -10,23 +10,25 @@ import { radius, spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
 import { safeAreaTopInset } from '../lib/safe-area'
 
-const SettingsDrawerContext = createContext<{ openSettings: () => void; openWorkspace?: () => void; workspaceName?: string; onContentScroll?: (offsetY: number, inverted?: boolean) => void } | null>(null)
+const SettingsDrawerContext = createContext<{ openSettings: () => void; openWorkspace?: () => void; workspaceName?: string; onContentScroll?: (offsetY: number, inverted?: boolean) => void; onRefreshStateChange?: (source: string, active: boolean) => void } | null>(null)
 
 export function SettingsDrawerProvider({
     openSettings,
     openWorkspace,
     workspaceName,
     onContentScroll,
+    onRefreshStateChange,
     children,
 }: {
     openSettings: () => void
     openWorkspace?: () => void
     workspaceName?: string
     onContentScroll?: (offsetY: number, inverted?: boolean) => void
+    onRefreshStateChange?: (source: string, active: boolean) => void
     children: ReactNode
 }) {
     return (
-        <SettingsDrawerContext.Provider value={{ openSettings, openWorkspace, workspaceName, onContentScroll }}>
+        <SettingsDrawerContext.Provider value={{ openSettings, openWorkspace, workspaceName, onContentScroll, onRefreshStateChange }}>
             {children}
         </SettingsDrawerContext.Provider>
     )
@@ -36,12 +38,17 @@ export function useBottomBarScrollReporter() {
     return useContext(SettingsDrawerContext)?.onContentScroll
 }
 
+export function useBottomBarRefreshReporter() {
+    return useContext(SettingsDrawerContext)?.onRefreshStateChange
+}
+
 export function Screen({
     title,
     subtitle,
     left,
     right,
     children,
+    overlay,
     scroll = true,
     contentStyle,
     scrollViewRef,
@@ -57,6 +64,7 @@ export function Screen({
     left?: ReactNode
     right?: ReactNode
     children: ReactNode
+    overlay?: ReactNode
     scroll?: boolean
     contentStyle?: object
     scrollViewRef?: Ref<ScrollView>
@@ -68,10 +76,15 @@ export function Screen({
     showWorkspaceControls?: boolean
 }) {
     const settingsDrawer = useContext(SettingsDrawerContext)
+    const refreshSource = useId()
     const theme = useAppTheme()
     const insets = useSafeAreaInsets()
     const userScrollActive = useRef(false)
     const styles = useMemo(() => createStyles(theme), [theme])
+    useEffect(() => {
+        settingsDrawer?.onRefreshStateChange?.(refreshSource, refreshing)
+        return () => settingsDrawer?.onRefreshStateChange?.(refreshSource, false)
+    }, [settingsDrawer?.onRefreshStateChange, refreshSource, refreshing])
     const body = scroll
         ? <ScrollView
             ref={scrollViewRef}
@@ -139,6 +152,7 @@ export function Screen({
                     </View>
                 </View>
                 {body}
+                {overlay}
             </View>
         </LinearGradient>
     )

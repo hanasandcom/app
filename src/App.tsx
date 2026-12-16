@@ -1,5 +1,5 @@
 import { caseWebsitePath, monitoringCaseInWorkspace, monitoredActorsWebsitePath, websitePageUrl, type WebsiteCaseRef } from './lib/workspace-links'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef } from '@react-navigation/native'
 import { BottomTabBar, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
@@ -90,7 +90,12 @@ export default function App() {
     const [settingsOpen, setSettingsOpen] = useState(false)
     const [workspaceOpen, setWorkspaceOpen] = useState(false)
     const [tabBarCollapsed, setTabBarCollapsed] = useState(false)
+    const tabBarCollapsedRef = useRef(tabBarCollapsed)
+    tabBarCollapsedRef.current = tabBarCollapsed
     const previousScrollOffset = useRef<number | null>(null)
+    const refreshSources = useRef(new Set<string>())
+    const resumeCollapsedAfterRefresh = useRef(false)
+    const [listRefreshing, setListRefreshing] = useState(false)
     const tabBarMotion = useRef(new Animated.Value(0)).current
     const [organizations, setOrganizations] = useState<Organization[]>([])
     const [organizationError, setOrganizationError] = useState('')
@@ -450,9 +455,26 @@ export default function App() {
         }).start()
     }, [tabBarCollapsed, tabBarMotion])
 
+    const reportRefreshState = useCallback((source: string, active: boolean) => {
+        const sources = refreshSources.current
+        const previousSize = sources.size
+        if (active) {
+            if (previousSize === 0) {
+                resumeCollapsedAfterRefresh.current = tabBarCollapsedRef.current
+                setTabBarCollapsed(false)
+            }
+            sources.add(source)
+        } else sources.delete(source)
+        if (previousSize > 0 && sources.size === 0) setTabBarCollapsed(resumeCollapsedAfterRefresh.current)
+        if (sources.size !== previousSize) setListRefreshing(sources.size > 0)
+    }, [])
+
+    useEffect(() => { previousScrollOffset.current = null }, [listRefreshing])
+
     function reportContentScroll(offsetY: number, inverted = false) {
         const previous = previousScrollOffset.current
         previousScrollOffset.current = offsetY
+        if (listRefreshing) return
         if (previous === null) return
         const delta = (offsetY - previous) * (inverted ? -1 : 1)
         if (delta > 7) setTabBarCollapsed(true)
@@ -507,7 +529,7 @@ export default function App() {
         <AppRoot backgroundColor={activePalette.background} language={settings.language}>
             <StatusBar style={settings.themeMode === 'light' ? 'dark' : 'light'} />
             <AppThemeProvider mode={settings.themeMode}>
-                <SettingsDrawerProvider openSettings={() => setSettingsOpen(true)} openWorkspace={() => setWorkspaceOpen(true)} workspaceName={activeOrganization?.name || 'Personal'} onContentScroll={reportContentScroll}>
+                <SettingsDrawerProvider openSettings={() => setSettingsOpen(true)} openWorkspace={() => setWorkspaceOpen(true)} workspaceName={activeOrganization?.name || 'Personal'} onContentScroll={reportContentScroll} onRefreshStateChange={reportRefreshState}>
                     <NavigationContainer
                         ref={navigation}
                         onStateChange={() => { previousScrollOffset.current = null; setTabBarCollapsed(false) }}

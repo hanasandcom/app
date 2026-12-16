@@ -2,6 +2,7 @@ import * as Crypto from 'expo-crypto'
 import type { AiChatMessage, AiRunDetails, AppSettings } from '../types'
 import { apiFetch } from './api'
 import { headerRecord, setHeader } from './headers'
+import { createDeviceProof, getDevicePublicJwk } from './device-proof'
 
 export type WorkspaceMessage = Omit<AiChatMessage, 'role'> & {
     role: 'user' | 'assistant' | 'tool'
@@ -214,52 +215,108 @@ export function conversationContext(messages: WorkspaceMessage[], portal: Prompt
         })
 }
 
-/** Connects to the website's live model channel; falls back only before a prompt was submitted. */
-export async function runHanasandPrompt(settings: AppSettings, conversationId: string, prompt: string, context: PromptContextMessage[], onDelta: (content: string) => void, signal: AbortSignal): Promise<AiRunDetails> {
-    const socketUrl = endpoint(settings.apiBaseUrl, 'client/ws/gpt').replace(/^https:/, 'wss:')
+export function visibleAiResponse(content: string) {
+    return content.replace(/<tool_call\b[^>]*>[\s\S]*?<\/tool_call>/gi, '')
+        .replace(/<tool_call\b[^>]*>[\s\S]*$/gi, '')
+        .replace(/<function=[a-z0-9_]+>[\s\S]*?<\/function>/gi, '')
+        .replace(/<function=[a-z0-9_]+>[\s\S]*$/gi, '')
+        .replace(/\n{3,}/g, '\n\n')
+}
+
+/** The authenticated server owns tool execution and keeps the model turn running through its final answer. */
+export async function runHanasandPrompt(
+    settings: AppSettings,
+    conversationId: string,
+    prompt: string,
+    context: PromptContextMessage[],
+    onDelta: (content: string) => void,
+    signal: AbortSignal,
+    onToolUpdate?: (tools: AiRunDetails['toolUses']) => void,
+): Promise<AiRunDetails> {
+    const httpsSocketUrl = endpoint(settings.apiBaseUrl, 'client/ws/gpt')
+    const socketUrl = httpsSocketUrl.replace(/^https:/, 'wss:')
     try {
+        if (!settings.userId || !settings.authToken) throw new Error('Sign in to use Hanasand AI.')
+        const proof = await createDeviceProof(settings.authToken, 'GET', httpsSocketUrl)
+        if (signal.aborted) throw Object.assign(new Error('Stopped listening for this response.'), { name: 'AbortError' })
+        const NativeSocket = WebSocket as unknown as new (url: string, protocols?: string[], options?: { headers: Record<string, string> }) => WebSocket
+        const headers: Record<string, string> = {
+            Authorization: `Bearer ${settings.authToken}`,
+            id: settings.userId,
+            dpop: proof.proof,
+            'x-device-proof-url': proof.url,
+            'x-device-proof-method': 'GET',
+            'x-device-public-jwk': JSON.stringify(await getDevicePublicJwk()),
+            ...(settings.impersonationToken ? { 'x-impersonation-token': settings.impersonationToken } : {}),
+        }
+        const toolUses: NonNullable<AiRunDetails['toolUses']> = []
         const message = await new Promise<string>((resolve, reject) => {
             let sent = false
             let content = ''
             let settled = false
-            const socket = new WebSocket(socketUrl)
+            let authenticated = false
+            let snapshotClients: Array<{ name?: string; model?: { tps?: number } }> | null = null
+            const socket = new NativeSocket(socketUrl, undefined, { headers })
             const cleanup = () => { clearTimeout(timeout); signal.removeEventListener('abort', abort); socket.onclose = null; socket.onerror = null; socket.close() }
             const finish = (error?: Error, result?: string) => {
                 if (settled) return
                 settled = true
                 cleanup()
                 if (error) reject(Object.assign(error, { submitted: sent }))
-                else resolve(result || '')
+                else resolve(visibleAiResponse(result || ''))
             }
             const abort = () => finish(Object.assign(new Error('Stopped listening for this response.'), { name: 'AbortError' }))
-            let timeout = setTimeout(() => finish(new Error('The live model connection is unavailable.')), 5000)
+            const submitWhenReady = () => {
+                if (sent || !authenticated || !snapshotClients) return
+                const client = snapshotClients.slice().sort((a, b) => (b.model?.tps || 0) - (a.model?.tps || 0))[0]
+                if (!client?.name) { finish(new Error('No live model is connected.')); return }
+                socket.send(JSON.stringify({ type: 'prompt_request', conversationId, clientName: client.name, messages: [...context.map(({ role, content }) => ({ role, content })), { role: 'user', content: prompt }], maxTokens: 4096, temperature: 0.35 }))
+                sent = true
+                clearTimeout(timeout)
+                timeout = setTimeout(() => finish(new Error('The live model has not finished this turn. Refresh the conversation before sending again.')), 12 * 60_000)
+            }
+            let timeout = setTimeout(() => finish(new Error('The live model connection is unavailable.')), 15000)
             signal.addEventListener('abort', abort, { once: true })
             if (signal.aborted) { abort(); return }
+            socket.onopen = () => {
+                socket.send(JSON.stringify({ type: 'auth', id: settings.userId, token: settings.authToken, dpop: proof.proof }))
+            }
             socket.onerror = () => finish(new Error('The live model connection failed.'))
             socket.onclose = () => finish(new Error('The live model connection closed before the answer finished.'))
             socket.onmessage = event => {
                 if (settled) return
                 try {
                     const body = JSON.parse(String(event.data))
+                    if (body.type === 'auth_error') { finish(new Error(String(body.error || 'Sign in to use Hanasand AI.'))); return }
+                    if (body.type === 'auth_ok') { authenticated = true; submitWhenReady(); return }
                     if (body.type === 'snapshot' && !sent) {
-                        const clients = Array.isArray(body.clients) ? body.clients : []
-                        const client = clients.sort((a: { model?: { tps?: number } }, b: { model?: { tps?: number } }) => (b.model?.tps || 0) - (a.model?.tps || 0))[0]
-                        if (!client?.name) { finish(new Error('No live model is connected.')); return }
-                        socket.send(JSON.stringify({ type: 'prompt_request', conversationId, clientName: client.name, messages: [...context.map(({ role, content }) => ({ role, content })), { role: 'user', content: prompt }], maxTokens: 1024, temperature: 0.35 }))
-                        sent = true
-                        clearTimeout(timeout)
-                        timeout = setTimeout(() => finish(new Error('The live model has not finished. Refresh this conversation before sending again.')), 90000)
+                        snapshotClients = Array.isArray(body.clients) ? body.clients : []
+                        submitWhenReady()
                         return
                     }
                     if (!sent || body.conversationId !== conversationId) return
-                    if (body.type === 'prompt_delta') { content += String(body.delta || ''); onDelta(content) }
+                    if (body.type === 'prompt_tool') {
+                        const id = String(body.toolId || `tool-${toolUses.length}`)
+                        const index = toolUses.findIndex(tool => tool.id === id)
+                        const state = body.toolState === 'completed' || body.toolState === 'error' ? body.toolState : 'running'
+                        const tool = {
+                            id,
+                            name: String(body.toolLabel || 'Using a tool'),
+                            ...(typeof body.toolDetail === 'string' && body.toolDetail ? { summary: body.toolDetail.slice(0, 240) } : {}),
+                            state,
+                        } as const
+                        if (index >= 0) toolUses[index] = tool
+                        else toolUses.push(tool)
+                        onToolUpdate?.([...toolUses])
+                    }
+                    if (body.type === 'prompt_delta') { content += String(body.delta || ''); onDelta(visibleAiResponse(content)) }
                     if (body.type === 'prompt_complete') finish(undefined, String(body.content || content))
                     if (body.type === 'prompt_error') finish(new Error(String(body.error || 'The model failed to answer.')))
                 } catch { finish(new Error('The live model returned an invalid response.')) }
             }
         })
-        if (!message.trim()) throw Object.assign(new Error('The model finished without a text response.'), { submitted: true })
-        return { message }
+        if (!message.trim()) throw Object.assign(new Error('The model returned an empty response. Please try again.'), { submitted: true })
+        return { message, ...(toolUses.length ? { toolUses } : {}) }
     } catch (error) {
         if (signal.aborted || (error as { submitted?: boolean }).submitted) throw error
         const body = await request<AiRunDetails & { status?: string }>(settings, endpoint(settings.siteBaseUrl, 'api/backend/tools/ai'), {
@@ -267,6 +324,6 @@ export async function runHanasandPrompt(settings: AppSettings, conversationId: s
         }, 120000)
         if (body.status === 'connecting') throw new Error(body.message || 'No model is connected. Try again shortly.', { cause: error })
         if (!body.message) throw new Error('The model returned no answer.', { cause: error })
-        return body
+        return { ...body, message: visibleAiResponse(body.message) }
     }
 }

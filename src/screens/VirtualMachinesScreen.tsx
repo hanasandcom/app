@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ArrowLeft, MoreHorizontal, Pause, Play, Plus, RotateCw, Search, Terminal, Trash2, RotateCcw } from 'lucide-react-native'
-import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
+import { ArrowLeft, CheckCircle2, Circle, MoreHorizontal, Pause, Play, Plus, RotateCw, Search, Terminal, Trash2, RotateCcw, X } from 'lucide-react-native'
+import { ActivityIndicator, Animated, Modal, Pressable, ScrollView, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { DropdownMenu, GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
@@ -17,6 +17,10 @@ import { VmRow, VmText } from '../features/virtual-machines/ui'
 import { InfrastructureHosts } from './InfrastructureHosts'
 import { TerminalSurface } from '../features/terminal/TerminalSurface'
 export type VirtualMachinesScreenProps = { settings: AppSettings; onOpenCheckout: (url: string) => void | Promise<void>; services?: VmServices }
+type PowerAction = 'start' | 'stop' | 'restart'
+type PowerProgress = { target: string; action: PowerAction; lines: string[] }
+type PowerConfirmation = { targets: string[]; action: PowerAction }
+type VmToastState = { id: number; message: string }
 export function VirtualMachinesScreen(props: VirtualMachinesScreenProps) { return <VmWorkspaceScreen key={vmScope(props.settings)} {...props} /> }
 function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: VirtualMachinesScreenProps) {
     const theme = useAppTheme()
@@ -27,19 +31,73 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     const [mode, setMode] = useState<'inventory' | 'create' | 'details'>('inventory'), [filter, setFilter] = useState(defaultVmFilter), [limit, setLimit] = useState(30), [showMoreFilters, setShowMoreFilters] = useState(false), [searchOpen, setSearchOpen] = useState(false), [globalSearch, setGlobalSearch] = useState(''), [consoleTarget, setConsoleTarget] = useState('')
     const [showDeleted, setShowDeleted] = useState(false)
     const [startingTarget, setStartingTarget] = useState('')
+    const [selectionMode, setSelectionMode] = useState(false)
+    const [selectedVms, setSelectedVms] = useState<string[]>([])
+    const [bulkQueue, setBulkQueue] = useState<{ targets: string[]; action: PowerAction } | null>(null)
+    const [consoleModalOpen, setConsoleModalOpen] = useState(false)
+    const [powerConfirmation, setPowerConfirmation] = useState<PowerConfirmation | null>(null)
+    const [powerProgress, setPowerProgress] = useState<PowerProgress | null>(null)
+    const [actionError, setActionError] = useState('')
+    const [toast, setToast] = useState<VmToastState | null>(null)
+    const deletedSurface = theme.isLight ? '#f3e0e0' : 'rgba(150,55,60,0.22)'
+    const deletedBorder = theme.isLight ? '#d8aaaa' : 'rgba(210,100,105,0.42)'
+    const toastSequence = useRef(0)
+    const toastDelay = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const g = w.ops.generation, rows = w.snapshot.inventory?.value
     const needle = globalSearch.trim().toLocaleLowerCase()
     const filtered = rows ? filterVms(rows, { ...filter, lifecycle: showDeleted ? 'all' : 'active' }).filter(vm => !needle || Object.values(vm).some(value => String(value || '').toLocaleLowerCase().includes(needle))).sort((a, b) => Number(!!(b.deleted_at || b.delete_after)) - Number(!!(a.deleted_at || a.delete_after)) || a.name.localeCompare(b.name)) : []
     const deletedCount = rows?.filter(vm => !!(vm.deleted_at || vm.delete_after)).length || 0
+    const selectedRows = (rows || []).filter(vm => selectedVms.includes(vm.name) && !(vm.deleted_at || vm.delete_after))
+    const startTargets = selectedRows.filter(vm => vm.status?.toLowerCase() === 'stopped').map(vm => vm.name)
+    const stopTargets = selectedRows.filter(vm => vm.status?.toLowerCase() === 'running').map(vm => vm.name)
+    const restartTargets = stopTargets
     const input = (change: () => void) => { if (w.ops.idle(g)) change() }
     const stopAll = () => w.request(g, 'stop_all', 'all-vms', 'Schedule all VM shutdowns?', 'This queues shutdowns for all VMs in 20 minutes. It is a global action, not limited by this list or workspace filter.', async (op, grant) => {
         const receipt = await services.stopAll(settings, grant.platform!, op.signal)
         return `${receipt.message} · ${receipt.vms.length} VMs in the receipt. Shutdown is queued, not completed.`
     })
-    const requestPower = (target: string, action: 'start' | 'stop' | 'restart') => w.request(g, 'power', target, `${action === 'start' ? 'Start' : action === 'stop' ? 'Stop' : 'Restart'} ${target}?`, 'This sends one power request to the VM host. The receipt does not confirm that the action has completed.', async (op, grant) => {
-        const receipt = await services.power(settings, grant.vm!, grant.management!, action, op.signal)
-        return `Power request returned HTTP ${receipt.status}. Refresh to observe host state.`
-    })
+    const showToastAfterDelay = useCallback((message: string) => {
+        clearTimeout(toastDelay.current)
+        setToast(null)
+        const id = ++toastSequence.current
+        toastDelay.current = setTimeout(() => setToast({ id, message }), 3000)
+    }, [])
+    const dismissToast = useCallback((id: number) => setToast(current => current?.id === id ? null : current), [])
+    useEffect(() => () => clearTimeout(toastDelay.current), [])
+    const requestPower = (target: string, action: PowerAction) => setPowerConfirmation({ targets: [target], action })
+    const requestBulkPower = (targets: string[], action: PowerAction) => {
+        if (targets.length) setPowerConfirmation({ targets, action })
+    }
+    const runPowerAction = useCallback((target: string, action: PowerAction) => {
+        const workspace = workspaceRef.current
+        if (!workspace.writable || workspace.snapshot.platform?.value.canEdit !== true) {
+            setBulkQueue(null)
+            setPowerProgress(null)
+            showToastAfterDelay('VM actions are unavailable right now.')
+            return
+        }
+        setActionError('')
+        setPowerProgress({ target, action, lines: [`${action === 'start' ? 'Starting' : action === 'stop' ? 'Stopping' : 'Restarting'} VM...`] })
+        workspace.request(workspace.ops.generation, 'power', target, '', '', async (op, grant) => {
+            await services.power(settings, grant.vm!, grant.management!, action, op.signal)
+            setPowerProgress(current => current?.target === target ? { ...current, lines: [...current.lines, `${action === 'stop' ? 'Stop' : action === 'start' ? 'Start' : 'Restart'} request accepted. Checking VM status...`] } : current)
+            return ''
+        }, false, false)
+    }, [services, settings, showToastAfterDelay])
+    const confirmPower = () => {
+        if (!powerConfirmation) return
+        const { targets, action } = powerConfirmation
+        setPowerConfirmation(null)
+        if (targets.length > 1) setBulkQueue({ targets, action })
+        else if (targets[0]) runPowerAction(targets[0], action)
+    }
+    useEffect(() => {
+        if (!bulkQueue || powerProgress || w.ops.writing || w.ops.reading) return
+        const [target, ...remaining] = bulkQueue.targets
+        if (!target) { setBulkQueue(null); return }
+        setBulkQueue(remaining.length ? { ...bulkQueue, targets: remaining } : null)
+        runPowerAction(target, bulkQueue.action)
+    }, [bulkQueue, powerProgress, w.ops.writing, w.ops.reading, runPowerAction])
     useEffect(() => { if (w.channel) scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }, [w.channel])
     useEffect(() => {
         if (!startingTarget || !w.channel) return
@@ -52,6 +110,8 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                 try {
                     const latest = await services.loadVm(settings, startingTarget, controller.signal)
                     if (['running', 'frozen'].includes(latest.value.status?.toLowerCase() || '')) {
+                        workspaceRef.current.updateVmStatus(startingTarget, latest.value.status || 'Running')
+                        showToastAfterDelay(`VM ${startingTarget} started.`)
                         setStartingTarget(''); setConsoleTarget('')
                         workspaceRef.current.dismissPrivate()
                         void workspaceRef.current.refresh(workspaceRef.current.ops.generation, false)
@@ -60,15 +120,106 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                 } catch { /* Keep streaming terminal output while status polling retries. */ }
                 await wait(2000)
             }
+            if (!cancelled) {
+                const target = startingTarget
+                setStartingTarget(''); setConsoleTarget('')
+                workspaceRef.current.dismissPrivate()
+                const message = 'The VM could not be started. Please try again.'
+                setActionError(message)
+                showToastAfterDelay(message)
+            }
         })()
         return () => { cancelled = true; controller.abort() }
-    }, [startingTarget, w.channel, services, settings])
+    }, [startingTarget, w.channel, services, settings, showToastAfterDelay])
     useEffect(() => {
-        if (startingTarget && !w.channel && !w.ops.writing && w.error) { setStartingTarget(''); setConsoleTarget('') }
-    }, [startingTarget, w.channel, w.ops.writing, w.error])
+        if (startingTarget && !w.channel && !w.ops.writing) { setStartingTarget(''); setConsoleTarget('') }
+    }, [startingTarget, w.channel, w.ops.writing])
+    const progressTarget = powerProgress?.target
+    const progressAction = powerProgress?.action
+    useEffect(() => {
+        if (!progressTarget || !progressAction || w.ops.writing || w.ops.reading) return
+        if (w.error && w.error !== 'VM information could not be loaded.') {
+            setActionError(w.error)
+            showToastAfterDelay(w.error)
+            setBulkQueue(null)
+            setPowerProgress(null)
+            return
+        }
+        let cancelled = false, finishTimer: ReturnType<typeof setTimeout> | undefined
+        if (progressAction === 'restart') {
+            setPowerProgress(current => current?.target === progressTarget ? { ...current, lines: [...current.lines, 'VM status refreshed.'] } : current)
+            showToastAfterDelay(`Restart request accepted for VM ${progressTarget}.`)
+            finishTimer = setTimeout(() => {
+                if (!cancelled) {
+                    setPowerProgress(null)
+                    const workspace = workspaceRef.current
+                    void workspace.refresh(workspace.ops.generation, false, progressTarget)
+                }
+            }, 900)
+            return () => { cancelled = true; clearTimeout(finishTimer) }
+        }
+        const controller = new AbortController()
+        const wait = (ms: number) => new Promise(resolve => { finishTimer = setTimeout(resolve, ms) })
+        void (async () => {
+            const deadline = Date.now() + 120_000
+            while (!cancelled && Date.now() < deadline) {
+                try {
+                    const latest = await services.loadVm(settings, progressTarget, controller.signal)
+                    if (cancelled) return
+                    const status = latest.value.status || 'Status unavailable'
+                    workspaceRef.current.updateVmStatus(progressTarget, status)
+                    const normalizedStatus = status.toLowerCase()
+                    const complete = progressAction === 'stop'
+                        ? normalizedStatus === 'stopped'
+                        : ['running', 'frozen'].includes(normalizedStatus)
+                    if (complete) {
+                        const result = `VM ${progressTarget} ${progressAction === 'stop' ? 'stopped' : 'started'}.`
+                        setPowerProgress(current => current?.target === progressTarget ? { ...current, lines: [...current.lines, result] } : current)
+                        showToastAfterDelay(result)
+                        finishTimer = setTimeout(() => {
+                            if (!cancelled) {
+                                setPowerProgress(null)
+                                const workspace = workspaceRef.current
+                                void workspace.refresh(workspace.ops.generation, false, progressTarget)
+                            }
+                        }, 900)
+                        return
+                    }
+                    setPowerProgress(current => current?.target === progressTarget
+                        ? { ...current, lines: current.lines.at(-1) === `VM status: ${status}. Checking again...` ? current.lines : [...current.lines, `VM status: ${status}. Checking again...`] }
+                        : current)
+                } catch { /* Keep the operation visible while a status read retries. */ }
+                await wait(2000)
+            }
+            if (!cancelled) {
+                setPowerProgress(null)
+                setBulkQueue(null)
+                const message = progressAction === 'stop'
+                    ? `Could not confirm that VM ${progressTarget} stopped. Refresh to check its status.`
+                    : 'The VM could not be started. Please try again.'
+                setActionError(message)
+                showToastAfterDelay(message)
+                void workspaceRef.current.refresh(workspaceRef.current.ops.generation, false, progressTarget)
+            }
+        })()
+        return () => { cancelled = true; controller.abort(); clearTimeout(finishTimer) }
+    }, [progressTarget, progressAction, w.ops.writing, w.ops.reading, w.error, services, settings, showToastAfterDelay])
+    useEffect(() => {
+        if (startingTarget && w.error) {
+            setActionError(w.error)
+            showToastAfterDelay(w.error)
+        }
+    }, [startingTarget, w.error, showToastAfterDelay])
+    useEffect(() => { if (!w.error) setActionError('') }, [w.error])
+    const lastMessage = useRef('')
+    useEffect(() => {
+        if (w.message && w.message !== lastMessage.current) showToastAfterDelay(w.message)
+        lastMessage.current = w.message
+    }, [w.message, showToastAfterDelay])
     const createVm = () => { if (w.ops.context(g)) { setMode('create'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() } }
     const backToInventory = () => { if (w.ops.context(g)) { setMode('inventory'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() } }
-    return <Screen scrollViewRef={scrollViewRef} onScroll={event => {
+    return <>
+    <Screen scrollViewRef={scrollViewRef} overlay={toast ? <VmToast key={toast.id} toast={toast} onDone={dismissToast} /> : undefined} onScroll={event => {
         const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
         if (mode === 'inventory' && contentOffset.y + layoutMeasurement.height >= contentSize.height - 240 && limit < filtered.length) {
             input(() => setLimit(current => Math.min(filtered.length, current + 30)))
@@ -92,8 +243,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
             </>}
             {w.ops.writing && w.ops.activeOperationKind !== 'console' && <InlineNotice message='An operation is in progress. Leaving interrupts observation, so its outcome may need manual reconciliation.' />}
             {!ownAccount(settings) && <InlineNotice message='VM actions and credentials are unavailable while impersonating. Read access remains subject to the server.' />}
-            {!!w.error && <InlineNotice message={w.error} tone='error' />}
-            {!!w.message && <InlineNotice message={w.message} />}
+            {!!w.error && w.error !== actionError && <InlineNotice message={w.error} tone='error' />}
             {w.snapshot.errors.map((error, index) => <InlineNotice key={index} message={error} tone='error' />)}
             {w.snapshot.accessDenied && <InlineNotice message='Access to this VM workspace is no longer available. Its cached inventory has been cleared.' tone='error' />}
             {w.ops.unknown && w.ops.unknown.kind !== 'console' && <GlassCard>
@@ -105,12 +255,25 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
             {mode === 'details' && !!w.selected && <DetailPanel key={w.selected} workspace={w} settings={settings} services={services} onOpenCheckout={onOpenCheckout} />}
             {mode === 'inventory' && <>
                 <View style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>VMs</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+                        <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>VMs</Text>
+                        {selectionMode && <Text style={{ color: theme.textMuted, fontSize: 13 }}>{selectedVms.length} selected</Text>}
+                    </View>
                     <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                        <Pressable accessibilityRole='button' accessibilityLabel={showDeleted ? 'Hide deleted VMs' : 'Show deleted VMs'} accessibilityState={{ selected: showDeleted }} onPress={() => { setShowDeleted(value => !value); setLimit(30) }} style={{ minWidth: 38, height: 38, paddingHorizontal: 8, borderRadius: 14, backgroundColor: theme.surface, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 4 }}>
-                            <Text style={{ color: theme.text, fontSize: 13, fontWeight: '600' }}>{deletedCount}</Text><Trash2 size={17} color={showDeleted ? theme.danger : theme.text} />
+                        <Pressable accessibilityRole='button' accessibilityLabel={showDeleted ? 'Hide VMs scheduled for deletion' : 'Show VMs scheduled for deletion'} accessibilityState={{ selected: showDeleted }} onPress={() => { setShowDeleted(value => !value); setLimit(30) }} style={{ minHeight: 38, paddingHorizontal: 12, borderRadius: 14, backgroundColor: deletedSurface, borderWidth: 1, borderColor: deletedBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 }}>
+                            <Text style={{ color: theme.danger, fontSize: 13, fontWeight: '600' }}>{deletedCount} scheduled for deletion</Text><Trash2 size={16} color={theme.danger} />
                         </Pressable>
-                        <DropdownMenu title='Inventory actions' label='' icon={<MoreHorizontal size={20} color={theme.text} />} iconOnly items={[{ label: 'Stop all', destructive: true, disabled: !w.writable || w.snapshot.platform?.value.canEdit !== true, onPress: stopAll }]} />
+                        <DropdownMenu title='Actions' label='' icon={<MoreHorizontal size={20} color={theme.text} />} iconOnly items={[
+                            { label: selectionMode ? 'Done selecting' : 'Select', selected: selectionMode, onPress: () => { setSelectionMode(value => !value); setSelectedVms([]) } },
+                            ...(selectionMode ? [
+                                { label: 'Select all filtered VMs', onPress: () => setSelectedVms(filtered.filter(vm => !(vm.deleted_at || vm.delete_after)).map(vm => vm.name)) },
+                                { label: 'Start selected', disabled: !w.writable || !startTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(startTargets, 'start') },
+                                { label: 'Stop selected', destructive: true, disabled: !w.writable || !stopTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(stopTargets, 'stop') },
+                                { label: 'Restart selected', disabled: !w.writable || !restartTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(restartTargets, 'restart') },
+                                { label: 'Clear selection', disabled: !selectedVms.length, onPress: () => setSelectedVms([]) },
+                            ] : []),
+                            { label: 'Stop all', destructive: true, disabled: !w.writable || w.snapshot.platform?.value.canEdit !== true, onPress: stopAll },
+                        ]} />
                     </View>
                 </View>
                 {!rows ? <VmText>{w.snapshot.accessDenied ? 'No accessible VMs in this workspace.' : w.ops.reading ? 'Loading VM inventory…' : 'Inventory unavailable.'}</VmText> : <>
@@ -121,43 +284,56 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                         const stopped = status === 'stopped'
                         const running = status === 'running'
                         const scheduledForDeletion = !!(vm.deleted_at || vm.delete_after)
+                        const canSelect = !scheduledForDeletion
+                        const isSelected = selectedVms.includes(vm.name)
                         const canAct = w.writable && w.snapshot.reads.inventory && !scheduledForDeletion
                         const canRestore = w.writable && w.snapshot.reads.inventory && w.snapshot.platform?.value.canEdit === true
                         const consoleOpen = consoleTarget === vm.name && !!w.channel
+                        const consoleInline = consoleOpen && !consoleModalOpen
                         const starting = startingTarget === vm.name
-                        const actionStyle = (disabled: boolean) => ({ width: 36, height: 36, borderRadius: 13, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: theme.backgroundRaised, opacity: disabled ? 0.45 : 1 })
-                        return <GlassCard key={vm.name} style={{ gap: 8, paddingVertical: 12, paddingHorizontal: 14, ...(scheduledForDeletion ? { backgroundColor: theme.isLight ? '#f3e0e0' : 'rgba(150,55,60,0.22)', borderColor: theme.isLight ? '#d8aaaa' : 'rgba(210,100,105,0.42)' } : {}) }}>
+                        const stopping = powerProgress?.target === vm.name && powerProgress.action === 'stop'
+                        const restarting = powerProgress?.target === vm.name && powerProgress.action === 'restart'
+                        const bulkStarting = powerProgress?.target === vm.name && powerProgress.action === 'start'
+                        const powerBusy = bulkStarting || stopping || restarting
+                        const actionStyle = (disabled: boolean, deletion = false) => ({ width: 36, height: 36, borderRadius: 13, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: deletion ? deletedSurface : theme.backgroundRaised, opacity: disabled ? 0.45 : 1 })
+                        return <GlassCard key={vm.name} style={{ gap: 8, paddingVertical: 12, paddingHorizontal: 14, ...(scheduledForDeletion ? { backgroundColor: deletedSurface, borderColor: deletedBorder } : isSelected ? { borderColor: theme.accent } : {}) }}>
                             <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                                <Pressable accessibilityRole='button' accessibilityLabel={`Open ${vm.name}`} disabled={!w.visible || w.ops.writing || !w.snapshot.reads.inventory} onPress={() => { w.select(g, vm.name); setMode('details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }} style={({ pressed }) => ({ flex: 1, gap: 3, opacity: !w.visible || w.ops.writing || !w.snapshot.reads.inventory ? 0.55 : pressed ? 0.76 : 1 })}>
+                                <Pressable accessibilityRole='button' accessibilityLabel={selectionMode ? `${isSelected ? 'Deselect' : 'Select'} ${vm.name}` : `Open ${vm.name}`} accessibilityState={{ selected: isSelected }} disabled={!w.visible || w.ops.writing || !w.snapshot.reads.inventory} onPress={() => {
+                                    if (selectionMode) {
+                                        if (canSelect) setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])
+                                    } else { w.select(g, vm.name); setMode('details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }
+                                }} style={({ pressed }) => ({ flex: 1, gap: 3, opacity: !w.visible || w.ops.writing || !w.snapshot.reads.inventory ? 0.55 : pressed ? 0.76 : 1 })}>
                                     <VmText strong>{vm.name}</VmText>
                                     <VmText>{scheduledForDeletion ? 'Scheduled deletion' : vm.status || 'Status unavailable'} · {vm.limits_cpu || '?'} CPU · {vm.limits_memory || 'Memory unavailable'}</VmText>
                                     <VmText>{vm.organization_name || vm.organization_id || 'Personal'} · Owner {vm.owner}</VmText>
                                 </Pressable>
-                                <View style={{ flexDirection: 'row', gap: 4 }}>
+                                {selectionMode ? <Pressable accessibilityRole='button' accessibilityLabel={`${isSelected ? 'Deselect' : 'Select'} ${vm.name}`} accessibilityState={{ disabled: !canSelect, selected: isSelected }} disabled={!canSelect} onPress={() => setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', opacity: canSelect ? 1 : 0.35 }}>{isSelected ? <CheckCircle2 size={22} color={theme.accent} /> : <Circle size={22} color={theme.textMuted} />}</Pressable> : <View style={{ flexDirection: 'row', gap: 4 }}>
                                     {scheduledForDeletion ? <Pressable accessibilityRole='button' accessibilityLabel={`Restore ${vm.name}`} disabled={!canRestore} onPress={() => w.request(g, 'restore', vm.name, 'Restore VM record?', `Restore ${vm.name} within its retention period. This does not guarantee the guest exists or is running.`, async (op, grant) => {
                                         const receipt = await services.changeDeletion(settings, grant.vm!, grant.platform!, 'restore', undefined, op.signal)
                                         return `${receipt.message}${receipt.vm.deletion_restore?.instanceMissing ? ' Guest instance is missing; separate setup is required.' : ''}`
-                                    })} style={actionStyle(!canRestore)}><RotateCcw size={18} color={theme.danger} /></Pressable> : <>
-                                        <Pressable accessibilityRole='button' accessibilityLabel={consoleOpen ? `Close ${vm.name} console` : `Open ${vm.name} console`} disabled={!canAct || Boolean(w.channel && !consoleOpen)} onPress={() => {
-                                            if (consoleOpen) { w.dismissPrivate(); setConsoleTarget('') }
-                                            else { setConsoleTarget(vm.name); w.openConsole(g, vm.name) }
+                                    })} style={actionStyle(!canRestore, true)}><RotateCcw size={18} color={theme.danger} /></Pressable> : <>
+                                        <Pressable accessibilityRole='button' accessibilityLabel={consoleOpen ? `Show ${vm.name} console` : `Open ${vm.name} console`} disabled={!canAct || powerBusy || Boolean(w.channel && !consoleOpen)} onPress={() => {
+                                            if (consoleOpen) { setConsoleModalOpen(true) }
+                                            else { setConsoleModalOpen(true); setConsoleTarget(vm.name); w.openConsole(g, vm.name) }
                                         }} style={actionStyle(!canAct || Boolean(w.channel && !consoleOpen))}>
                                             <Terminal size={18} color={theme.textMuted} />
                                         </Pressable>
-                                        {(stopped || running) && <Pressable accessibilityRole='button' accessibilityLabel={`${stopped ? 'Start' : 'Stop'} ${vm.name}`} disabled={!canAct || starting} onPress={() => {
+                                        {(stopped || running) && <Pressable accessibilityRole='button' accessibilityLabel={`${stopped ? 'Start' : 'Stop'} ${vm.name}`} disabled={!canAct || starting || powerBusy} onPress={() => {
                                             if (stopped) { setStartingTarget(vm.name); setConsoleTarget(vm.name); w.openConsole(g, vm.name) }
                                             else requestPower(vm.name, 'stop')
-                                        }} style={actionStyle(!canAct || starting)}>
-                                            {starting ? <ActivityIndicator size='small' color={theme.textMuted} /> : stopped ? <Play size={18} color={theme.textMuted} /> : <Pause size={18} color={theme.textMuted} />}
+                                        }} style={actionStyle(!canAct || starting || powerBusy)}>
+                                            {starting || bulkStarting || stopping ? <ActivityIndicator size='small' color={theme.textMuted} /> : stopped ? <Play size={18} color={theme.textMuted} /> : <Pause size={18} color={theme.textMuted} />}
                                         </Pressable>}
-                                        {running && <Pressable accessibilityRole='button' accessibilityLabel={`Restart ${vm.name}`} disabled={!canAct} onPress={() => requestPower(vm.name, 'restart')} style={actionStyle(!canAct)}>
-                                            <RotateCw size={18} color={theme.textMuted} />
+                                        {running && <Pressable accessibilityRole='button' accessibilityLabel={`Restart ${vm.name}`} disabled={!canAct || powerBusy} onPress={() => requestPower(vm.name, 'restart')} style={actionStyle(!canAct || restarting)}>
+                                            {restarting ? <ActivityIndicator size='small' color={theme.textMuted} /> : <RotateCw size={18} color={theme.textMuted} />}
                                         </Pressable>}
                                     </>}
-                                </View>
+                                </View>}
                             </View>
-                            {consoleOpen && w.channel && <View style={{ gap: 8 }}>
+                            {powerProgress?.target === vm.name && <View style={{ gap: 3, paddingTop: 2 }}>{powerProgress.lines.slice(-5).map((line, index) => <VmText key={`${index}-${line}`}>{line}</VmText>)}</View>}
+                            {consoleInline && w.channel && <View style={{ gap: 8 }}>
                                 <Text style={{ color: theme.text, fontWeight: '700' }}>{vm.name} console</Text>
+                                {starting && <VmText strong>Starting VM...</VmText>}
                                 {starting && !!w.bootStatus && <VmText>{w.bootStatus}</VmText>}
                                 {starting && !!w.boot && <VmText>{w.boot}</VmText>}
                                 <TerminalSurface key={w.channel.id} channel={w.channel} active={w.visible} onFailure={() => { w.dismissPrivate(); setConsoleTarget('') }} />
@@ -169,4 +345,44 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
         </View>
         {mode === 'create' && <CreatePanel workspace={w} settings={settings} services={services} />}
     </Screen>
+    <Modal visible={!!powerConfirmation} transparent animationType='fade' onRequestClose={() => setPowerConfirmation(null)}>
+        <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.72)' }}>
+            <Pressable accessibilityRole='button' accessibilityLabel='Cancel power request' style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }} onPress={() => setPowerConfirmation(null)} />
+            <GlassCard style={{ width: '100%', maxWidth: 440, alignSelf: 'center', gap: 18, padding: 20, backgroundColor: theme.backgroundAlt, borderColor: theme.surfaceBorder }}>
+                <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 20, fontWeight: '700' }}>{powerConfirmation ? `${powerConfirmation.action === 'start' ? 'Start' : powerConfirmation.action === 'stop' ? 'Stop' : 'Restart'} ${powerConfirmation.targets.length > 1 ? `${powerConfirmation.targets.length} VMs` : powerConfirmation.targets[0]}?` : ''}</Text>
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <Pressable accessibilityRole='button' onPress={() => setPowerConfirmation(null)} style={{ flex: 1, height: 46, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: theme.text, fontWeight: '600' }}>Cancel</Text></Pressable>
+                    <Pressable accessibilityRole='button' onPress={confirmPower} style={{ flex: 1, height: 46, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surfaceStrong, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: powerConfirmation?.action === 'stop' ? theme.danger : theme.text, fontWeight: '600' }}>Confirm</Text></Pressable>
+                </View>
+            </GlassCard>
+        </View>
+    </Modal>
+    <Modal visible={consoleModalOpen && !!consoleTarget && !!w.channel} animationType='slide' presentationStyle='fullScreen' onRequestClose={() => { w.dismissPrivate(); setConsoleTarget(''); setConsoleModalOpen(false) }}>
+        <View style={{ flex: 1, padding: 16, paddingTop: 54, paddingBottom: 28, backgroundColor: theme.background }}>
+            <GlassCard style={{ flex: 1, minHeight: 0, gap: 12, padding: 14, backgroundColor: theme.backgroundAlt }}>
+                <View style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                    <Text accessibilityRole='header' style={{ flex: 1, color: theme.text, fontSize: 18, fontWeight: '700' }}>{consoleTarget} console</Text>
+                    <Pressable accessibilityRole='button' accessibilityLabel='Close console' onPress={() => { w.dismissPrivate(); setConsoleTarget(''); setConsoleModalOpen(false) }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><X size={18} color={theme.text} /></Pressable>
+                </View>
+                {w.channel && <TerminalSurface key={w.channel.id} channel={w.channel} active={w.visible} fill onFailure={() => { w.dismissPrivate(); setConsoleTarget(''); setConsoleModalOpen(false) }} />}
+            </GlassCard>
+        </View>
+    </Modal>
+    </>
+}
+
+function VmToast({ toast, onDone }: { toast: VmToastState; onDone: (id: number) => void }) {
+    const theme = useAppTheme()
+    const progress = useRef(new Animated.Value(1)).current
+    useEffect(() => {
+        const animation = Animated.timing(progress, { toValue: 0, duration: 3000, useNativeDriver: false })
+        animation.start(({ finished }) => { if (finished) onDone(toast.id) })
+        return () => animation.stop()
+    }, [onDone, progress, toast.id])
+    return <View pointerEvents='box-none' style={{ position: 'absolute', left: 16, right: 16, bottom: 104, alignItems: 'center', zIndex: 1000 }}>
+        <View accessibilityRole='alert' style={{ width: '100%', maxWidth: 520, overflow: 'hidden', borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.backgroundRaised }}>
+            <Text style={{ paddingHorizontal: 16, paddingTop: 13, paddingBottom: 11, color: theme.text, fontWeight: '600' }}>{toast.message}</Text>
+            <View style={{ height: 2, backgroundColor: theme.ambientNeutral }}><Animated.View style={{ height: 2, width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }), backgroundColor: theme.accent }} /></View>
+        </View>
+    </View>
 }

@@ -1093,7 +1093,7 @@ export async function isHanasandOrganizationMember(settings: AppSettings, signal
     const timeout = setTimeout(abort, 20000)
     try {
         const response = await apiFetch(settings, joinUrl(organizationListBase(settings), 'organizations'), { headers: headers(settings), signal: controller.signal })
-        if (!response.ok) throw new Error(response.status === 401 ? 'Your session could not be verified. Sign in again.' : 'Organization access could not be checked.')
+        if (!response.ok) throw new Error(response.status === 401 ? 'Your session could not be verified. Sign in again.' : 'Could not check organization access.')
         const payload = asRecord(await response.json().catch(() => null))
         if (!Array.isArray(payload.organizations)) throw new Error('Organization access returned an invalid response.')
         return payload.organizations.some(value => {

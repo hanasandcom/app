@@ -144,9 +144,11 @@ export type AiChatMessage = {
 }
 
 export type AiToolUseSummary = {
+    id?: string
     name: string
     summary?: string
     durationMs?: number
+    state?: 'running' | 'completed' | 'error'
 }
 
 export type AiFileSummary = {
