@@ -53,27 +53,28 @@ export type GalleryFile = {
     longitude?: number | string | null
 }
 export type GalleryAlbum = { id: string, name: string, photo_count: number, member_role?: string }
-export type GalleryFilter = { search: string, favorites: boolean, albumId: string }
+export type GalleryFilter = { search: string, favorites: boolean, albumId: string, media?: 'images' | 'videos' | 'all', sort?: 'taken' | 'added' }
 export const galleryPageSize = 60
 
 export async function loadGalleryMetadata(settings: AppSettings, filter: GalleryFilter, offset: number, limit = 200): Promise<{ files: GalleryFile[], total: number, limit: number, offset: number }> {
-    const query = new URLSearchParams({ limit: String(limit), offset: String(offset), search: filter.search.trim(), media: 'images' })
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset), search: filter.search.trim(), media: filter.media || 'images' })
     if (filter.favorites && !filter.albumId) query.set('favorites', 'true')
     const body = await request(settings, 'cdn', `files/user/${encodeURIComponent(settings.userId)}/metadata?${query}`)
     if (!Array.isArray(body.items)) throw new Error('The image library metadata returned an unexpected response.')
-    const files = body.items.filter((entry: unknown): entry is GalleryFile => Boolean(entry && typeof entry === 'object' && 'id' in entry && typeof entry.id === 'string' && 'type' in entry && typeof entry.type === 'string' && entry.type.startsWith('image/')))
+    const files = body.items.filter((entry: unknown): entry is GalleryFile => Boolean(entry && typeof entry === 'object' && 'id' in entry && typeof entry.id === 'string' && 'type' in entry && typeof entry.type === 'string' && (filter.media === 'videos' ? entry.type.startsWith('video/') : filter.media === 'all' ? /^(image|video)\//.test(entry.type) : entry.type.startsWith('image/'))))
     return { files, total: Number(body.total) || 0, limit: Number(body.limit) || limit, offset: Number(body.offset) || offset }
 }
 
 export async function loadGalleryPage(settings: AppSettings, filter: GalleryFilter, offset: number): Promise<{ files: GalleryFile[], hasMore: boolean, nextOffset: number }> {
-    const query = new URLSearchParams({ limit: String(galleryPageSize), offset: String(offset), search: filter.search.trim(), media: 'images' })
+    const query = new URLSearchParams({ limit: String(galleryPageSize), offset: String(offset), search: filter.search.trim(), media: filter.media || 'images' })
+    if (!filter.albumId && filter.sort === 'added') query.set('sort', 'uploaded')
     if (filter.favorites && !filter.albumId) query.set('favorites', 'true')
     const body = await request(settings, 'cdn', filter.albumId
         ? `albums/${encodeURIComponent(filter.albumId)}?${query}`
         : `files/user/${encodeURIComponent(settings.userId)}?${query}`)
     const rows = filter.albumId ? body.items : body
     if (!Array.isArray(rows)) throw new Error('The image library returned an unexpected response.')
-    const files = rows.filter((entry): entry is GalleryFile => Boolean(entry && typeof entry.id === 'string' && typeof entry.type === 'string' && entry.type.startsWith('image/')))
+    const files = rows.filter((entry): entry is GalleryFile => Boolean(entry && typeof entry.id === 'string' && typeof entry.type === 'string' && (filter.media === 'videos' ? entry.type.startsWith('video/') : filter.media === 'all' ? /^(image|video)\//.test(entry.type) : entry.type.startsWith('image/'))))
     return { files, nextOffset: offset + rows.length, hasMore: filter.albumId ? offset + rows.length < Number(body.total) : rows.length === galleryPageSize }
 }
 

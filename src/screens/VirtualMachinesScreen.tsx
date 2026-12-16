@@ -69,21 +69,21 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
             {mode === 'inventory' && <InfrastructureHosts settings={settings} search={globalSearch} status={filter.status} />}
             {mode === 'details' && !!w.selected && <DetailPanel key={w.selected} workspace={w} settings={settings} services={services} onOpenCheckout={onOpenCheckout} />}
             {mode === 'inventory' && <>
-                <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>VMs</Text>
-                <GlassCard>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' }}><DropdownMenu title='Inventory actions' label='' icon={<MoreHorizontal size={20} color={theme.text} />} items={[{ label: 'Stop all', destructive: true, disabled: !w.writable || w.snapshot.platform?.value.canEdit !== true, onPress: stopAll }]} /></View>
-                    {!rows ? <VmText>{w.snapshot.accessDenied ? 'No accessible VMs in this workspace.' : w.ops.reading ? 'Loading VM inventory…' : 'Inventory unavailable.'}</VmText> : <>
-                        <VmText>{filtered.length} matching / {rows.length} loaded VMs{w.snapshot.reads.inventory ? '' : ' · partial inventory; actions remain locked until a complete refresh'}.</VmText>
-                        {!filtered.length && <VmText>No loaded VMs match these filters.</VmText>}
-                        <View>
-                            {filtered.slice(0, limit).map(vm => <Pressable key={vm.name} accessibilityRole='button' accessibilityLabel={`Open ${vm.name}`} disabled={!w.visible || w.ops.writing || !w.snapshot.reads.inventory} onPress={() => { w.select(g, vm.name); setMode('details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }} style={({ pressed }) => ({ gap: 3, paddingVertical: 10, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: theme.surfaceBorderSoft, backgroundColor: pressed ? theme.accentSoft : 'transparent', opacity: !w.visible || w.ops.writing || !w.snapshot.reads.inventory ? 0.55 : 1 })}>
-                                <VmText strong>{vm.name}</VmText>
-                                <VmText>{vm.deleted_at ? 'Scheduled deletion' : vm.status || 'Status unavailable'} · {vm.limits_cpu || '?'} CPU · {vm.limits_memory || 'Memory unavailable'}</VmText>
-                                <VmText>{vm.organization_name || vm.organization_id || 'Personal'} · Owner {vm.owner}</VmText>
-                            </Pressable>)}
-                        </View>
-                    </>}
-                </GlassCard>
+                <View style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>VMs</Text>
+                    <DropdownMenu title='Inventory actions' label='' icon={<MoreHorizontal size={20} color={theme.text} />} items={[{ label: 'Stop all', destructive: true, disabled: !w.writable || w.snapshot.platform?.value.canEdit !== true, onPress: stopAll }]} />
+                </View>
+                {!rows ? <VmText>{w.snapshot.accessDenied ? 'No accessible VMs in this workspace.' : w.ops.reading ? 'Loading VM inventory…' : 'Inventory unavailable.'}</VmText> : <>
+                    <VmText>{filtered.length} matching / {rows.length} loaded VMs{w.snapshot.reads.inventory ? '' : ' · partial inventory; actions remain locked until a complete refresh'}.</VmText>
+                    {!filtered.length && <VmText>No loaded VMs match these filters.</VmText>}
+                    {filtered.slice(0, limit).map(vm => <GlassCard key={vm.name} style={{ gap: 4, paddingVertical: 12, paddingHorizontal: 14 }}>
+                        <Pressable accessibilityRole='button' accessibilityLabel={`Open ${vm.name}`} disabled={!w.visible || w.ops.writing || !w.snapshot.reads.inventory} onPress={() => { w.select(g, vm.name); setMode('details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }} style={({ pressed }) => ({ gap: 3, opacity: !w.visible || w.ops.writing || !w.snapshot.reads.inventory ? 0.55 : pressed ? 0.76 : 1 })}>
+                            <VmText strong>{vm.name}</VmText>
+                            <VmText>{vm.deleted_at ? 'Scheduled deletion' : vm.status || 'Status unavailable'} · {vm.limits_cpu || '?'} CPU · {vm.limits_memory || 'Memory unavailable'}</VmText>
+                            <VmText>{vm.organization_name || vm.organization_id || 'Personal'} · Owner {vm.owner}</VmText>
+                        </Pressable>
+                    </GlassCard>)}
+                </>}
             </>}
         </View>
         {mode === 'create' && <CreatePanel workspace={w} settings={settings} services={services} />}

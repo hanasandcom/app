@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { Alert, Animated, Dimensions, FlatList, Image, Linking, Modal, PanResponder, Platform, Pressable, RefreshControl, ScrollView, Share as NativeShare, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
-import { ArrowDown, ArrowLeft, ArrowUp, Check, Heart, Info, MoreHorizontal, Pencil, Search, Share, Trash2, Upload } from 'lucide-react-native'
+import { ArrowDown, ArrowLeft, ArrowUp, CalendarClock, Check, Clapperboard, Copy, EyeOff, Heart, Info, Laptop, MapPin, MoreHorizontal, Pencil, Search, Share, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import * as ExifReader from 'exifreader'
 import { File as LocalFile } from 'expo-file-system'
@@ -11,7 +11,7 @@ import type { ImageReviewAsset, SwipeDecision } from '../types'
 import type { AppSettings } from '../types'
 import { deleteGalleryFile, favoriteGalleryFile, loadGalleryAlbums, loadGalleryMetadata, loadGalleryPage, updateGalleryFile, uploadGalleryPhoto, workspaceAccountKey, WorkspaceRequestError, type GalleryAlbum, type GalleryFile, type GalleryFilter } from '../lib/workspace-data'
 import { GalleryAlbumImage, GalleryAlbumsScreen, GalleryPhotoSkeleton } from './GalleryAlbumsScreen'
-import { loadGalleryAlbumImage } from '../lib/gallery-albums'
+import { addAlbumPhotos, loadAlbumDetail, loadGalleryAlbumImage } from '../lib/gallery-albums'
 import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle, useBottomBarScrollReporter } from '../components/ui'
 import { spacing } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
@@ -62,7 +62,26 @@ function galleryErrorMessage(cause: unknown, fallback: string) {
     return cause instanceof Error ? cause.message : fallback
 }
 
-function galleryGridEntries(files: GalleryFile[], columns: number): GalleryGridEntry[] {
+function SelectionAction({ icon, label, onPress, disabled = false, destructive = false }: { icon: ReactNode, label: string, onPress?: () => void, disabled?: boolean, destructive?: boolean }) {
+    return <Pressable accessibilityRole='button' accessibilityLabel={label} disabled={disabled || !onPress} onPress={onPress} style={{ minWidth: 72, alignItems: 'center', justifyContent: 'center', gap: 6, opacity: disabled || !onPress ? 0.42 : 1 }}>
+        {icon}<Text style={{ maxWidth: 82, color: destructive ? '#ff5965' : '#fff', fontSize: 12, textAlign: 'center' }}>{label}</Text>
+    </Pressable>
+}
+
+function SelectionActionRow({ icon, label, onPress, disabled = false }: { icon: ReactNode, label: string, onPress?: () => void, disabled?: boolean }) {
+    return <Pressable accessibilityRole='button' accessibilityLabel={label} disabled={disabled || !onPress} onPress={onPress} style={{ minHeight: 43, flexDirection: 'row', alignItems: 'center', gap: 13, paddingHorizontal: 8, opacity: disabled || !onPress ? 0.46 : 1 }}>
+        {icon}<Text style={{ color: '#fff', fontSize: 15 }}>{label}</Text>
+    </Pressable>
+}
+
+function SelectionOption({ label, selected = false, disabled = false, onPress }: { label: string, selected?: boolean, disabled?: boolean, onPress?: () => void }) {
+    return <Pressable accessibilityRole='button' accessibilityLabel={label} accessibilityState={{ selected, disabled }} disabled={disabled || !onPress} onPress={onPress} style={{ minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4, opacity: disabled || !onPress ? 0.42 : 1 }}>
+        <View style={{ width: 22, alignItems: 'center' }}>{selected && <Check size={18} color='#fff' />}</View>
+        <Text style={{ flex: 1, color: '#fff', fontSize: 14 }}>{label}</Text>
+    </Pressable>
+}
+
+function galleryGridEntries(files: GalleryFile[], columns: number, sort: 'taken' | 'added' = 'taken'): GalleryGridEntry[] {
     const groups = new Map<string, { label: string, files: GalleryFile[] }>()
     const calendarMonth = (value?: string, offsetMinutes = 0) => {
         if (!value) return null
@@ -75,7 +94,7 @@ function galleryGridEntries(files: GalleryFile[], columns: number): GalleryGridE
     }
     const dated = [...files].sort((left, right) => {
         const time = (file: GalleryFile) => {
-            const value = file.photo_taken_at || file.source_modified_at || file.uploaded_at || ''
+            const value = sort === 'added' ? file.uploaded_at || '' : file.photo_taken_at || file.source_modified_at || file.uploaded_at || ''
             const timestamp = Date.parse(value)
             return Number.isFinite(timestamp) ? timestamp + (file.photo_taken_at ? (file.photo_taken_offset_minutes || 0) * 60_000 : 0) : 0
         }
@@ -133,13 +152,40 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
     const [editBusy, setEditBusy] = useState(false)
     const [selectMode, setSelectMode] = useState(false)
     const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set())
+    const [selectionMenuOpen, setSelectionMenuOpen] = useState(false)
+    const [selectionToolsOpen, setSelectionToolsOpen] = useState(false)
+    const [selectionToolsTab, setSelectionToolsTab] = useState<'filter' | 'display'>('filter')
+    const [selectionCategory, setSelectionCategory] = useState<'all' | 'favorites' | 'edited' | 'images' | 'videos' | 'screenshots' | 'shared' | 'mac' | 'not-album'>('all')
+    const [selectionSort, setSelectionSort] = useState<'taken' | 'added'>('taken')
+    const [showScreenshots, setShowScreenshots] = useState(true)
+    const [hiddenFileIds, setHiddenFileIds] = useState<Set<string>>(new Set())
+    const [slideshowIds, setSlideshowIds] = useState<string[]>([])
+    const [albumPickerOpen, setAlbumPickerOpen] = useState(false)
+    const [selectionBusy, setSelectionBusy] = useState(false)
     const [columns, setColumns] = useState(3)
     const [searchOpen, setSearchOpen] = useState(false)
     const [scrollButtons, setScrollButtons] = useState({ top: false, bottom: false })
     const [jumpingToOldest, setJumpingToOldest] = useState(false)
     const pinchStart = useRef<{ distance: number, columns: number } | null>(null)
     const listRef = useRef<FlatList<GalleryGridEntry> | null>(null)
-    const gridEntries = useMemo(() => files.length ? galleryGridEntries(files, columns) : loading ? Array.from({ length: 6 }, (_, index) => ({ key: `loading:${index}`, loading: true })) : [], [files, columns, loading])
+    const visibleGalleryFiles = useMemo(() => {
+        const visible = files.filter(file => !hiddenFileIds.has(file.id)).filter(file => {
+            const screenshot = /screenshot|screen.?shot|capture/i.test(file.name) || file.type === 'image/png'
+            if (!showScreenshots && screenshot) return false
+            if (selectionCategory === 'favorites') return Boolean(file.is_favorite)
+            if (selectionCategory === 'edited') return Boolean(file.description)
+            if (selectionCategory === 'screenshots') return screenshot
+            if (selectionCategory === 'videos') return file.type.startsWith('video/')
+            if (selectionCategory === 'shared' || selectionCategory === 'mac' || selectionCategory === 'not-album') return false
+            return true
+        })
+        return [...visible].sort((left, right) => {
+            const leftDate = Date.parse(selectionSort === 'added' ? left.uploaded_at || '' : left.photo_taken_at || left.source_modified_at || left.uploaded_at || '') || 0
+            const rightDate = Date.parse(selectionSort === 'added' ? right.uploaded_at || '' : right.photo_taken_at || right.source_modified_at || right.uploaded_at || '') || 0
+            return leftDate - rightDate || left.id.localeCompare(right.id)
+        })
+    }, [files, hiddenFileIds, selectionCategory, selectionSort, showScreenshots])
+    const gridEntries = useMemo(() => visibleGalleryFiles.length ? galleryGridEntries(visibleGalleryFiles, columns, selectionSort) : loading ? Array.from({ length: 6 }, (_, index) => ({ key: `loading:${index}`, loading: true })) : [], [visibleGalleryFiles, columns, loading, selectionSort])
     const sequence = useRef(0)
     const offset = useRef(0)
     const autoLoadOffset = useRef<number | null>(null)
@@ -182,7 +228,7 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
         if (!preview) { setPreviewUri(''); setPreviewInfo(null); return }
         const controller = new AbortController()
         setPreviewUri(''); setPreviewInfo(null)
-        void loadGalleryAlbumImage(settings, preview.id, false, controller.signal).then(uri => {
+        void loadGalleryAlbumImage(settings, preview.id, preview.type.startsWith('video/'), controller.signal).then(uri => {
             if (controller.signal.aborted) return
             setPreviewUri(uri)
             const parsed = photoExif(uri)
@@ -192,6 +238,16 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
         }).catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'This image could not be displayed.') })
         return () => controller.abort()
     }, [preview?.id, settings.authToken, settings.cdnBaseUrl])
+    useEffect(() => {
+        if (!preview || !slideshowIds.length) return
+        const timer = setInterval(() => {
+            const index = slideshowIds.indexOf(preview.id)
+            const next = slideshowIds[index + 1]
+            if (next) setPreview(files.find(file => file.id === next) || null)
+            else { setSlideshowIds([]); setPreview(null) }
+        }, 4000)
+        return () => clearInterval(timer)
+    }, [preview?.id, slideshowIds, files])
     useEffect(() => {
         let current = true
         const allImages: GalleryFilter = { search: '', favorites: false, albumId: '' }
@@ -287,6 +343,12 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
     }
     async function movePreview(direction: -1 | 1) {
         if (!preview) return
+        if (slideshowIds.length) {
+            const index = slideshowIds.indexOf(preview.id)
+            const nextId = slideshowIds[index + direction]
+            if (nextId) setPreview(files.find(file => file.id === nextId) || null)
+            return
+        }
         const index = files.findIndex(file => file.id === preview.id)
         if (index < 0) return
         if (direction < 0 && index > 0) { setPreview(files[index - 1]!); return }
@@ -360,6 +422,79 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
         try { await NativeShare.share({ message: preview.name, url: `${settings.cdnBaseUrl.replace(/\/+$/, '')}/files/${encodeURIComponent(preview.id)}` }) }
         catch { setError('Unable to share this image.') }
     }
+    function closeSelection() {
+        setSelectMode(false)
+        setSelectedFiles(new Set())
+        setSelectionMenuOpen(false)
+        setSelectionToolsOpen(false)
+    }
+    function setSelectionFilter(category: typeof selectionCategory) {
+        setSelectionCategory(category)
+        const media = category === 'videos' ? 'videos' : category === 'all' ? 'all' : 'images'
+        setFilter(current => current.media === media ? current : { ...current, media })
+    }
+    function setGallerySort(sort: 'taken' | 'added') {
+        setSelectionSort(sort)
+        setFilter(current => current.sort === sort ? current : { ...current, sort })
+    }
+    async function shareSelected() {
+        const selected = files.filter(file => selectedFiles.has(file.id))
+        if (!selected.length) return
+        const urls = selected.map(file => `${settings.cdnBaseUrl.replace(/\/+$/, '')}/files/${encodeURIComponent(file.id)}`)
+        try { await NativeShare.share({ title: `${selected.length} selected`, message: urls.join('\n'), ...(urls.length === 1 ? { url: urls[0] } : {}) }) }
+        catch { setError('Unable to share the selected images.') }
+    }
+    async function favoriteSelected() {
+        if (selectionBusy || !selectedFiles.size) return
+        setSelectionBusy(true)
+        try {
+            const selected = files.filter(file => selectedFiles.has(file.id))
+            const favorite = !selected.every(file => file.is_favorite)
+            await Promise.all(selected.map(file => favoriteGalleryFile(settings, file.id, favorite)))
+            setFiles(current => current.map(file => selectedFiles.has(file.id) ? { ...file, is_favorite: favorite } : file))
+            setSelectionMenuOpen(false)
+        } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to update selected favorites.') }
+        finally { setSelectionBusy(false) }
+    }
+    function deleteSelected() {
+        if (!selectedFiles.size || selectionBusy) return
+        const selected = files.filter(file => selectedFiles.has(file.id))
+        Alert.alert('Move selected images to Recently Deleted?', '', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Delete', style: 'destructive', onPress: () => { void (async () => {
+                setSelectionBusy(true)
+                try {
+                    await Promise.all(selected.map(file => deleteGalleryFile(settings, file)))
+                    const deleted = new Set(selected.map(file => file.id))
+                    setFiles(current => current.filter(file => !deleted.has(file.id)))
+                    const removedImages = selected.filter(file => file.type.startsWith('image/')).length
+                    setTotalImages(current => current === null ? null : Math.max(0, current - removedImages))
+                    closeSelection()
+                } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to delete the selected images.') }
+                finally { setSelectionBusy(false) }
+            })() } },
+        ])
+    }
+    async function addSelectedToAlbum(albumId: string) {
+        if (!selectedFiles.size || selectionBusy) return
+        setSelectionBusy(true)
+        try {
+            const album = await loadAlbumDetail(settings, albumId)
+            await addAlbumPhotos(settings, album, [...selectedFiles])
+            setAlbumPickerOpen(false)
+            setSelectionMenuOpen(false)
+        } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to add the selected images to the album.') }
+        finally { setSelectionBusy(false) }
+    }
+    function startSlideshow() {
+        const ids = files.filter(file => selectedFiles.has(file.id)).map(file => file.id)
+        if (!ids.length) return
+        setSlideshowIds(ids)
+        setSelectMode(false)
+        setSelectedFiles(new Set())
+        setSelectionMenuOpen(false)
+        setPreview(files.find(file => file.id === ids[0]) || null)
+    }
     const previewSwipeResponder = useMemo(() => PanResponder.create({
         onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.3,
         onPanResponderRelease: (_event, gesture) => { if (Math.abs(gesture.dx) > 55) void movePreview(gesture.dx < 0 ? 1 : -1) },
@@ -426,19 +561,25 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
                         {totalImages !== null && <Text style={{ color: theme.textMuted, fontSize: 12, lineHeight: 16, fontWeight: '500' }}>{`${new Intl.NumberFormat().format(totalImages).replace(/,/g, ' ')} objects`}</Text>}
                     </View>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
-                        <Pressable accessibilityRole='button' accessibilityLabel={selectMode ? 'Finish selecting images' : 'Select images'} onPress={() => { setSelectMode(value => !value); setSelectedFiles(new Set()) }} style={{ minHeight: 36, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: selectMode ? theme.surfaceStrong : 'transparent' }}><Text style={{ color: theme.text, fontSize: 13, fontWeight: '600' }}>{selectMode ? 'Done' : 'Select'}</Text></Pressable>
-                        <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close image search' : 'Search images'} onPress={() => { setSearchOpen(value => !value); if (searchOpen) changeFilter({ ...filter, search: '' }) }} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search color={theme.text} size={19} /></Pressable>
-                        <Pressable accessibilityRole='button' accessibilityLabel='Upload photos' onPress={() => setUploadOpen(true)} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Upload color={theme.text} size={19} /></Pressable>
+                        {selectMode ? <>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Cancel selection' onPress={closeSelection} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.surfaceBorder }}><X color={theme.text} size={21} /></Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Selected image actions' onPress={() => { setSelectionMenuOpen(true); setSelectionToolsOpen(false) }} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.surfaceBorder }}><MoreHorizontal color={theme.text} size={21} /></Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Sort and filter images' onPress={() => { setSelectionToolsTab('filter'); setSelectionToolsOpen(true); setSelectionMenuOpen(false) }} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.surfaceBorder }}><SlidersHorizontal color={theme.text} size={20} /></Pressable>
+                        </> : <>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Select images' onPress={() => { setSelectMode(true); setSelectedFiles(new Set()); setSelectionCategory('all') }} style={{ minHeight: 38, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.surfaceBorder }}><Text style={{ color: theme.text, fontSize: 13, fontWeight: '600' }}>Select</Text></Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close image search' : 'Search images'} onPress={() => { setSearchOpen(value => !value); if (searchOpen) changeFilter({ ...filter, search: '' }) }} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search color={theme.text} size={19} /></Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Upload photos' onPress={() => setUploadOpen(true)} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Upload color={theme.text} size={19} /></Pressable>
+                        </>}
                     </View>
                 </View>
                 {searchOpen && <VoiceTextInput accessibilityLabel='Search images' autoFocus autoCorrect={false} autoCapitalize='none' placeholder='Search photos or places' placeholderTextColor={theme.textSoft} value={filter.search} onChangeText={search => changeFilter({ ...filter, search })} style={{ minHeight: 42, color: theme.text, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, backgroundColor: theme.ambientNeutral }} />}
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', gap: 8 }} style={{ marginTop: 0 }}>
+                {!selectMode && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', gap: 8 }} style={{ marginTop: 0 }}>
                     {[
                         { label: 'All', selected: !filter.favorites && !filter.albumId, onPress: () => changeCollection('all') },
                         { label: 'Favorites', selected: filter.favorites, onPress: () => changeCollection('favorites') },
                         ...albums.map(album => ({ label: album.name, selected: filter.albumId === album.id, onPress: () => changeFilter({ ...filter, albumId: album.id, favorites: false }) })),
                     ].map(item => <Pressable key={item.label} onPress={item.onPress} style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: 18, backgroundColor: item.selected ? theme.surfaceStrong : 'transparent', borderWidth: 1, borderColor: item.selected ? theme.surfaceBorder : 'transparent' }}><Text numberOfLines={1} style={{ color: item.selected ? theme.text : theme.textMuted, fontSize: 13, fontWeight: item.selected ? '700' : '500' }}>{item.label}</Text></Pressable>)}
-                </ScrollView>
+                </ScrollView>}
                 {!!albumError && <View style={{ gap: spacing.xs }}><InlineNotice message={`Albums: ${albumError}`} /><PillButton label='Retry albums' small onPress={() => void loadAlbums()} /></View>}
                 {!!error && <View style={{ gap: spacing.xs }}><InlineNotice message={error} /><PillButton label='Retry images' small onPress={() => void load(false)} /></View>}
                 {!files.length && !loading && !error && (filter.favorites
@@ -446,19 +587,105 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
                     : <View style={{ paddingTop: spacing.sm }}><GlassCard><SectionTitle eyebrow='Library' title='No images found' body={filter.search || filter.albumId ? 'Try another search or library.' : 'Images in your CDN account appear here.'} /></GlassCard></View>)}
             </View>
         </View>
-        {(scrollButtons.top || scrollButtons.bottom) && <View pointerEvents='box-none' style={{ position: 'absolute', right: spacing.lg, bottom: insets.bottom + 92, gap: 8 }}>
+        {!selectMode && (scrollButtons.top || scrollButtons.bottom) && <View pointerEvents='box-none' style={{ position: 'absolute', right: spacing.lg, bottom: insets.bottom + 92, gap: 8 }}>
             {scrollButtons.top && <Pressable accessibilityRole='button' accessibilityLabel='Go to oldest images' disabled={jumpingToOldest} onPress={() => void jumpToOldest()} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 22, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surfaceStrong, opacity: jumpingToOldest ? 0.6 : 1 }}><ArrowUp size={21} color={theme.text} /></Pressable>}
             {scrollButtons.bottom && <Pressable accessibilityRole='button' accessibilityLabel='Go to newest images' disabled={jumpingToOldest} onPress={() => void jumpToNewest()} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 22, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surfaceStrong, opacity: jumpingToOldest ? 0.6 : 1 }}><ArrowDown size={21} color={theme.text} /></Pressable>}
+        </View>}
+        {selectMode && <View pointerEvents='box-none' style={{ position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: insets.bottom + 88, minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, borderRadius: 30, borderWidth: 1, borderColor: '#38383b', backgroundColor: 'rgba(28,28,30,0.96)' }}>
+            <Pressable accessibilityRole='button' accessibilityLabel='Share selected images' disabled={!selectedFiles.size} onPress={() => void shareSelected()} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: selectedFiles.size ? 1 : 0.45 }}><Share color='#fff' size={21} /></Pressable>
+            <Text accessibilityLiveRegion='polite' style={{ color: '#fff', fontSize: 15, fontWeight: '600' }}>{selectedFiles.size} selected</Text>
+            <Pressable accessibilityRole='button' accessibilityLabel='Delete selected images' disabled={!selectedFiles.size || selectionBusy} onPress={deleteSelected} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: selectedFiles.size ? 1 : 0.45 }}><Trash2 color='#ff5965' size={21} /></Pressable>
         </View>}
         {uploadOpen && <PhotoUploadPicker settings={settings} onClose={() => setUploadOpen(false)} onUploaded={() => {
             changeFilter({ search: '', favorites: false, albumId: '' })
             void loadAlbums()
             void loadGalleryMetadata(settings, { search: '', favorites: false, albumId: '' }, 0, 1).then(page => setTotalImages(page.total)).catch(() => {})
         }} />}
-        <Modal visible={!!preview} transparent animationType='fade' presentationStyle='overFullScreen' onRequestClose={() => { setPreview(null); setInfoOpen(false); setMoreOpen(false) }}>
+        <Modal visible={selectionMenuOpen} transparent animationType='fade' presentationStyle='overFullScreen' onRequestClose={() => setSelectionMenuOpen(false)}>
+            <View style={{ flex: 1, justifyContent: 'flex-start', alignItems: 'center', paddingTop: headerTop + 46, paddingHorizontal: 22, backgroundColor: 'rgba(0,0,0,0.46)' }}>
+                <Pressable accessibilityRole='button' accessibilityLabel='Close selected image actions' onPress={() => setSelectionMenuOpen(false)} style={StyleSheet.absoluteFill} />
+                <View style={{ width: '100%', maxWidth: 410, maxHeight: '78%', overflow: 'hidden', borderRadius: 26, borderWidth: 1, borderColor: '#444448', backgroundColor: 'rgba(28,28,30,0.97)', paddingHorizontal: 16, paddingVertical: 10 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10 }}>
+                        <Text style={{ color: '#fff', fontSize: 17, fontWeight: '700' }}>Image actions</Text>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Close image actions' onPress={() => setSelectionMenuOpen(false)} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#242426' }}><X size={19} color='#fff' /></Pressable>
+                    </View>
+                    <ScrollView keyboardShouldPersistTaps='handled' contentContainerStyle={{ paddingBottom: 8 }}>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 12, borderTopWidth: 1, borderBottomWidth: 1, borderColor: '#3b3b3f' }}>
+                            <SelectionAction icon={<Clapperboard size={21} color='#fff' />} label='Slideshow' disabled={!selectedFiles.size} onPress={startSlideshow} />
+                            <SelectionAction icon={<Heart size={21} color='#fff' />} label='Favorite' disabled={!selectedFiles.size || selectionBusy} onPress={() => void favoriteSelected()} />
+                            <SelectionAction icon={<Trash2 size={21} color='#ff5965' />} label='Delete' destructive disabled={!selectedFiles.size || selectionBusy} onPress={deleteSelected} />
+                        </View>
+                        <SelectionActionRow icon={<Copy size={20} color='#fff' />} label='Copy links' disabled={!selectedFiles.size} onPress={() => { setSelectionMenuOpen(false); void shareSelected() }} />
+                        <SelectionActionRow icon={<Copy size={20} color='#77777c' />} label='Duplicate' disabled />
+                        <SelectionActionRow icon={<EyeOff size={20} color='#fff' />} label='Hide from this gallery' disabled={!selectedFiles.size} onPress={() => {
+                            setHiddenFileIds(current => new Set([...current, ...selectedFiles]))
+                            closeSelection()
+                        }} />
+                        <View style={{ height: 1, backgroundColor: '#3b3b3f', marginVertical: 7 }} />
+                        <SelectionActionRow icon={<Laptop size={20} color='#fff' />} label='Add to album' disabled={!selectedFiles.size || selectionBusy} onPress={() => { setSelectionMenuOpen(false); setAlbumPickerOpen(true) }} />
+                        <View style={{ height: 1, backgroundColor: '#3b3b3f', marginVertical: 7 }} />
+                        <SelectionActionRow icon={<CalendarClock size={20} color='#77777c' />} label='Adjust date and time' disabled />
+                        <SelectionActionRow icon={<MapPin size={20} color='#77777c' />} label='Adjust position' disabled />
+                    </ScrollView>
+                </View>
+            </View>
+        </Modal>
+        <Modal visible={selectionToolsOpen} transparent animationType='fade' presentationStyle='overFullScreen' onRequestClose={() => setSelectionToolsOpen(false)}>
+            <View style={{ flex: 1, justifyContent: 'flex-start', alignItems: 'center', paddingTop: headerTop + 46, paddingHorizontal: 22, backgroundColor: 'rgba(0,0,0,0.46)' }}>
+                <Pressable accessibilityRole='button' accessibilityLabel='Close sort and display options' onPress={() => setSelectionToolsOpen(false)} style={StyleSheet.absoluteFill} />
+                <View style={{ width: '100%', maxWidth: 410, maxHeight: '82%', overflow: 'hidden', borderRadius: 26, borderWidth: 1, borderColor: '#444448', backgroundColor: 'rgba(28,28,30,0.97)', padding: 16 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <Text style={{ color: '#fff', fontSize: 17, fontWeight: '700' }}>Sort and display</Text>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Close sort and display options' onPress={() => setSelectionToolsOpen(false)} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#242426' }}><X size={19} color='#fff' /></Pressable>
+                    </View>
+                    <ScrollView contentContainerStyle={{ gap: 4, paddingVertical: 10 }}>
+                        <Text style={{ color: '#a1a1a6', fontSize: 13, fontWeight: '600', paddingVertical: 8 }}>Sort</Text>
+                        <SelectionOption label='Date taken' selected={selectionSort === 'taken'} onPress={() => setGallerySort('taken')} />
+                        <SelectionOption label='Recently added' selected={selectionSort === 'added'} onPress={() => setGallerySort('added')} />
+                        <View style={{ height: 1, backgroundColor: '#3b3b3f', marginVertical: 8 }} />
+                        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 6 }}>
+                            {(['filter', 'display'] as const).map(tab => <Pressable key={tab} accessibilityRole='tab' accessibilityState={{ selected: selectionToolsTab === tab }} onPress={() => setSelectionToolsTab(tab)} style={{ paddingHorizontal: 14, paddingVertical: 9, borderRadius: 20, backgroundColor: selectionToolsTab === tab ? '#3a3a3d' : 'transparent', borderWidth: 1, borderColor: '#444448' }}><Text style={{ color: '#fff', fontWeight: '600', textTransform: 'capitalize' }}>{tab}</Text></Pressable>)}
+                        </View>
+                        {selectionToolsTab === 'filter' ? <>
+                            {[
+                                { key: 'all', label: 'All items', supported: true },
+                                { key: 'favorites', label: 'Favorites', supported: true },
+                                { key: 'edited', label: 'Edited', supported: false },
+                                { key: 'images', label: 'Images', supported: true },
+                                { key: 'videos', label: 'Videos', supported: true },
+                                { key: 'screenshots', label: 'Screenshots', supported: true },
+                                { key: 'shared', label: 'Shared with you', supported: false },
+                                { key: 'mac', label: 'From my Mac', supported: false },
+                                { key: 'not-album', label: 'Not in an album', supported: false },
+                            ].map(option => <SelectionOption key={option.key} label={option.label} selected={selectionCategory === option.key} disabled={!option.supported} onPress={() => setSelectionFilter(option.key as typeof selectionCategory)} />)}
+                        </> : <>
+                            <Text style={{ color: '#a1a1a6', fontSize: 13, paddingVertical: 6 }}>Zoom</Text>
+                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                                <SelectionOption label='Zoom in' onPress={() => setColumns(value => Math.max(3, value - 1))} />
+                                <SelectionOption label='Zoom out' onPress={() => setColumns(value => Math.min(30, value + 1))} />
+                            </View>
+                            <Text style={{ color: '#a1a1a6', fontSize: 13, paddingVertical: 6 }}>Show</Text>
+                            <SelectionOption label='Screenshots' selected={showScreenshots} onPress={() => setShowScreenshots(value => !value)} />
+                            <SelectionOption label='Shared with you' disabled />
+                            <SelectionOption label='From my Mac' disabled />
+                        </>}
+                    </ScrollView>
+                </View>
+            </View>
+        </Modal>
+        <Modal visible={albumPickerOpen} transparent animationType='fade' presentationStyle='overFullScreen' onRequestClose={() => setAlbumPickerOpen(false)}>
+            <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.62)' }}>
+                <Pressable accessibilityRole='button' accessibilityLabel='Close album picker' onPress={() => setAlbumPickerOpen(false)} style={StyleSheet.absoluteFill} />
+                <View style={{ maxHeight: '70%', borderRadius: 22, borderWidth: 1, borderColor: '#444448', backgroundColor: 'rgba(28,28,30,0.98)', padding: 16 }}>
+                    <Text style={{ color: '#fff', fontSize: 18, fontWeight: '700', marginBottom: 8 }}>Add to album</Text>
+                    <ScrollView>{albums.length ? albums.map(album => <Pressable key={album.id} accessibilityRole='button' disabled={selectionBusy} onPress={() => void addSelectedToAlbum(album.id)} style={{ minHeight: 48, justifyContent: 'center', borderBottomWidth: 1, borderColor: '#3b3b3f', opacity: selectionBusy ? 0.5 : 1 }}><Text style={{ color: '#fff', fontSize: 15 }}>{album.name}</Text></Pressable>) : <Text style={{ color: '#a1a1a6', paddingVertical: 12 }}>No albums available.</Text>}</ScrollView>
+                </View>
+            </View>
+        </Modal>
+        <Modal visible={!!preview} transparent animationType='fade' presentationStyle='overFullScreen' onRequestClose={() => { setPreview(null); setSlideshowIds([]); setInfoOpen(false); setMoreOpen(false) }}>
             <View style={{ flex: 1, backgroundColor: '#000', paddingHorizontal: 18, paddingTop: safeAreaTopInset(insets.top, Platform.OS) + 8, paddingBottom: insets.bottom + 12 }}>
                 <View style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, zIndex: 2 }}>
-                    <Pressable accessibilityRole='button' accessibilityLabel='Back to gallery' onPress={() => { setPreview(null); setInfoOpen(false); setMoreOpen(false) }} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: '#1c1c1e', borderWidth: 1, borderColor: '#363638' }}><ArrowLeft size={23} color='#fff' /></Pressable>
+                    <Pressable accessibilityRole='button' accessibilityLabel='Back to gallery' onPress={() => { setPreview(null); setSlideshowIds([]); setInfoOpen(false); setMoreOpen(false) }} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: '#1c1c1e', borderWidth: 1, borderColor: '#363638' }}><ArrowLeft size={23} color='#fff' /></Pressable>
                     <View style={{ minWidth: 140, flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 42, borderRadius: 24, backgroundColor: '#1c1c1e', borderWidth: 1, borderColor: '#303033', paddingHorizontal: 10 }}>
                         <Text numberOfLines={1} style={{ color: '#fff', fontSize: 14, fontWeight: '700', textTransform: 'capitalize' }}>{previewDateLabel}</Text>
                         {!!previewTimeLabel && <Text style={{ color: '#d0d0d2', fontSize: 12 }}>{previewTimeLabel}</Text>}

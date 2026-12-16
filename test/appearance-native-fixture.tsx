@@ -20,7 +20,8 @@ function Fixture({ settings, setSettings }: { settings: AppSettings; setSettings
         <Text style={{ color: theme.textMuted }}>Changing Appearance must update this screen too.</Text>
         <PillButton label='Open app settings' onPress={() => setOpen(true)} />
         <SettingsDrawer open={open} settings={settings} onClose={() => setOpen(false)}
-            onSave={next => setSettings(() => next)} onThemeChange={themeMode => setSettings(current => ({ ...current, themeMode }))} />
+            onSave={next => setSettings(() => next)} onThemeChange={themeMode => setSettings(current => ({ ...current, themeMode }))}
+            onOpenAccount={() => {}} onLogout={() => {}} />
     </View>
 }
 

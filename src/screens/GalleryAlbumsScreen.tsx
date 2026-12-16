@@ -241,7 +241,7 @@ export function GalleryPhotoSkeleton() {
             }
         }
     }, [reduceMotion, width])
-    const translateX = galleryShimmerProgress.interpolate({ inputRange: [0, 1], outputRange: [0, -2 * width] })
+    const translateX = galleryShimmerProgress.interpolate({ inputRange: [0, 1], outputRange: [-2 * width, 0] })
     return <View pointerEvents='none' onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{ ...StyleSheet.absoluteFillObject, overflow: 'hidden', backgroundColor: '#191919' }}>
         {width > 0 && <Animated.View style={{ position: 'absolute', top: 0, bottom: 0, width: width * 3, transform: [{ translateX: reduceMotion ? -width : translateX }] }}>
             <LinearGradient colors={['#191919', '#191919', '#1d1d1d', '#262626', '#1d1d1d', '#191919', '#191919']} locations={[0, 0.32, 0.44, 0.5, 0.56, 0.68, 1]} start={{ x: 0.85, y: 0 }} end={{ x: 0.15, y: 1 }} style={{ flex: 1 }} />

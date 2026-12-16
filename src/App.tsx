@@ -553,8 +553,8 @@ export default function App() {
                                 tabBarStyle: {
                                     position: 'absolute',
                                     bottom: Platform.OS === 'ios' ? 26 : 22,
-                                    left: 18,
-                                    right: 18,
+                                    left: 30,
+                                    right: 30,
                                     height: Platform.OS === 'ios' ? 68 : 62,
                                     paddingBottom: Platform.OS === 'ios' ? 7 : 5,
                                     paddingTop: 6,
@@ -571,7 +571,7 @@ export default function App() {
                                 tabBarInactiveTintColor: activePalette.textSoft,
                                 tabBarItemStyle: {
                                     borderRadius: 18,
-                                    marginHorizontal: 2,
+                                    marginHorizontal: 0,
                                     ...(!primaryTabRoutes.includes(route.name) ? { display: 'none' as const } : {}),
                                 },
                                 tabBarIcon: ({ color }) => {

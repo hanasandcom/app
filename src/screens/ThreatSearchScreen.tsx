@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { AppState, Linking, Pressable, Text, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
@@ -7,6 +7,68 @@ import type { AppSettings } from '../types'
 import { changeSavedThreatSearch, loadSavedThreatSearches, searchThreatIntel, savedSearchMutationOutcome, threatAccountKey, ThreatRefreshBudget, type SavedThreatSearch, type ThreatSearchResult } from '../lib/threat-search'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
+
+const SUGGESTED_SEARCHES = ['APT29', 'APT42', 'APT28 · Fancy Bear', 'APT1 · Comment Crew', 'APT41', 'Cozy Bear', 'Fancy Bear', 'Sandworm Team', 'Wizard Spider', 'Lazarus Group']
+const SUGGESTION_GAP = 8
+type SuggestionItem = { label: string; index: number; width: number }
+
+function packSuggestions(labels: string[], widths: Record<string, number>, availableWidth: number) {
+    if (!labels.length || availableWidth <= 0 || labels.some(label => !widths[label])) return []
+    const items: SuggestionItem[] = labels.map((label, index) => ({ label, index, width: widths[label] }))
+    if (items.length > 14) {
+        const rows: SuggestionItem[][] = []
+        for (const item of [...items].sort((a, b) => b.width - a.width || a.index - b.index)) {
+            const row = rows.find(candidate => candidate.reduce((sum, value) => sum + value.width, 0) + SUGGESTION_GAP * candidate.length + item.width <= availableWidth)
+            if (row) row.push(item)
+            else rows.push([item])
+        }
+        return rows.map(row => row.sort((a, b) => a.index - b.index).map(item => item.label))
+    }
+
+    const memo = new Map<number, { rows: SuggestionItem[][]; firstRowWidth: number }>()
+    function solve(mask: number): { rows: SuggestionItem[][]; firstRowWidth: number } {
+        if (!mask) return { rows: [], firstRowWidth: 0 }
+        const cached = memo.get(mask)
+        if (cached) return cached
+        const firstIndex = items.findIndex((_, index) => (mask & (1 << index)) !== 0)
+        const remaining = items.map((item, index) => ({ item, index })).filter(({ index }) => index !== firstIndex && (mask & (1 << index)) !== 0)
+        let best: { rows: SuggestionItem[][]; firstRowWidth: number } | null = null
+        function consider(rowMask: number, rowItems: SuggestionItem[], rowWidth: number) {
+            const tail = solve(mask ^ rowMask)
+            const candidate = { rows: [rowItems, ...tail.rows], firstRowWidth: rowWidth }
+            const candidateCount = candidate.rows.length
+            const bestCount = best?.rows.length ?? Infinity
+            const candidateItemCount = candidate.rows[0].length
+            const bestItemCount = best?.rows[0].length ?? -1
+            const candidateFill = rowWidth
+            const bestFill = best ? best.firstRowWidth : -1
+            const tieBreak = best && rowItems.map(item => item.index).join(',').localeCompare(best.rows[0].map(item => item.index).join(',')) < 0
+            const improvesRows = candidateCount < bestCount
+            const improvesItemCount = candidateCount === bestCount && candidateItemCount > bestItemCount
+            const improvesFill = candidateCount === bestCount && candidateItemCount === bestItemCount && candidateFill > bestFill
+            const improvesTie = candidateCount === bestCount && candidateItemCount === bestItemCount && candidateFill === bestFill && tieBreak
+            if (improvesRows || improvesItemCount || improvesFill || improvesTie) best = candidate
+        }
+        function enumerate(position: number, rowItems: SuggestionItem[], rowWidth: number, rowMask: number) {
+            if (position === remaining.length) {
+                consider(rowMask, rowItems, rowWidth)
+                return
+            }
+            enumerate(position + 1, rowItems, rowWidth, rowMask)
+            const { item, index } = remaining[position]
+            const nextWidth = rowWidth + SUGGESTION_GAP + item.width
+            if (nextWidth <= availableWidth) enumerate(position + 1, [...rowItems, item], nextWidth, rowMask | (1 << index))
+        }
+        const first = items[firstIndex]
+        enumerate(0, [first], first.width, 1 << firstIndex)
+        best ||= { rows: [[first]], firstRowWidth: first.width }
+        memo.set(mask, best)
+        return best
+    }
+
+    const fullMask = (1 << items.length) - 1
+    return solve(fullMask).rows.map(row => row.sort((a, b) => a.index - b.index).map(item => item.label))
+}
 
 export function ThreatSearchScreen({ settings, initialQuery = '' }: { settings: AppSettings; initialQuery?: string }) {
     return <AccountThreatSearch key={`${threatAccountKey(settings)}:${initialQuery}`} settings={settings} initialQuery={initialQuery} />
@@ -23,9 +85,10 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
     const [savedError, setSavedError] = useState('')
     const [savedBusy, setSavedBusy] = useState(false)
     const [savedRevision, setSavedRevision] = useState(0)
-    const [suggestionWidth, setSuggestionWidth] = useState(0)
     const [view, setView] = useState<'activity' | 'sources' | 'techniques' | 'targets'>('activity')
     const [limit, setLimit] = useState(20)
+    const [suggestionAreaWidth, setSuggestionAreaWidth] = useState(0)
+    const [suggestionWidths, setSuggestionWidths] = useState<Record<string, number>>({})
     const lifecycle = useRef(0)
     const active = useRef(focused && foreground)
     active.current = focused && foreground
@@ -110,8 +173,8 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
     const text = { color: theme.textMuted, fontSize: 14, lineHeight: 21 }
     const heading = { color: theme.text, fontSize: 17, fontWeight: '700' as const }
     const row = { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 }
-    const suggestions = ['APT29', 'APT42', 'APT28 · Fancy Bear', 'APT1 · Comment Crew', 'APT41', 'Cozy Bear', 'Fancy Bear', 'Sandworm Team', 'Wizard Spider', 'Lazarus Group']
-    const suggestionRows = packSuggestionRows(suggestions, suggestionWidth)
+    const suggestions = SUGGESTED_SEARCHES
+    const suggestionRows = useMemo(() => packSuggestions(suggestions, suggestionWidths, suggestionAreaWidth), [suggestions, suggestionWidths, suggestionAreaWidth])
     const evidence = (url: string | null) => url ? <PillButton small label='Open source' onPress={() => { void Linking.openURL(url).catch(() => setError('Unable to open this source.')) }} /> : null
     return <Screen title='Threat search' refreshing={savedBusy} onRefresh={() => setSavedRevision(revision => revision + 1)}>
         <GlassCard style={{ gap: 12 }}>
@@ -129,8 +192,22 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
             <View style={row}><PillButton small label={savedBusy ? 'Updating…' : 'Save current search'} disabled={savedBusy || !result || busy || !!settings.impersonationToken || !!settings.impersonatingUserId} onPress={() => void changeSaved(result?.query || query, true)} /></View>
         </GlassCard> : !result && !query.trim() ? <GlassCard style={{ gap: 10 }}>
             <Text style={heading}>Suggested searches</Text>
-            <View onLayout={event => setSuggestionWidth(event.nativeEvent.layout.width)} style={{ gap: 8 }}>
-                {suggestionRows.map((items, index) => <View key={`suggestion-row-${index}`} style={{ flexDirection: 'row', justifyContent: 'center', gap: 8 }}>
+            <View style={{ width: '100%', gap: SUGGESTION_GAP }} onLayout={event => {
+                const width = event.nativeEvent.layout.width
+                setSuggestionAreaWidth(current => Math.abs(current - width) < 0.5 ? current : width)
+            }}>
+                {!suggestionRows.length && <View
+                    pointerEvents='none'
+                    accessibilityElementsHidden
+                    importantForAccessibility='no-hide-descendants'
+                    style={{ position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', flexWrap: 'wrap', opacity: 0 }}
+                >
+                    {suggestions.map(item => <View key={item} collapsable={false} onLayout={event => {
+                        const width = event.nativeEvent.layout.width
+                        setSuggestionWidths(current => Math.abs((current[item] || 0) - width) < 0.5 ? current : { ...current, [item]: width })
+                    }}><PillButton small singleLine label={item} onPress={() => {}} /></View>)}
+                </View>}
+                {suggestionRows.map((items, rowIndex) => <View key={`suggestion-row-${rowIndex}`} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: SUGGESTION_GAP }}>
                     {items.map(item => <PillButton key={item} small singleLine label={item} disabled={busy} onPress={() => void search(item.split(' · ')[0])} />)}
                 </View>)}
             </View>
@@ -160,36 +237,4 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
             </GlassCard>
         </>}
     </Screen>
-}
-
-function packSuggestionRows(labels: string[], availableWidth: number): string[][] {
-    if (!availableWidth) return [labels]
-    const gap = 8
-    const items = labels.map((label, index) => ({ label, index, width: Math.ceil([...label].reduce((sum, char) => sum + (char === ' ' ? 3.7 : char === '·' ? 4 : /[MW]/.test(char) ? 10 : /[ilI1]/.test(char) ? 4 : 7), 0) + 28) + gap }))
-        .sort((a, b) => b.width - a.width || a.index - b.index)
-    const capacity = availableWidth + gap
-    const minRows = Math.max(1, Math.ceil(items.reduce((sum, item) => sum + item.width, 0) / capacity))
-    for (let count = minRows; count <= labels.length; count++) {
-        const bins: { used: number, items: typeof items }[] = Array.from({ length: count }, () => ({ used: 0, items: [] }))
-        const place = (index: number): boolean => {
-            if (index === items.length) return true
-            const item = items[index]!
-            const seen = new Set<number>()
-            for (const bin of bins) {
-                if (seen.has(bin.used)) continue
-                seen.add(bin.used)
-                if (bin.used + item.width > capacity) continue
-                bin.used += item.width
-                bin.items.push(item)
-                if (place(index + 1)) return true
-                bin.items.pop()
-                bin.used -= item.width
-                if (bin.used === 0) break
-            }
-            return false
-        }
-        if (place(0)) return bins.filter(bin => bin.items.length).sort((a, b) => b.used - a.used)
-            .map(bin => bin.items.sort((a, b) => a.index - b.index).map(item => item.label))
-    }
-    return [labels]
 }

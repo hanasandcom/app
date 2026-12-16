@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActivityIndicator, Alert, AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, type TextInput } from 'react-native'
+import { ActivityIndicator, Alert, AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { randomUUID } from 'expo-crypto'
 import { useIsFocused } from '@react-navigation/native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -48,17 +48,12 @@ export function HomeScreen({
     const [portalItems, setPortalItems] = useState<PromptPortalItem[]>([])
     const [portalError, setPortalError] = useState('')
     const [portalUncertain, setPortalUncertain] = useState(false)
-    const [portalRefreshing, setPortalRefreshing] = useState(false)
     const [portalHistory, setPortalHistory] = useState<AiPortalHistoryState>({ scope: '', status: 'loading' })
     const [portalRevision, setPortalRevision] = useState(0)
     const [desktopStatus, setDesktopStatus] = useState<DesktopAgentStatus | null>(null)
     const [, setDesktopIssue] = useState('')
     const [desktopScreenshotUri, setDesktopScreenshotUri] = useState('')
     const [screenPreviewSize, setScreenPreviewSize] = useState({ width: 1, height: 1 })
-    const [remoteKeyboardText, setRemoteKeyboardText] = useState('')
-    const [remoteKeyboardVisible, setRemoteKeyboardVisible] = useState(false)
-    const [remoteBusy, setRemoteBusy] = useState('')
-    const remoteKeyboardInputRef = useRef<TextInput | null>(null)
     const aiMessagesRef = useRef<WorkspaceMessage[]>([])
     const saveAiMessagesRef = useRef(onSaveAiMessages)
     const conversationsRef = useRef<AiConversation[]>([])
@@ -182,10 +177,8 @@ export function HomeScreen({
         }
         setPortalError('')
         setPortalHistory({ scope: portalScope, status: 'loading' })
-        setPortalRefreshing(false)
         if (!canUseChatGpt || !activeConversationId || !persistedConversationIds.current.has(activeConversationId)) return () => controller.abort()
         const refresh = async () => {
-            setPortalRefreshing(true)
             try {
                 const items = await fetchChatGptActivityWithRetry(settings, activeConversationId, controller.signal)
                 if (controller.signal.aborted) return
@@ -200,7 +193,6 @@ export function HomeScreen({
                 }
             } finally {
                 if (!controller.signal.aborted) {
-                    setPortalRefreshing(false)
                     timer = setTimeout(() => void refresh(), portalItemsRef.current.some(item => item.status === 'queued' || item.status === 'running') ? 4000 : 15000)
                 }
             }
@@ -255,7 +247,6 @@ export function HomeScreen({
 
     async function refreshDesktopStatus(explicit = false) {
         setDesktopIssue('')
-        setRemoteBusy('pc')
         try {
             setDesktopStatus(await fetchDesktopAgentStatus(settings))
         } catch (cause) {
@@ -266,14 +257,11 @@ export function HomeScreen({
                     ? 'Desktop agent did not respond. Open Hanasand on your Mac, then try again.'
                     : message)
             }
-        } finally {
-            setRemoteBusy('')
         }
     }
 
     async function runRemoteDesktopCommand(command: string, label: string) {
         setDesktopIssue('')
-        setRemoteBusy('rdp')
         try {
             const status = await runDesktopAgentCommand(settings, command)
             setDesktopStatus(status)
@@ -292,8 +280,6 @@ export function HomeScreen({
         } catch (cause) {
             const message = cause instanceof Error ? cause.message : `${label} failed.`
             setDesktopIssue(message)
-        } finally {
-            setRemoteBusy('')
         }
     }
 
@@ -338,7 +324,6 @@ export function HomeScreen({
         const desktopPrompt = value.trim()
         if (!desktopPrompt) return
         setDesktopIssue('')
-        setRemoteBusy('rdp')
         try {
             const status = await runDesktopAgentCommand(settings, `codex_prompt:${encodeURIComponent(desktopPrompt)}`)
             setDesktopStatus(status)
@@ -359,22 +344,17 @@ export function HomeScreen({
                 ...aiMessagesRef.current,
                 { id: `${Date.now()}-assistant`, role: 'assistant', content: message, createdAt: nextAiMessageTimestamp(aiMessagesRef.current), error: true },
             ])
-        } finally {
-            setRemoteBusy('')
         }
     }
 
     async function refreshDesktopScreenshot() {
         setDesktopIssue('')
-        setRemoteBusy('screen')
         try {
             const screenshot = await fetchDesktopScreenshot(settings)
             setDesktopScreenshotUri(`data:${screenshot.mimeType || 'image/png'};base64,${screenshot.imageBase64}`)
         } catch (cause) {
             const message = cause instanceof Error ? cause.message : 'Mac screen capture failed.'
             setDesktopIssue(message)
-        } finally {
-            setRemoteBusy('')
         }
     }
 
@@ -385,24 +365,6 @@ export function HomeScreen({
         const y = Math.min(Math.max(locationY / height, 0), 1).toFixed(4)
         await runRemoteDesktopCommand(`mac_control_pointer_click_at:${x}:${y}`, 'Preview click')
         await refreshDesktopScreenshot()
-    }
-
-    async function typeRemoteKeyboardText() {
-        const value = remoteKeyboardText.trim()
-        if (!value) {
-            remoteKeyboardInputRef.current?.focus()
-            return
-        }
-        await runRemoteDesktopCommand(`mac_control_type_text:${encodeURIComponent(value)}`, 'Type text')
-        setRemoteKeyboardText('')
-        await refreshDesktopScreenshot()
-    }
-
-    function showRemoteKeyboard() {
-        setRemoteKeyboardVisible(true)
-        setTimeout(() => {
-            remoteKeyboardInputRef.current?.focus()
-        }, 80)
     }
 
     async function submitPrompt() {
@@ -469,138 +431,138 @@ export function HomeScreen({
         <Screen title='Hanasand AI' subtitle='' scroll={false} showWorkspaceControls={!aiUnavailable} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={aiUnavailable ? null : <View style={{ flexDirection: 'row', gap: spacing.xs }}><Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => setHistoryVisible(value => !value)} disabled={busy || workspaceLoading} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={19} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={19} color={theme.text} /></Pressable></View>}>
             <KeyboardAvoidingView style={styles.aiRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
                 {aiUnavailable ? <View style={{ minHeight: 250, marginTop: 65, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: spacing.xl }}><Sparkles size={30} color={theme.textSoft} strokeWidth={1.6} /><Text style={{ color: theme.text, fontSize: 17, fontWeight: '700', textAlign: 'center' }}>Hanasand AI is temporarily unavailable.</Text><Text style={{ color: theme.textMuted, fontSize: 14, lineHeight: 21, textAlign: 'center' }}>Trying again automatically…</Text></View> : <>
-                <InlineNotice message={workspaceError} />
-                {!contextReady && <Text style={styles.emptyChat}>{membershipStatus === 'loading' ? 'Checking AI history access…' : portalHistory.status === 'error' ? 'Conversation history is unavailable. Reopen this page to retry before sending.' : 'Loading complete conversation history…'}</Text>}
-                {workspaceLoading && <Text style={styles.emptyChat}>Loading conversations…</Text>}
-                {historyVisible && <ScrollView style={{ maxHeight: 180 }} contentContainerStyle={{ gap: 6 }}>
-                    {conversations.filter(item => !item.archivedAt).map(item => <PillButton key={item.id} label={item.title} tone={item.id === activeConversationId ? 'accent' : 'default'} disabled={busy || workspaceLoading} onPress={() => selectConversation(item.id)} />)}
-                </ScrollView>}
-                {readOnly && <Text style={styles.emptyChat}>This shared conversation has reviewer access.</Text>}
-                {canUseChatGpt && (selectedAgent === 'chatgpt' || portalItems.length > 0 || !!portalError) && <>
-                    <InlineNotice message={portalError} />
-                </>}
+                    <InlineNotice message={workspaceError} />
+                    {!contextReady && <Text style={styles.emptyChat}>{membershipStatus === 'loading' ? 'Checking AI history access…' : portalHistory.status === 'error' ? 'Conversation history is unavailable. Reopen this page to retry before sending.' : 'Loading complete conversation history…'}</Text>}
+                    {workspaceLoading && <Text style={styles.emptyChat}>Loading conversations…</Text>}
+                    {historyVisible && <ScrollView style={{ maxHeight: 180 }} contentContainerStyle={{ gap: 6 }}>
+                        {conversations.filter(item => !item.archivedAt).map(item => <PillButton key={item.id} label={item.title} tone={item.id === activeConversationId ? 'accent' : 'default'} disabled={busy || workspaceLoading} onPress={() => selectConversation(item.id)} />)}
+                    </ScrollView>}
+                    {readOnly && <Text style={styles.emptyChat}>This shared conversation has reviewer access.</Text>}
+                    {canUseChatGpt && (selectedAgent === 'chatgpt' || portalItems.length > 0 || !!portalError) && <>
+                        <InlineNotice message={portalError} />
+                    </>}
 
-                {!!desktopScreenshotUri && <Pressable
-                    accessibilityRole='button'
-                    accessibilityLabel='Tap Mac screen preview to click the Mac'
-                    onLayout={event => setScreenPreviewSize(event.nativeEvent.layout)}
-                    onPress={event => void clickDesktopPreview(event.nativeEvent.locationX, event.nativeEvent.locationY)}
-                    style={({ pressed }) => [styles.macWindow, pressed && desktopScreenshotUri && styles.pressed]}
-                >
-                    <Image source={{ uri: desktopScreenshotUri }} style={styles.macPreview} resizeMode='contain' />
-                </Pressable>}
-
-                {desktopStatus?.ok && (desktopStatus.screenCaptureAllowed === false || desktopStatus.accessibilityAllowed === false) && (
-                    <Pressable
+                    {!!desktopScreenshotUri && <Pressable
                         accessibilityRole='button'
-                        accessibilityLabel='Open Mac remote-control privacy permissions'
-                        onPress={() => void runRemoteDesktopCommand('mac_control_authorize', 'Authorize Mac')}
-                        style={({ pressed }) => [styles.permissionLine, pressed && styles.pressed]}
+                        accessibilityLabel='Tap Mac screen preview to click the Mac'
+                        onLayout={event => setScreenPreviewSize(event.nativeEvent.layout)}
+                        onPress={event => void clickDesktopPreview(event.nativeEvent.locationX, event.nativeEvent.locationY)}
+                        style={({ pressed }) => [styles.macWindow, pressed && desktopScreenshotUri && styles.pressed]}
                     >
-                        <Text style={styles.permissionText} numberOfLines={1}>
-                            {desktopStatus.screenCaptureAllowed === false && desktopStatus.accessibilityAllowed === false
-                                ? 'Needs Screen Recording + Accessibility'
-                                : desktopStatus.screenCaptureAllowed === false
-                                    ? 'Needs Screen Recording'
-                                    : 'Needs Accessibility'}
-                        </Text>
-                        <Text style={styles.remoteMiniButtonText}>Open</Text>
-                    </Pressable>
-                )}
+                        <Image source={{ uri: desktopScreenshotUri }} style={styles.macPreview} resizeMode='contain' />
+                    </Pressable>}
 
-                <FlatList
-                    key={activeConversationId}
-                    style={styles.chatScroll}
-                    contentContainerStyle={styles.chatContent}
-                    data={latestMessages.slice().reverse()}
-                    inverted
-                    onScroll={event => reportBottomBarScroll?.(event.nativeEvent.contentOffset.y, true)}
-                    scrollEventThrottle={100}
-                    initialNumToRender={18}
-                    maxToRenderPerBatch={12}
-                    windowSize={7}
-                    keyboardShouldPersistTaps='handled'
-                    keyExtractor={message => message.id}
-                    renderItem={({ item: message }) => (
-                        <View
-                            style={[
-                                styles.chatBubble,
-                                message.role === 'user' ? styles.userBubble : styles.assistantBubble,
-                                message.error && styles.errorBubble,
-                            ]}
-                        >
-                            <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
-                            <MarkdownView source={message.content || (message.pending ? 'Thinking...' : '')} fontSize={13} compact />
-                            {message.role === 'assistant' && !!message.durationMs && (
-                                <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
-                            )}
-                            {message.role === 'assistant' && !!message.thoughtSummary && (
-                                <View style={styles.detailBox}>
-                                    <Text style={styles.detailLabel}>Summary</Text>
-                                    <Text style={styles.detailText}>{message.thoughtSummary}</Text>
-                                </View>
-                            )}
-                            {message.role === 'assistant' && !!message.toolUses?.length && (
-                                <View style={styles.detailBox}>
-                                    <Text style={styles.detailLabel}>Tools</Text>
-                                    {message.toolUses.map((tool, index) => (
-                                        <Text key={`${tool.name}-${index}`} style={styles.detailText}>
-                                            {tool.name}{tool.durationMs ? ` · ${formatDuration(tool.durationMs)}` : ''}{tool.summary ? `: ${tool.summary}` : ''}
-                                        </Text>
-                                    ))}
-                                </View>
-                            )}
-                            {message.role === 'assistant' && !!message.fileSummaries?.length && (
-                                <View style={styles.detailBox}>
-                                    <Text style={styles.detailLabel}>Files</Text>
-                                    {message.fileSummaries.map((file, index) => (
-                                        <Text key={`${file.path}-${index}`} style={styles.detailText}>
-                                            {file.path}{typeof file.additions === 'number' || typeof file.deletions === 'number'
-                                                ? ` +${file.additions || 0} -${file.deletions || 0}`
-                                                : ''}{file.summary ? `: ${file.summary}` : ''}
-                                        </Text>
-                                    ))}
-                                </View>
-                            )}
-                        </View>
-                    )}
-                    ListEmptyComponent={<Text style={styles.emptyChat}>Start a conversation or choose a previous chat.</Text>}
-                />
-
-                {(promptFocused || modelMenuOpen) && (canUseChatGpt || selectedAgent === 'chatgpt') && <View style={{ position: 'relative', alignSelf: 'flex-start' }}>
-                    {modelMenuOpen && <View style={{ position: 'absolute', left: 0, bottom: 42, zIndex: 20, minWidth: 160, padding: 5, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
-                        {([['hanasand', 'Hanasand GPT'], ['chatgpt', 'ChatGPT']] as const).map(([agent, label]) => <Pressable key={agent} accessibilityRole='button' accessibilityState={{ selected: selectedAgent === agent, disabled: agent === 'chatgpt' && !canUseChatGpt }} disabled={busy || agent === 'chatgpt' && !canUseChatGpt} onPress={() => { setSelectedAgent(agent); setModelMenuOpen(false) }} style={{ paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, opacity: agent === 'chatgpt' && !canUseChatGpt ? 0.45 : 1 }}><Text style={{ color: selectedAgent === agent ? theme.accent : theme.text, fontWeight: '600' }}>{label}</Text></Pressable>)}
-                    </View>}
-                    <Pressable accessibilityRole='button' accessibilityLabel='Choose AI model' accessibilityState={{ expanded: modelMenuOpen }} disabled={busy} onPress={() => setModelMenuOpen(value => !value)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5 }}>
-                        <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>{selectedAgent === 'chatgpt' ? 'ChatGPT' : 'Hanasand GPT'}</Text><ChevronDown size={14} color={theme.textMuted} />
-                    </Pressable>
-                </View>}
-                <View style={styles.promptShell}>
-                    <Sparkles color={theme.textMuted} size={15} strokeWidth={2.1} />
-                    <VoiceTextInput
-                        value={prompt}
-                        onChangeText={setPrompt}
-                        placeholder={selectedAgent === 'chatgpt' ? 'Ask ChatGPT…' : 'Ask Hanasand GPT…'}
-                        placeholderTextColor={theme.textSoft}
-                        style={styles.promptInput}
-                        returnKeyType='send'
-                        onFocus={() => setPromptFocused(true)}
-                        onBlur={() => { setPromptFocused(false); setModelMenuOpen(false) }}
-                        onSubmitEditing={() => void submitPrompt()}
-                    />
-                    {prompt.trim() ? (
+                    {desktopStatus?.ok && (desktopStatus.screenCaptureAllowed === false || desktopStatus.accessibilityAllowed === false) && (
                         <Pressable
-                            disabled={busy || workspaceLoading || readOnly || contextBlocked}
                             accessibilityRole='button'
-                            accessibilityLabel='Send prompt'
-                            accessibilityState={{ disabled: busy || workspaceLoading || readOnly || contextBlocked }}
-                            onPress={() => void submitPrompt()}
-                            style={({ pressed }) => [styles.promptArrowButton, busy && styles.disabled, pressed && !busy && styles.pressed]}
+                            accessibilityLabel='Open Mac remote-control privacy permissions'
+                            onPress={() => void runRemoteDesktopCommand('mac_control_authorize', 'Authorize Mac')}
+                            style={({ pressed }) => [styles.permissionLine, pressed && styles.pressed]}
                         >
-                            {busy ? <ActivityIndicator color={theme.background} size='small' /> : <ArrowUp color={theme.background} size={14} strokeWidth={2.7} />}
+                            <Text style={styles.permissionText} numberOfLines={1}>
+                                {desktopStatus.screenCaptureAllowed === false && desktopStatus.accessibilityAllowed === false
+                                    ? 'Needs Screen Recording + Accessibility'
+                                    : desktopStatus.screenCaptureAllowed === false
+                                        ? 'Needs Screen Recording'
+                                        : 'Needs Accessibility'}
+                            </Text>
+                            <Text style={styles.remoteMiniButtonText}>Open</Text>
                         </Pressable>
-                    ) : null}
-                </View>
+                    )}
+
+                    <FlatList
+                        key={activeConversationId}
+                        style={styles.chatScroll}
+                        contentContainerStyle={styles.chatContent}
+                        data={latestMessages.slice().reverse()}
+                        inverted
+                        onScroll={event => reportBottomBarScroll?.(event.nativeEvent.contentOffset.y, true)}
+                        scrollEventThrottle={100}
+                        initialNumToRender={18}
+                        maxToRenderPerBatch={12}
+                        windowSize={7}
+                        keyboardShouldPersistTaps='handled'
+                        keyExtractor={message => message.id}
+                        renderItem={({ item: message }) => (
+                            <View
+                                style={[
+                                    styles.chatBubble,
+                                    message.role === 'user' ? styles.userBubble : styles.assistantBubble,
+                                    message.error && styles.errorBubble,
+                                ]}
+                            >
+                                <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
+                                <MarkdownView source={message.content || (message.pending ? 'Thinking...' : '')} fontSize={13} compact />
+                                {message.role === 'assistant' && !!message.durationMs && (
+                                    <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
+                                )}
+                                {message.role === 'assistant' && !!message.thoughtSummary && (
+                                    <View style={styles.detailBox}>
+                                        <Text style={styles.detailLabel}>Summary</Text>
+                                        <Text style={styles.detailText}>{message.thoughtSummary}</Text>
+                                    </View>
+                                )}
+                                {message.role === 'assistant' && !!message.toolUses?.length && (
+                                    <View style={styles.detailBox}>
+                                        <Text style={styles.detailLabel}>Tools</Text>
+                                        {message.toolUses.map((tool, index) => (
+                                            <Text key={`${tool.name}-${index}`} style={styles.detailText}>
+                                                {tool.name}{tool.durationMs ? ` · ${formatDuration(tool.durationMs)}` : ''}{tool.summary ? `: ${tool.summary}` : ''}
+                                            </Text>
+                                        ))}
+                                    </View>
+                                )}
+                                {message.role === 'assistant' && !!message.fileSummaries?.length && (
+                                    <View style={styles.detailBox}>
+                                        <Text style={styles.detailLabel}>Files</Text>
+                                        {message.fileSummaries.map((file, index) => (
+                                            <Text key={`${file.path}-${index}`} style={styles.detailText}>
+                                                {file.path}{typeof file.additions === 'number' || typeof file.deletions === 'number'
+                                                    ? ` +${file.additions || 0} -${file.deletions || 0}`
+                                                    : ''}{file.summary ? `: ${file.summary}` : ''}
+                                            </Text>
+                                        ))}
+                                    </View>
+                                )}
+                            </View>
+                        )}
+                        ListEmptyComponent={<Text style={styles.emptyChat}>Start a conversation or choose a previous chat.</Text>}
+                    />
+
+                    {(promptFocused || modelMenuOpen) && (canUseChatGpt || selectedAgent === 'chatgpt') && <View style={{ position: 'relative', alignSelf: 'flex-start' }}>
+                        {modelMenuOpen && <View style={{ position: 'absolute', left: 0, bottom: 42, zIndex: 20, minWidth: 160, padding: 5, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
+                            {([['hanasand', 'Hanasand GPT'], ['chatgpt', 'ChatGPT']] as const).map(([agent, label]) => <Pressable key={agent} accessibilityRole='button' accessibilityState={{ selected: selectedAgent === agent, disabled: agent === 'chatgpt' && !canUseChatGpt }} disabled={busy || agent === 'chatgpt' && !canUseChatGpt} onPress={() => { setSelectedAgent(agent); setModelMenuOpen(false) }} style={{ paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, opacity: agent === 'chatgpt' && !canUseChatGpt ? 0.45 : 1 }}><Text style={{ color: selectedAgent === agent ? theme.accent : theme.text, fontWeight: '600' }}>{label}</Text></Pressable>)}
+                        </View>}
+                        <Pressable accessibilityRole='button' accessibilityLabel='Choose AI model' accessibilityState={{ expanded: modelMenuOpen }} disabled={busy} onPress={() => setModelMenuOpen(value => !value)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5 }}>
+                            <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>{selectedAgent === 'chatgpt' ? 'ChatGPT' : 'Hanasand GPT'}</Text><ChevronDown size={14} color={theme.textMuted} />
+                        </Pressable>
+                    </View>}
+                    <View style={styles.promptShell}>
+                        <Sparkles color={theme.textMuted} size={15} strokeWidth={2.1} />
+                        <VoiceTextInput
+                            value={prompt}
+                            onChangeText={setPrompt}
+                            placeholder={selectedAgent === 'chatgpt' ? 'Ask ChatGPT…' : 'Ask Hanasand GPT…'}
+                            placeholderTextColor={theme.textSoft}
+                            style={styles.promptInput}
+                            returnKeyType='send'
+                            onFocus={() => setPromptFocused(true)}
+                            onBlur={() => { setPromptFocused(false); setModelMenuOpen(false) }}
+                            onSubmitEditing={() => void submitPrompt()}
+                        />
+                        {prompt.trim() ? (
+                            <Pressable
+                                disabled={busy || workspaceLoading || readOnly || contextBlocked}
+                                accessibilityRole='button'
+                                accessibilityLabel='Send prompt'
+                                accessibilityState={{ disabled: busy || workspaceLoading || readOnly || contextBlocked }}
+                                onPress={() => void submitPrompt()}
+                                style={({ pressed }) => [styles.promptArrowButton, busy && styles.disabled, pressed && !busy && styles.pressed]}
+                            >
+                                {busy ? <ActivityIndicator color={theme.background} size='small' /> : <ArrowUp color={theme.background} size={14} strokeWidth={2.7} />}
+                            </Pressable>
+                        ) : null}
+                    </View>
                 </>}
             </KeyboardAvoidingView>
         </Screen>
@@ -746,7 +708,7 @@ function createStyles(theme: ThemePalette) {
             justifyContent: 'center',
         },
         chatScroll: { flex: 1 },
-        chatContent: { gap: 10, paddingVertical: 6 },
+        chatContent: { flexGrow: 1, justifyContent: 'flex-end', gap: 10, paddingVertical: 6 },
         chatBubble: {
             gap: 4,
             maxWidth: '94%',
