@@ -77,7 +77,7 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, 
                     return `Power request returned HTTP ${receipt.status}. Refresh to observe host state.`
                 })} />)}</VmRow>
                 <PillButton label='Open console' disabled={!canManage || !!w.channel} onPress={() => w.openConsole(g)} />
-                <VmText>Failover entitlement: {vm.failover_premium === true ? 'Included' : vm.failover_premium === false ? 'Not included' : 'Unavailable'} · Enabled: {vm.failover_enabled === null ? 'Unavailable' : vm.failover_enabled ? 'Yes' : 'No'}</VmText>
+                <VmText>Failover: {vm.failover_premium === true ? 'Included' : vm.failover_premium === false ? 'Not included' : 'Unavailable'} · Enabled: {vm.failover_enabled === null ? 'Unavailable' : vm.failover_enabled ? 'Yes' : 'No'}</VmText>
                 <PillButton label={vm.failover_enabled ? 'Disable failover' : 'Enable failover'} disabled={!canManage || vm.failover_enabled === null || !vm.failover_enabled && vm.failover_premium !== true} onPress={() => w.request(g, 'host_features', target, 'Change failover setting?', `Set failover ${vm.failover_enabled ? 'off' : 'on'} for ${target}.`, async (op, grant) => {
                     await services.setFailoverEnabled(settings, grant.vm!, grant.management!, !vm.failover_enabled, op.signal); return 'Failover setting receipt received. Refresh host state.'
                 })} />
