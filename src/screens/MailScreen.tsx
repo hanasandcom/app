@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActionSheetIOS, Alert, BackHandler, Platform, Pressable, StyleSheet, View } from 'react-native'
+import { ActionSheetIOS, Alert, BackHandler, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
-import { ChevronDown, Mail, Paperclip, Search } from 'lucide-react-native'
+import { Archive, ArrowDownToLine, ArrowLeft, ArrowRight, Bell, Check, ChevronDown, CircleHelp, Ellipsis, Flag, Forward, FolderInput, Languages, LockKeyhole, Mail, MailOpen, MoreHorizontal, Paperclip, Printer, Search, ShieldAlert, Smile, Star, Sun, Tag, Trash2, VolumeX, X } from 'lucide-react-native'
 import * as Sharing from 'expo-sharing'
+import * as MediaLibrary from 'expo-media-library'
+import * as Print from 'expo-print'
+import { WebView } from 'react-native-webview'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { AppSettings } from '../types'
-import { addMailFolder, canSendMail, createMailComposer, editMailComposer, hasMailDraftContent, pickMailAttachments, loadMail, loadMailPage, saveMailAttachment, searchMail, sendMail, updateMail, type MailAction, type MailAttachment, type MailDraft, type MailMessage, type MailOverview, type MailScope } from '../lib/mail-api'
-import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
+import { addMailFolder, addMailReminder, canSendMail, completeMailReminder, createMailComposer, editMailComposer, hasMailDraftContent, loadMailReminders, loadMailReactions, pickMailAttachments, loadMail, loadMailPage, saveMailAttachment, searchMail, sendMail, setMailReaction, translateMailMessage, updateMail, type MailAction, type MailAttachment, type MailDraft, type MailMessage, type MailOverview, type MailReactionSummary, type MailReminder, type MailScope } from '../lib/mail-api'
+import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
 import { useRefreshOnReentry } from '../hooks/useRefreshOnReentry'
@@ -47,6 +51,18 @@ const mailExcerpt = (value: string) => value
     .replace(/\s+/g, ' ')
     .trim()
 
+function safeMailHtml(value: string, textColor: string, autoFit: boolean) {
+    const body = value
+        .replace(/<(script|iframe|object|embed|form|input|button|video|audio)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+        .replace(/<(script|iframe|object|embed|form|input|button|video|audio)\b[^>]*\/?\s*>/gi, '')
+        .replace(/<img\b[^>]*>/gi, '')
+        .replace(/<link\b[^>]*>/gi, '')
+        .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+        .replace(/(href|src|action)\s*=\s*(["'])\s*(?:javascript|data|file):[\s\S]*?\2/gi, '')
+        .replace(/url\s*\([^)]*\)|@import[^;]+;?/gi, 'none')
+    return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=2"><style>html,body{margin:0;padding:0;background:transparent;color:${textColor};font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:${autoFit ? '15px' : '16px'};line-height:1.5;overflow-wrap:anywhere}img{display:none}a{color:inherit;text-decoration:underline}</style></head><body>${body}</body></html>`
+}
+
 function formatMailDate(value: string) {
     const date = new Date(value)
     if (Number.isNaN(date.getTime())) return ''
@@ -70,7 +86,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const [messages, setMessages] = useState<MailMessage[]>(initialSnapshot?.messages || [])
     const [cursor, setCursor] = useState<string | null>(initialSnapshot?.cursor || null)
     const [selectedMessage, setSelectedMessage] = useState<MailMessage | null>(null)
-    const [view, setView] = useState<'list' | 'message' | 'compose'>('list')
+    const [view, setView] = useState<'list' | 'message' | 'compose' | 'reminders'>('list')
     const [loading, setLoading] = useState(!initialSnapshot)
     const [busy, setBusy] = useState(false)
     const [pullRefreshing, setPullRefreshing] = useState(false)
@@ -82,6 +98,22 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const [showAccounts, setShowAccounts] = useState(false)
     const [showFolders, setShowFolders] = useState(false)
     const [moving, setMoving] = useState(false)
+    const [moreOpen, setMoreOpen] = useState(false)
+    const [senderDetailsOpen, setSenderDetailsOpen] = useState(false)
+    const [translationOpen, setTranslationOpen] = useState(true)
+    const [attachmentsCollapsed, setAttachmentsCollapsed] = useState(false)
+    const [attachmentSelection, setAttachmentSelection] = useState<string[]>([])
+    const [selectingAttachments, setSelectingAttachments] = useState(false)
+    const [quickReactionsOpen, setQuickReactionsOpen] = useState(false)
+    const [lightMessage, setLightMessage] = useState(false)
+    const [autoFit, setAutoFit] = useState(true)
+    const [translatedBody, setTranslatedBody] = useState('')
+    const [translationLoading, setTranslationLoading] = useState(false)
+    const [labelPanelOpen, setLabelPanelOpen] = useState(false)
+    const [labelName, setLabelName] = useState('')
+    const [senderMoreOpen, setSenderMoreOpen] = useState(false)
+    const [reminders, setReminders] = useState<MailReminder[]>([])
+    const [reactions, setReactions] = useState<MailReactionSummary>({ counts: {}, mine: [] })
     const [composer, setComposer] = useState(() => createMailComposer(''))
     const { draft, idempotencyKey: draftKey } = composer
     const [preparingAttachments, setPreparingAttachments] = useState(false)
@@ -99,6 +131,10 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         setLoading(!cached)
         setError('')
         setSelectedMessage(null)
+        setTranslatedBody('')
+        setMoreOpen(false)
+        setAttachmentSelection([])
+        setSelectingAttachments(false)
         setView('list')
         setComposer(createMailComposer(''))
         setQuery('')
@@ -136,6 +172,15 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         setLoading(false)
         setView('list')
         setSelectedMessage(null)
+    }
+
+    async function openReminders() {
+        if (!overview || busyRef.current) return
+        setView('reminders')
+        setLoading(true)
+        try { setReminders(await loadMailReminders(settings, overview.mailboxUser)) }
+        catch (cause) { Alert.alert('Unable to load reminders', errorMessage(cause)) }
+        finally { setLoading(false) }
     }
 
     async function refresh(after?: string, pull = false) {
@@ -225,11 +270,26 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         setError('')
         setSelectedMessage(null)
         setView('message')
+        setSenderDetailsOpen(false)
+        setTranslationOpen(true)
+        setTranslatedBody('')
+        setMoreOpen(false)
         try {
             const result = await loadMail(settings, currentScope(), message.id)
             if (requestId !== sequence.current) return
             if (!result.selectedMessage) throw new Error('This message is no longer available.')
             setSelectedMessage(result.selectedMessage)
+            setReactions({ counts: {}, mine: [] })
+            void loadMailReactions(settings, overview?.mailboxUser || mailboxUser, message.id)
+                .then(value => { if (requestId === sequence.current) setReactions(value) })
+                .catch(() => {})
+            const sender = result.selectedMessage.from[0]?.email.toLowerCase()
+            let neverTranslate: string[] = []
+            try {
+                const stored = JSON.parse(await AsyncStorage.getItem(`hanasand-mail-never-translate:${settings.userId}`) || '[]')
+                if (Array.isArray(stored)) neverTranslate = stored.filter((item): item is string => typeof item === 'string')
+            } catch { /* The translation prompt can still be used if its preferences are unavailable. */ }
+            setTranslationOpen(!sender || !neverTranslate.includes(sender))
             if (!result.selectedMessage.isRead) {
                 await updateMail(settings, mailboxUser, message.id, 'read')
                 if (requestId !== sequence.current) return
@@ -243,16 +303,18 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         }
     }
 
-    async function action(type: MailAction, targetMailboxId?: string) {
+    async function action(type: MailAction, targetMailboxId?: string, options: { labelName?: string; snoozedUntil?: string } = {}) {
         if (busyRef.current || !selectedMessage || !overview) return
         busyRef.current = true
         setBusy(true)
         try {
-            await updateMail(settings, overview.mailboxUser, selectedMessage.id, type, targetMailboxId)
-            if (['read', 'unread', 'flag', 'unflag'].includes(type)) {
+            await updateMail(settings, overview.mailboxUser, selectedMessage.id, type, targetMailboxId, options)
+            if (['read', 'unread', 'flag', 'unflag', 'unimportant', 'label', 'report-illegal'].includes(type)) {
                 const next = { ...selectedMessage, isRead: type === 'read' ? true : type === 'unread' ? false : selectedMessage.isRead, isFlagged: type === 'flag' ? true : type === 'unflag' ? false : selectedMessage.isFlagged }
                 setSelectedMessage(next)
                 setMessages(previous => previous.map(item => item.id === next.id ? next : item))
+                if (type === 'report-illegal') Alert.alert('Report submitted')
+                if (type === 'label') { setLabelName(''); setLabelPanelOpen(false) }
             } else {
                 setSelectedMessage(null)
                 setView('list')
@@ -368,6 +430,110 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         } catch (cause) { Alert.alert('Unable to open attachment', errorMessage(cause)) } finally { busyRef.current = false; setBusy(false) }
     }
 
+    async function saveAttachments(items: MailAttachment[]) {
+        if (busyRef.current || !overview || !items.length) return
+        const photos = items.filter(item => item.type.startsWith('image/'))
+        if (!photos.length) {
+            Alert.alert('No images to save', 'Only image attachments can be saved to Photos.')
+            return
+        }
+        busyRef.current = true
+        setBusy(true)
+        try {
+            const permission = await MediaLibrary.requestPermissionsAsync(true)
+            if (!permission.granted) throw new Error('Allow photo access to save attachments to Photos.')
+            for (const item of photos) {
+                const uri = await saveMailAttachment(settings, overview.mailboxUser, item)
+                await MediaLibrary.saveToLibraryAsync(uri)
+            }
+            Alert.alert('Saved to Photos', `${photos.length} ${photos.length === 1 ? 'image' : 'images'} saved.`)
+        } catch (cause) { Alert.alert('Unable to save attachments', errorMessage(cause)) } finally { busyRef.current = false; setBusy(false) }
+    }
+
+    async function printMessage() {
+        if (!selectedMessage) return
+        const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character => {
+            if (character === '&') return '&amp;'
+            if (character === '<') return '&lt;'
+            if (character === '>') return '&gt;'
+            if (character === '"') return '&quot;'
+            return '&#39;'
+        })
+        const body = selectedMessage.textBody || selectedMessage.preview || ''
+        await Print.printAsync({ html: `<html><body style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:24px"><h1>${escapeHtml(selectedMessage.subject || '(No subject)')}</h1><p>${escapeHtml(recipients(selectedMessage.from))}<br>${escapeHtml(selectedMessage.receivedAt)}</p><hr><pre style="white-space:pre-wrap;font:inherit">${escapeHtml(body)}</pre></body></html>` })
+    }
+
+    async function translateMessage() {
+        if (!selectedMessage || !overview || translationLoading) return
+        setTranslationLoading(true)
+        try { setTranslatedBody(await translateMailMessage(settings, overview.mailboxUser, selectedMessage.id, settings.language)) }
+        catch (cause) { Alert.alert('Unable to translate message', errorMessage(cause)) }
+        finally { setTranslationLoading(false) }
+    }
+
+    async function toggleReaction(emoji: string) {
+        if (!selectedMessage || !overview || busyRef.current) return
+        const active = !reactions.mine.includes(emoji)
+        busyRef.current = true
+        setBusy(true)
+        try {
+            await setMailReaction(settings, overview.mailboxUser, selectedMessage.id, emoji, active)
+            setReactions(await loadMailReactions(settings, overview.mailboxUser, selectedMessage.id))
+        } catch (cause) { Alert.alert('Unable to save reaction', errorMessage(cause)) }
+        finally { busyRef.current = false; setBusy(false) }
+    }
+
+    function snoozeMessage() {
+        if (!selectedFolder?.id) return
+        const laterToday = new Date(Date.now() + 3 * 60 * 60 * 1000)
+        const tomorrow = new Date()
+        tomorrow.setDate(tomorrow.getDate() + 1)
+        tomorrow.setHours(9, 0, 0, 0)
+        const nextWeek = new Date(tomorrow.getTime() + 6 * 24 * 60 * 60 * 1000)
+        Alert.alert('Snooze until', undefined, [
+            { text: 'Later today', onPress: () => void action('snooze', selectedFolder.id, { snoozedUntil: laterToday.toISOString() }) },
+            { text: 'Tomorrow', onPress: () => void action('snooze', selectedFolder.id, { snoozedUntil: tomorrow.toISOString() }) },
+            { text: 'Next week', onPress: () => void action('snooze', selectedFolder.id, { snoozedUntil: nextWeek.toISOString() }) },
+            { text: 'Cancel', style: 'cancel' },
+        ])
+    }
+
+    function moreAction(label: string) {
+        setMoreOpen(false)
+        if (label === 'Move to') { setMoving(true); return }
+        if (label === 'Label') { setLabelPanelOpen(true); return }
+        if (label === 'Snooze') { snoozeMessage(); return }
+        if (label === 'Mark as unimportant') { void action('unimportant'); return }
+        if (label === 'Ignore') { void action('ignore'); return }
+        if (label === 'Report illegal content') {
+            Alert.alert('Report illegal content?', 'The message will be sent for review.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Report', style: 'destructive', onPress: () => void action('report-illegal') }])
+            return
+        }
+        if (label === 'Report spam') { void action('junk'); return }
+        if (label === 'Print') { void printMessage().catch(cause => Alert.alert('Unable to print message', errorMessage(cause))); return }
+        if (label === 'View in light theme' || label === 'View in dark theme') { setLightMessage(value => !value); return }
+        if (label === 'Undo auto-fit' || label === 'Auto-fit') { setAutoFit(value => !value); return }
+        if (label === 'Add to reminders') {
+            if (!selectedMessage || !overview || busyRef.current) return
+            busyRef.current = true; setBusy(true)
+            void addMailReminder(settings, overview.mailboxUser, selectedMessage.id)
+                .then(() => { Alert.alert('Added to reminders'); setMoreOpen(false) })
+                .catch(cause => Alert.alert('Unable to add reminder', errorMessage(cause)))
+                .finally(() => { busyRef.current = false; setBusy(false) })
+        }
+    }
+
+    async function neverTranslateSender() {
+        const sender = selectedMessage?.from[0]?.email.toLowerCase()
+        setTranslationOpen(false)
+        if (!sender) return
+        try {
+            const key = `hanasand-mail-never-translate:${settings.userId}`
+            const existing = JSON.parse(await AsyncStorage.getItem(key) || '[]') as string[]
+            if (!existing.includes(sender)) await AsyncStorage.setItem(key, JSON.stringify([...existing, sender]))
+        } catch { /* Keep the current message dismissed if local storage is unavailable. */ }
+    }
+
     function selectAccount(mailboxUser: string) {
         ++sequence.current
         const nextScope = { mailboxUser }
@@ -391,7 +557,13 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const field = (name: keyof Omit<MailDraft, 'mailboxUser' | 'attachments'>, placeholder: string, multiline = false) => <VoiceTextInput accessibilityLabel={placeholder} value={draft[name]} onChangeText={value => { setComposer(current => editMailComposer(current, { [name]: value })) }} editable={!busy} placeholder={placeholder} placeholderTextColor={theme.textSoft} autoCapitalize={['to', 'cc', 'bcc'].includes(name) ? 'none' : 'sentences'} autoCorrect={!['to', 'cc', 'bcc'].includes(name)} multiline={multiline} style={[styles.input, multiline && { minHeight: 240, paddingTop: 14, textAlignVertical: 'top' }]} />
 
     return (
-        <Screen key={view} appearance='quiet' compactHeader={view === 'list'} contentStyle={view === 'list' ? { gap: spacing.sm } : undefined} title={view === 'compose' ? 'New message' : view === 'message' ? 'Message' : (selectedFolder?.name || 'Inbox')} subtitle={view === 'list' ? overview?.mailboxAddress : undefined} left={view !== 'list' ? <PillButton label='Back' small onPress={closeView} disabled={busy} /> : undefined} right={view === 'list' ? <View style={styles.headerActions}>
+        <Screen key={view} appearance='quiet' compactHeader={view === 'list' || view === 'reminders'} contentStyle={view === 'list' || view === 'reminders' ? { gap: spacing.sm } : view === 'message' ? { gap: spacing.sm, paddingBottom: spacing.xl } : undefined} title={view === 'compose' ? 'New message' : view === 'message' ? '' : view === 'reminders' ? 'Reminders' : (selectedFolder?.name || 'Inbox')} subtitle={view === 'list' ? overview?.mailboxAddress : undefined} left={view === 'message' || view === 'reminders' ? <Pressable accessibilityRole='button' accessibilityLabel='Back' onPress={closeView} disabled={busy} style={styles.readerBack}><ArrowLeft color={theme.text} size={22} /></Pressable> : view === 'compose' ? <PillButton label='Back' small onPress={closeView} disabled={busy} /> : undefined} right={view === 'message' && selectedMessage ? <View style={styles.readerToolbar}>
+            <Pressable accessibilityRole='button' accessibilityLabel='Archive' onPress={() => void action('archive')} disabled={busy} style={styles.readerToolbarButton}><Archive color={theme.text} size={19} /></Pressable>
+            <Pressable accessibilityRole='button' accessibilityLabel='Delete' onPress={() => void action('trash')} disabled={busy} style={styles.readerToolbarButton}><Trash2 color={theme.text} size={19} /></Pressable>
+            <Pressable accessibilityRole='button' accessibilityLabel={selectedMessage.isRead ? 'Mark unread' : 'Mark read'} onPress={() => void action(selectedMessage.isRead ? 'unread' : 'read')} disabled={busy} style={styles.readerToolbarButton}>{selectedMessage.isRead ? <MailOpen color={theme.text} size={19} /> : <Mail color={theme.text} size={19} />}</Pressable>
+            <Pressable accessibilityRole='button' accessibilityLabel='More message actions' accessibilityState={{ expanded: moreOpen }} onPress={() => setMoreOpen(value => !value)} disabled={busy} style={styles.readerToolbarButton}><MoreHorizontal color={theme.text} size={21} /></Pressable>
+        </View> : view === 'list' ? <View style={styles.headerActions}>
+            <Pressable accessibilityRole='button' accessibilityLabel='Open reminders' onPress={() => void openReminders()} disabled={!overview || busy} style={styles.headerIconButton}><Bell color={theme.text} size={18} /></Pressable>
             <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close mail search' : 'Search mail'} onPress={() => {
                 if (searchOpen) { setQuery(''); applySearch('') }
                 setSearchOpen(value => !value)
@@ -413,6 +585,15 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                     <PillButton label={preparingAttachments ? 'Reading files…' : busy ? 'Sending…' : 'Send'} tone='accent' disabled={busy || !canSendMail(draft)} onPress={() => void submit()} />
                 </View>
             </GlassCard>}
+            {view === 'reminders' && <View style={styles.reminderList}>
+                {!reminders.length && <GlassCard><Text style={styles.muted}>{loading ? 'Loading reminders…' : 'No reminders yet.'}</Text></GlassCard>}
+                {reminders.map(reminder => <GlassCard key={reminder.id} style={styles.reminderCard}>
+                    <View style={{ flex: 1, gap: 4 }}><Text style={styles.subject}>{reminder.subject || '(No subject)'}</Text><Text style={styles.muted}>{reminder.sender}</Text><Text style={styles.caption}>{formatMailDate(reminder.createdAt)}</Text></View>
+                    <Pressable accessibilityRole='button' accessibilityLabel='Complete reminder' onPress={() => {
+                        void completeMailReminder(settings, reminder.id).then(() => setReminders(rows => rows.filter(row => row.id !== reminder.id))).catch(cause => Alert.alert('Unable to complete reminder', errorMessage(cause)))
+                    }} style={styles.completeReminder}><Check color={theme.textMuted} size={18} /></Pressable>
+                </GlassCard>)}
+            </View>}
             {view === 'list' && <>
                 <View style={styles.mailControls}>
                     {searchOpen && <View style={styles.searchField}>
@@ -473,26 +654,80 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
             </>}
             {view === 'message' && !selectedMessage && <GlassCard><Text style={styles.muted}>{loading ? 'Loading message…' : 'Message unavailable.'}</Text></GlassCard>}
             {view === 'message' && selectedMessage && <>
-                <GlassCard>
-                    <SectionTitle eyebrow='Message' title={selectedMessage.subject || '(No subject)'} body={recipients(selectedMessage.from)} />
-                    <Text selectable style={styles.caption}>To: {recipients(selectedMessage.to)}{selectedMessage.cc.length ? `\nCc: ${recipients(selectedMessage.cc)}` : ''}{`\n${selectedMessage.receivedAt}`}</Text>
-                    <View style={styles.row}>
-                        <PillButton label='Reply' small disabled={busy || !overview?.canSend} onPress={() => compose('reply')} />
-                        <PillButton label='Reply all' small disabled={busy || !overview?.canSend} onPress={() => compose('replyAll')} />
-                        <PillButton label='Forward' small disabled={busy || !overview?.canSend} onPress={() => compose('forward')} />
+                {moreOpen && <GlassCard style={styles.moreActionsCard}>
+                    {([
+                        ['Move to', FolderInput], ['Label', Tag], ['Mark as unimportant', Flag], ['Snooze', Bell], ['Add to reminders', CircleHelp],
+                        ['Ignore', VolumeX], [lightMessage ? 'View in dark theme' : 'View in light theme', Sun], ['Print', Printer], [autoFit ? 'Undo auto-fit' : 'Auto-fit', Languages],
+                        ['Report spam', ShieldAlert], ['Report illegal content', ShieldAlert],
+                    ] as const).map(([label, Icon], index) => <Pressable key={label} accessibilityRole='button' onPress={() => moreAction(label)} style={[styles.readerMenuRow, index === 5 || index === 9 ? styles.readerMenuDivider : undefined]}>
+                        <Icon color={label.startsWith('Report') ? theme.danger : theme.textMuted} size={19} /><Text style={[styles.readerMenuLabel, label.startsWith('Report') && { color: theme.danger }]}>{label}</Text>
+                    </Pressable>)}
+                </GlassCard>}
+                <View style={styles.subjectBlock}>
+                    <View style={styles.subjectHeader}><Text selectable style={styles.readerSubject}>{selectedMessage.subject || '(No subject)'}</Text><Pressable accessibilityRole='button' accessibilityLabel={selectedMessage.isFlagged ? 'Remove favorite' : 'Add favorite'} onPress={() => void toggleFlag(selectedMessage)} style={styles.favoriteButton}><Star color={selectedMessage.isFlagged ? theme.accent : theme.textMuted} fill={selectedMessage.isFlagged ? theme.accent : 'transparent'} size={23} /></Pressable></View>
+                    {!!selectedFolder?.name && <Text style={styles.folderChip}>{selectedFolder.name}</Text>}
+                </View>
+                <GlassCard style={styles.messageOuterCard}>
+                    <View style={styles.senderHeader}>
+                        <View style={styles.avatar}><Text style={styles.avatarText}>{senderInitial(selectedMessage)}</Text></View>
+                        <View style={styles.senderMeta}><Text numberOfLines={1} style={styles.senderHeadline}>{senderName(selectedMessage)}</Text><Text style={styles.caption}>{formatMailDate(selectedMessage.receivedAt)}</Text></View>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' onPress={() => setQuickReactionsOpen(value => !value)} style={styles.smallIconButton}><Smile color={theme.textMuted} size={19} /></Pressable>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Forward' onPress={() => compose('forward')} disabled={busy || !overview?.canSend} style={styles.smallIconButton}><Forward color={theme.textMuted} size={19} /></Pressable>
+                        <Pressable accessibilityRole='button' accessibilityLabel='More sender actions' onPress={() => setSenderMoreOpen(value => !value)} style={styles.smallIconButton}><Ellipsis color={theme.textMuted} size={19} /></Pressable>
                     </View>
-                    <Text selectable style={{ color: theme.text, lineHeight: 23, marginTop: spacing.md }}>{selectedMessage.textBody || selectedMessage.preview || 'No plain text content.'}</Text>
-                    {selectedMessage.attachments.map(item => <View key={item.blobId} style={styles.message}><Text style={{ color: theme.text }}>{item.name} · {Math.ceil(item.size / 1024)} KB</Text><PillButton label='Open / Save attachment' small disabled={busy} onPress={() => void attachment(item)} /></View>)}
+                    {senderMoreOpen && <View style={styles.senderMenu}>{([
+                        ['Reply', ArrowLeft, () => { setSenderMoreOpen(false); compose('reply') }],
+                        ['Forward', Forward, () => { setSenderMoreOpen(false); compose('forward') }],
+                        ['Print', Printer, () => { setSenderMoreOpen(false); void printMessage().catch(cause => Alert.alert('Unable to print message', errorMessage(cause))) }],
+                        ['Block sender', VolumeX, () => { setSenderMoreOpen(false); void action('ignore') }],
+                        ['Report spam', ShieldAlert, () => { setSenderMoreOpen(false); void action('junk') }],
+                    ] as Array<[string, typeof ArrowLeft, () => void]>).map(([label, Icon, onPress]) => <Pressable key={label} accessibilityRole='button' onPress={onPress} style={styles.senderMenuOption}><Icon color={theme.textMuted} size={17} /><Text style={styles.readerMenuLabel}>{label}</Text></Pressable>)}</View>}
+                    <Pressable accessibilityRole='button' accessibilityState={{ expanded: senderDetailsOpen }} onPress={() => setSenderDetailsOpen(value => !value)} style={styles.recipientsToggle}>
+                        <Text numberOfLines={1} style={styles.caption}>To {recipients(selectedMessage.to)}{selectedMessage.cc.length ? `, Cc ${recipients(selectedMessage.cc)}` : ''}</Text><ChevronDown color={theme.textSoft} size={16} style={senderDetailsOpen ? { transform: [{ rotate: '180deg' }] } : undefined} />
+                    </Pressable>
+                    {senderDetailsOpen && <View style={styles.senderDetails}>
+                        {[['From', recipients(selectedMessage.from)], ['Reply to', selectedMessage.replyTo.length ? recipients(selectedMessage.replyTo) : recipients(selectedMessage.from)], ['To', recipients(selectedMessage.to)], ...(selectedMessage.cc.length ? [['Cc', recipients(selectedMessage.cc)]] : []), ['Date', new Date(selectedMessage.receivedAt).toLocaleString()]].map(([label, value]) => <View key={label} style={styles.detailRow}><Text style={styles.detailLabel}>{label}</Text><Text selectable style={styles.detailValue}>{value}</Text></View>)}
+                        <View style={styles.encryptionRow}><LockKeyhole color={selectedMessage.transportSecurity.status === 'encrypted' ? theme.success : theme.textMuted} size={17} /><View style={{ flex: 1 }}><Text style={styles.detailValue}>{selectedMessage.transportSecurity.status === 'encrypted' ? [selectedMessage.transportSecurity.protocol || 'TLS', selectedMessage.transportSecurity.cipher].filter(Boolean).join(' · ') : 'Transport encryption details not reported'}</Text><Pressable accessibilityRole='link' onPress={() => void Linking.openURL('https://hanasand.com/help/email-encryption')}><Text style={styles.helpLink}>Find out more</Text></Pressable></View></View>
+                    </View>}
+                    {quickReactionsOpen && <View style={styles.reactionRow}>{['👍', '❤️', '😂', '😮', '🙏'].map(emoji => <Pressable key={emoji} accessibilityRole='button' accessibilityLabel={`React ${emoji}`} accessibilityState={{ selected: reactions.mine.includes(emoji) }} onPress={() => void toggleReaction(emoji)} style={[styles.reactionButton, reactions.mine.includes(emoji) && styles.reactionSelected]}><Text style={styles.reactionEmoji}>{emoji}</Text>{!!reactions.counts[emoji] && <Text style={styles.reactionCount}>{reactions.counts[emoji]}</Text>}</Pressable>)}</View>}
+                    {translationOpen && <View style={styles.translationCard}><Languages color={theme.textMuted} size={18} /><Pressable accessibilityRole='button' disabled={translationLoading} onPress={() => void translateMessage()} style={{ flex: 1 }}><Text style={styles.translationLabel}>{translationLoading ? 'Translating…' : translatedBody ? 'Translated' : `Translate to ${settings.language === 'nb' ? 'Norwegian' : settings.language === 'es' ? 'Spanish' : 'English'}`}</Text></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Never translate this message' onPress={() => void neverTranslateSender()}><Text style={styles.translationNever}>Never</Text></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Close translation prompt' onPress={() => setTranslationOpen(false)} style={styles.closeTranslation}><X color={theme.textMuted} size={19} /></Pressable></View>}
+                    <View style={[styles.bodyCard, lightMessage && styles.lightBodyCard]}>
+                        {selectedMessage.htmlBody ? <WebView
+                            source={{ html: safeMailHtml(selectedMessage.htmlBody, lightMessage ? '#171719' : theme.text, autoFit) }}
+                            originWhitelist={['about:blank']}
+                            javaScriptEnabled={false}
+                            domStorageEnabled={false}
+                            allowFileAccess={false}
+                            allowUniversalAccessFromFileURLs={false}
+                            mixedContentMode='never'
+                            setSupportMultipleWindows={false}
+                            onShouldStartLoadWithRequest={request => request.url === 'about:blank'}
+                            scrollEnabled={false}
+                            style={{ height: Math.min(920, Math.max(280, Math.ceil(selectedMessage.htmlBody.length / 42) * 23)), backgroundColor: 'transparent' }}
+                        /> : <Text selectable style={[styles.bodyText, lightMessage && styles.lightBodyText, autoFit && selectedMessage.textBody.length > 3000 && { fontSize: 14, lineHeight: 21 }]}>{selectedMessage.textBody || selectedMessage.preview || 'No plain text content.'}</Text>}
+                    </View>
+                    {!!translatedBody && <View style={styles.bodyCard}><Text selectable style={styles.bodyText}>{translatedBody}</Text></View>}
                 </GlassCard>
-                <GlassCard><View style={styles.row}>
-                    <PillButton label={selectedMessage.isRead ? 'Mark unread' : 'Mark read'} small disabled={busy} onPress={() => void action(selectedMessage.isRead ? 'unread' : 'read')} />
-                    <PillButton label={selectedMessage.isFlagged ? 'Unflag' : 'Flag'} small disabled={busy} onPress={() => void action(selectedMessage.isFlagged ? 'unflag' : 'flag')} />
-                    <PillButton label='Archive' small disabled={busy} onPress={() => void action('archive')} />
-                    <PillButton label={selectedFolder?.role === 'junk' ? 'Not junk' : 'Junk'} small disabled={busy} onPress={() => void action(selectedFolder?.role === 'junk' ? 'ham' : 'junk')} />
-                    {selectedFolder?.role === 'trash' && <PillButton label='Restore' small disabled={busy} onPress={() => void action('restore')} />}
-                    <PillButton label='Move…' small disabled={busy} onPress={() => setMoving(value => !value)} />
-                    <PillButton label='Trash' small tone='danger' disabled={busy} onPress={() => Alert.alert('Move message to Trash?', selectedMessage.subject || '(No subject)', [{ text: 'Cancel', style: 'cancel' }, { text: 'Move to Trash', style: 'destructive', onPress: () => void action('trash') }])} />
-                </View>{moving && <View style={styles.stack}>{overview?.mailboxes.filter(box => box.id !== overview.selectedMailboxId).map(box => <PillButton label={box.name} small key={box.id} disabled={busy} onPress={() => void action('move', box.id)} />)}</View>}</GlassCard>
+                {labelPanelOpen && <GlassCard><View style={styles.moveHeader}><Text style={styles.moveTitle}>Label</Text><Pressable accessibilityRole='button' onPress={() => setLabelPanelOpen(false)}><X color={theme.textMuted} size={19} /></Pressable></View><View style={styles.labelForm}><VoiceTextInput accessibilityLabel='Label name' value={labelName} onChangeText={setLabelName} placeholder='Label name' placeholderTextColor={theme.textSoft} style={[styles.input, { flex: 1 }]} /><PillButton label='Add' small disabled={!labelName.trim() || busy} onPress={() => void action('label', undefined, { labelName: labelName.trim() })} /></View></GlassCard>}
+                {!!selectedMessage.attachments.length && <View style={styles.attachmentsSection}>
+                    <View style={styles.attachmentControls}>
+                        <Pressable accessibilityRole='button' onPress={() => void saveAttachments(selectingAttachments ? selectedMessage.attachments.filter(item => attachmentSelection.includes(item.blobId)) : selectedMessage.attachments)} disabled={busy || selectingAttachments && !attachmentSelection.length} style={styles.attachmentControl}><ArrowDownToLine color={theme.textMuted} size={16} /><Text style={styles.attachmentControlLabel}>Save</Text></Pressable>
+                        <Pressable accessibilityRole='button' onPress={() => { setSelectingAttachments(value => !value); setAttachmentSelection([]) }} style={styles.attachmentControl}><Text style={styles.attachmentControlLabel}>{selectingAttachments ? 'Done' : 'Select'}</Text></Pressable>
+                        <Pressable accessibilityRole='button' accessibilityLabel={attachmentsCollapsed ? 'Show attachments' : 'Hide attachments'} onPress={() => setAttachmentsCollapsed(value => !value)} style={styles.collapseAttachments}><ChevronDown color={theme.textMuted} size={18} style={attachmentsCollapsed ? { transform: [{ rotate: '180deg' }] } : undefined} /></Pressable>
+                    </View>
+                    {!attachmentsCollapsed && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.attachmentStrip}>{selectedMessage.attachments.map(item => {
+                        const selected = attachmentSelection.includes(item.blobId)
+                        return <Pressable key={item.blobId} accessibilityRole='button' accessibilityState={{ selected }} onPress={() => selectingAttachments ? setAttachmentSelection(value => selected ? value.filter(id => id !== item.blobId) : [...value, item.blobId]) : void attachment(item)} style={[styles.attachmentTile, selected && styles.attachmentTileSelected]}>
+                            <Paperclip color={theme.textMuted} size={19} /><Text numberOfLines={2} style={styles.attachmentTileName}>{item.name}</Text><Text style={styles.caption}>{Math.ceil(item.size / 1024)} KB</Text>
+                        </Pressable>
+                    })}</ScrollView>}
+                </View>}
+                <View style={styles.bottomReplyActions}>
+                    <PillButton label='Reply' icon={<ArrowLeft color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('reply')} />
+                    <PillButton label='Forward' icon={<ArrowRight color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('forward')} />
+                    <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' onPress={() => setQuickReactionsOpen(value => !value)} style={styles.bottomEmojiButton}><Smile color={theme.text} size={20} /></Pressable>
+                </View>
+                {moving && <GlassCard><View style={styles.moveHeader}><Text style={styles.moveTitle}>Move to</Text><Pressable accessibilityRole='button' onPress={() => setMoving(false)}><X color={theme.textMuted} size={19} /></Pressable></View><View style={styles.stack}>{overview?.mailboxes.filter(box => box.id !== overview.selectedMailboxId).map(box => <PillButton label={box.name} small key={box.id} disabled={busy} onPress={() => void action('move', box.id)} />)}</View></GlassCard>}
             </>}
         </Screen>
     )
@@ -506,6 +741,62 @@ function createStyles(theme: ThemePalette) {
         message: { gap: 5, paddingVertical: spacing.md, borderBottomWidth: 1, borderColor: theme.surfaceBorderSoft },
         mailControls: { gap: 7, marginBottom: 2 },
         headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+        readerBack: { width: 42, height: 42, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.surfaceBorderSoft },
+        readerToolbar: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 7, height: 42, borderRadius: 23, backgroundColor: theme.surfaceStrong, borderWidth: 1, borderColor: theme.surfaceBorderSoft },
+        readerToolbarButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
+        moreActionsCard: { paddingVertical: 6 },
+        readerMenuRow: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 15, paddingHorizontal: 8 },
+        readerMenuDivider: { borderTopWidth: 1, borderTopColor: theme.surfaceBorderSoft, marginTop: 5, paddingTop: 5 },
+        readerMenuLabel: { color: theme.text, fontSize: 15, flex: 1 },
+        subjectBlock: { gap: 8, paddingHorizontal: 3, paddingTop: 2, paddingBottom: spacing.xs },
+        subjectHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+        readerSubject: { color: theme.text, fontSize: 22, lineHeight: 29, fontWeight: '600', flex: 1 },
+        favoriteButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+        folderChip: { color: theme.textMuted, fontSize: 12, alignSelf: 'flex-start', borderRadius: 10, overflow: 'hidden', backgroundColor: theme.surfaceStrong, paddingHorizontal: 9, paddingVertical: 4 },
+        messageOuterCard: { padding: 12, gap: 10 },
+        senderHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+        senderMeta: { flex: 1, minWidth: 0, gap: 1 },
+        senderHeadline: { color: theme.text, fontWeight: '600', fontSize: 14 },
+        senderMenu: { alignSelf: 'flex-end', minWidth: 190, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.surface, paddingHorizontal: 9, paddingVertical: 5 },
+        senderMenuOption: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8 },
+        smallIconButton: { width: 32, height: 34, alignItems: 'center', justifyContent: 'center' },
+        recipientsToggle: { minHeight: 30, flexDirection: 'row', alignItems: 'center', gap: 7, paddingLeft: 48, paddingRight: 4 },
+        senderDetails: { gap: 13, padding: 12, borderRadius: 15, backgroundColor: theme.surfaceStrong },
+        detailRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+        detailLabel: { width: 68, color: theme.textSoft, fontSize: 12 },
+        detailValue: { color: theme.textMuted, fontSize: 12, lineHeight: 17, flex: 1 },
+        encryptionRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, borderTopWidth: 1, borderTopColor: theme.surfaceBorderSoft, paddingTop: 12 },
+        helpLink: { color: theme.accent, fontSize: 12, marginTop: 4, textDecorationLine: 'underline' },
+        reactionRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 7 },
+        reactionButton: { width: 37, height: 37, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surfaceStrong, borderRadius: 19 },
+        reactionSelected: { borderWidth: 1, borderColor: theme.accent },
+        reactionEmoji: { fontSize: 20 },
+        reactionCount: { position: 'absolute', right: -3, bottom: -3, minWidth: 15, textAlign: 'center', borderRadius: 8, overflow: 'hidden', backgroundColor: theme.surface, color: theme.textMuted, fontSize: 9, paddingHorizontal: 2 },
+        reminderList: { gap: spacing.sm },
+        reminderCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+        completeReminder: { width: 36, height: 36, borderRadius: 18, backgroundColor: theme.surfaceStrong, alignItems: 'center', justifyContent: 'center' },
+        translationCard: { minHeight: 49, flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 12, backgroundColor: theme.surfaceStrong, paddingHorizontal: 10 },
+        translationLabel: { color: theme.text, fontSize: 12, flex: 1 },
+        translationNever: { color: theme.accent, fontSize: 12, fontWeight: '600', paddingHorizontal: 4 },
+        closeTranslation: { width: 28, height: 36, alignItems: 'center', justifyContent: 'center' },
+        bodyCard: { backgroundColor: theme.backgroundRaised, borderRadius: 12, padding: 12, minHeight: 90 },
+        lightBodyCard: { backgroundColor: '#f3f3f4' },
+        bodyText: { color: theme.text, fontSize: 16, lineHeight: 24 },
+        lightBodyText: { color: '#171719' },
+        attachmentsSection: { gap: 7 },
+        attachmentControls: { flexDirection: 'row', alignItems: 'center', minHeight: 38, gap: 18, paddingHorizontal: 5 },
+        attachmentControl: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36 },
+        attachmentControlLabel: { color: theme.textMuted, fontSize: 12, fontWeight: '600' },
+        collapseAttachments: { marginLeft: 'auto', width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+        attachmentStrip: { gap: 9, paddingBottom: 3 },
+        attachmentTile: { width: 134, minHeight: 96, borderRadius: 15, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.surface, padding: 10, gap: 5 },
+        attachmentTileSelected: { borderColor: theme.accent, backgroundColor: theme.surfaceStrong },
+        attachmentTileName: { color: theme.text, fontSize: 12, fontWeight: '500' },
+        bottomReplyActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+        bottomEmojiButton: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: theme.surfaceStrong, borderWidth: 1, borderColor: theme.surfaceBorderSoft },
+        moveHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+        moveTitle: { color: theme.text, fontWeight: '700', fontSize: 15 },
+        labelForm: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md },
         headerIconButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface },
         createButton: { height: 38, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface },
         createLabel: { color: theme.text, fontSize: 13, fontWeight: '600' },

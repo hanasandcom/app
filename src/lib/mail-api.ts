@@ -9,8 +9,12 @@ export type MailMessage = MailMessageSummary & {
     cc: MailAddress[]
     replyTo: MailAddress[]
     textBody: string
+    htmlBody: string
     attachments: MailAttachment[]
+    transportSecurity: { status: 'encrypted' | 'not-reported'; protocol?: string; cipher?: string }
 }
+export type MailReactionSummary = { counts: Record<string, number>; mine: string[] }
+export type MailReminder = { id: number; messageId: string; subject: string; sender: string; createdAt: string }
 export type MailOverview = {
     mailboxUser: string
     mailboxAddress: string
@@ -24,7 +28,7 @@ export type MailOverview = {
     notice: string
 }
 export type MailScope = { mailboxUser?: string; mailboxId?: string | null }
-export type MailAction = 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'trash' | 'restore' | 'move' | 'junk' | 'ham'
+export type MailAction = 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'trash' | 'restore' | 'move' | 'junk' | 'ham' | 'unimportant' | 'label' | 'snooze' | 'ignore' | 'report-illegal'
 export type MailDraftAttachment = { name: string; type: string; size: number; contentBase64: string }
 export type MailDraft = { mailboxUser: string; to: string; cc: string; bcc: string; subject: string; textBody: string; attachments: MailDraftAttachment[] }
 export type MailComposer = { draft: MailDraft; idempotencyKey: string }
@@ -106,7 +110,12 @@ function message(value: unknown): MailMessage | null {
         id: string(entry.id), subject: string(entry.subject), preview: string(entry.preview), receivedAt: string(entry.receivedAt),
         from: addresses(entry.from), to: addresses(entry.to), cc: addresses(entry.cc), replyTo: addresses(entry.replyTo),
         isRead: entry.isRead === true, isFlagged: entry.isFlagged === true, hasAttachment: entry.hasAttachment === true,
-        textBody: string(entry.textBody), attachments: array(entry.attachments).flatMap(item => {
+        textBody: string(entry.textBody), htmlBody: string(entry.htmlBody),
+        transportSecurity: {
+            status: record(entry.transportSecurity).status === 'encrypted' ? 'encrypted' : 'not-reported',
+            protocol: string(record(entry.transportSecurity).protocol), cipher: string(record(entry.transportSecurity).cipher),
+        },
+        attachments: array(entry.attachments).flatMap(item => {
             const attachment = record(item)
             return string(attachment.blobId) ? [{ blobId: string(attachment.blobId), name: string(attachment.name) || 'attachment', type: string(attachment.type), size: Number(attachment.size) || 0 }] : []
         }),
@@ -175,10 +184,61 @@ export async function searchMail(settings: AppSettings, scope: MailScope, search
     const body = record(await (await request(settings, `mail/search?${query(scope, { query: search, after })}`)).json())
     return { messages: array(body.messages).map(message).filter((item): item is MailMessage => item !== null), nextCursor: string(body.nextCursor) || null }
 }
-export async function updateMail(settings: AppSettings, mailboxUser: string, messageId: string, action: MailAction, targetMailboxId?: string) {
+export async function updateMail(settings: AppSettings, mailboxUser: string, messageId: string, action: MailAction, targetMailboxId?: string, options: { labelName?: string; snoozedUntil?: string } = {}) {
     await request(settings, `mail/message/${encodeURIComponent(messageId)}/action`, {
-        method: 'POST', body: JSON.stringify({ mailboxUser, action, targetMailboxId }),
+        method: 'POST', body: JSON.stringify({ mailboxUser, action, targetMailboxId, ...options }),
     })
+}
+export async function translateMailMessage(settings: AppSettings, mailboxUser: string, messageId: string, language: AppSettings['language']) {
+    const response = await requestAppApi(settings, `mail/message/${encodeURIComponent(messageId)}/translate`, {
+        method: 'POST', body: JSON.stringify({ mailboxUser, language }),
+    })
+    const body = record(await response.json())
+    if (!string(body.translated)) throw new Error('The translation service returned no text.')
+    return string(body.translated)
+}
+async function requestAppApi(settings: AppSettings, path: string, init: RequestInit = {}) {
+    const base = settings.apiBaseUrl.replace(/\/+$/, '')
+    if (!base || !settings.authToken || !settings.userId) throw new Error('Sign in to use this mail feature.')
+    const response = await apiFetch(settings, `${base}/${path}`, {
+        ...init,
+        headers: {
+            'Content-Type': 'application/json', Authorization: `Bearer ${settings.authToken}`, id: settings.userId,
+            ...(settings.impersonationToken ? { 'x-impersonation-token': settings.impersonationToken } : {}),
+            ...init.headers,
+        },
+    })
+    if (!response.ok) {
+        const body = record(await response.json().catch(() => ({})))
+        throw new Error(string(body.error) || `Request failed (${response.status}).`)
+    }
+    return response
+}
+export async function loadMailReactions(settings: AppSettings, mailboxUser: string, messageId: string): Promise<MailReactionSummary> {
+    const body = record(await (await request(settings, `mail/message/${encodeURIComponent(messageId)}/reactions?${query({ mailboxUser })}`)).json())
+    const counts: Record<string, number> = {}
+    for (const [emoji, count] of Object.entries(record(body.counts))) counts[emoji] = Number(count) || 0
+    return { counts, mine: array(body.mine).filter((item): item is string => typeof item === 'string') }
+}
+export async function setMailReaction(settings: AppSettings, mailboxUser: string, messageId: string, emoji: string, active: boolean) {
+    await request(settings, `mail/message/${encodeURIComponent(messageId)}/reactions`, {
+        method: 'POST', body: JSON.stringify({ mailboxUser, emoji, active }),
+    })
+}
+export async function loadMailReminders(settings: AppSettings, mailboxUser: string): Promise<MailReminder[]> {
+    const body = record(await (await request(settings, `mail/reminders?${query({ mailboxUser })}`)).json())
+    return array(body.reminders).flatMap(item => {
+        const row = record(item)
+        return Number.isFinite(Number(row.id)) && string(row.messageId)
+            ? [{ id: Number(row.id), messageId: string(row.messageId), subject: string(row.subject), sender: string(row.sender), createdAt: string(row.createdAt) }]
+            : []
+    })
+}
+export async function addMailReminder(settings: AppSettings, mailboxUser: string, messageId: string) {
+    await request(settings, 'mail/reminders', { method: 'POST', body: JSON.stringify({ mailboxUser, messageId }) })
+}
+export async function completeMailReminder(settings: AppSettings, reminderId: number) {
+    await request(settings, `mail/reminders/${reminderId}`, { method: 'DELETE' })
 }
 export async function addMailFolder(settings: AppSettings, mailboxUser: string, name: string) {
     await request(settings, 'mail/mailboxes', { method: 'POST', body: JSON.stringify({ mailboxUser, name }) })
