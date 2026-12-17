@@ -26,6 +26,12 @@ export function preserveVmSnapshot(previous: VmSnapshot, partial: VmSnapshot): V
         : inventory
     return {
         ...partial,
+        reads: {
+            ...partial.reads,
+            // Keep the prior successful inventory usable while its replacement
+            // is loading. Explicit access revocation is handled above.
+            inventory: partial.reads.inventory || previous.reads.inventory && !!inventoryWithTarget,
+        },
         inventory: inventoryWithTarget,
         vm,
         management: partial.management ?? previous.management,
@@ -101,8 +107,14 @@ export async function readVmWorkspace(settings: AppSettings, read: VmRead, servi
                 const available = [inventories.owned, inventories.accessible].filter((inventory): inventory is Scoped<Vm[]> => inventory !== null)
                 if (available.length) {
                     const rows = new Map<string, Vm>()
-                    if (failedInventoryReads > 0 && deniedInventoryReads === 0 && previous?.inventory?.scope === vmScope(settings)) {
-                        for (const vm of previous.inventory.value) rows.set(vm.name.toLowerCase(), vm)
+                    // A background refresh can return one inventory source before the
+                    // other. Keep the last complete rows as the merge base until both
+                    // sources settle so sparse partial records never flash in the list.
+                    const sameScopePrevious = previous?.inventory?.scope === vmScope(settings) ? previous.inventory : null
+                    const keepPrevious = !result.accessDenied && sameScopePrevious
+                        && (inventoryRequestsSettled < 2 || failedInventoryReads > 0)
+                    if (keepPrevious && sameScopePrevious) {
+                        for (const vm of sameScopePrevious.value) rows.set(vm.name.toLowerCase(), vm)
                     }
                     for (const inventory of available) for (const vm of inventory.value) {
                         const identity = vm.name.toLowerCase(), current = rows.get(identity)

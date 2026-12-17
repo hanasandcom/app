@@ -51,6 +51,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     const bindMetricsLoadMore = useCallback((loadMore: (() => void) | null) => { metricsLoadMoreRef.current = loadMore }, [])
     const setMetricsActive = useCallback((active: boolean) => { metricsActiveRef.current = active }, [])
     const [mode, setMode] = useState<'inventory' | 'create' | 'details'>('inventory'), [filter, setFilter] = useState(defaultVmFilter), [limit, setLimit] = useState(30), [showMoreFilters, setShowMoreFilters] = useState(false), [searchOpen, setSearchOpen] = useState(false), [globalSearch, setGlobalSearch] = useState(''), [consoleTarget, setConsoleTarget] = useState('')
+    const [selectedHostId, setSelectedHostId] = useState('')
     const [showDeleted, setShowDeleted] = useState(false)
     const [pullRefreshing, setPullRefreshing] = useState(false)
     const [startingTarget, setStartingTarget] = useState('')
@@ -79,7 +80,9 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     const deletedCount = rows?.filter(vm => !!(vm.deleted_at || vm.delete_after)).length || 0
     const deletionLabel = `${deletedCount} scheduled for deletion`
     const deletionLabelWidth = Math.max(104, deletionLabel.length * 6.6)
-    const deletionBadgeIconSlotWidth = 52
+    // Keep the collapsed trash control square. When the label expands, the
+    // icon stays centered in this same fixed-width trailing slot.
+    const deletionBadgeIconSlotWidth = 38
     const deletionBadgeWidth = deletionBadgeProgress.interpolate({ inputRange: [0, 1], outputRange: [deletionBadgeIconSlotWidth, deletionLabelWidth + deletionBadgeIconSlotWidth + 10] })
     const deletionLabelOpacity = deletionBadgeProgress
     const deletionLabelAnimatedWidth = deletionBadgeProgress.interpolate({ inputRange: [0, 1], outputRange: [0, deletionLabelWidth] })
@@ -311,7 +314,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
         lastMessage.current = w.message
     }, [w.message, showToastAfterDelay])
     const createVm = () => { if (w.ops.context(g)) { setMode('create'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() } }
-    const backToInventory = () => { if (w.ops.context(g)) { setMode('inventory'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() } }
+    const backToInventory = () => { if (mode === 'details' && !w.ops.context(g)) return; setSelectedHostId(''); setMode('inventory'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() }
     return <>
     <Screen scrollViewRef={scrollViewRef} overlay={toast ? <VmToast key={toast.id} toast={toast} onDone={dismissToast} /> : undefined} onViewportLayout={event => {
         deletionBadgeViewport.current.height = event.nativeEvent.layout.height
@@ -325,7 +328,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
             input(() => setLimit(current => Math.min(filtered.length, current + 30)))
         }
         if (mode === 'details' && metricsActiveRef.current && contentOffset.y + layoutMeasurement.height >= contentSize.height - 220) metricsLoadMoreRef.current?.()
-    }} title='Virtual machines' left={mode === 'details' ? <Pressable accessibilityRole='button' accessibilityLabel='Back to inventory' onPress={backToInventory} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><ArrowLeft size={18} color={theme.text} /></Pressable> : undefined} right={<View style={{ flexDirection: 'row', gap: 4 }}><Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close infrastructure search and filters' : 'Search infrastructure'} accessibilityState={{ expanded: searchOpen }} onPress={() => { setSearchOpen(value => !value); if (searchOpen) { setGlobalSearch(''); setShowMoreFilters(false) } }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search size={18} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Create VM' accessibilityState={{ disabled: !w.writable }} disabled={!w.writable} onPress={createVm} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface, opacity: w.writable ? 1 : 0.5 }}><Plus size={18} color={theme.text} /></Pressable></View>} refreshing={pullRefreshing} onRefresh={() => {
+    }} title='Virtual machines' left={(mode === 'details' || !!selectedHostId) ? <Pressable accessibilityRole='button' accessibilityLabel='Back to inventory' onPress={backToInventory} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><ArrowLeft size={18} color={theme.text} /></Pressable> : undefined} right={<View style={{ flexDirection: 'row', gap: 4 }}><Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close infrastructure search and filters' : 'Search infrastructure'} accessibilityState={{ expanded: searchOpen }} onPress={() => { setSearchOpen(value => !value); if (searchOpen) { setGlobalSearch(''); setShowMoreFilters(false) } }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search size={18} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Create VM' accessibilityState={{ disabled: !w.writable }} disabled={!w.writable} onPress={createVm} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface, opacity: w.writable ? 1 : 0.5 }}><Plus size={18} color={theme.text} /></Pressable></View>} refreshing={pullRefreshing} onRefresh={() => {
         if (w.ops.writing || pullRefreshing) return
         setPullRefreshing(true)
         void w.refresh(g, true).finally(() => setPullRefreshing(false))
@@ -356,7 +359,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                 <VmText>{w.ops.unknown.kind.replaceAll('_', ' ')} · {w.ops.unknown.target}. No automatic retry was made. Refresh reads its exact current target and authority. Acknowledging only permits a new reviewed action; it does not establish the prior outcome.</VmText>
                 <PillButton label='Acknowledge reviewed current state' disabled={!w.ops.canAcknowledge} onPress={() => { const token = w.ops.unknown?.token; if (token && w.ops.acknowledge(g, token)) w.publish() }} />
             </GlassCard>}
-            {mode === 'inventory' && <InfrastructureHosts settings={settings} search={globalSearch} status={filter.status} />}
+            {mode === 'inventory' && <InfrastructureHosts settings={settings} search={globalSearch} status={filter.status} selectedHostId={selectedHostId || undefined} onOpenHostDetails={id => { setSelectedHostId(id); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }} />}
             {mode === 'details' && !!w.selected && <DetailPanel key={w.selected} workspace={w} settings={settings} services={services} onOpenCheckout={onOpenCheckout} onMetricsActiveChange={setMetricsActive} onBindMetricsLoadMore={bindMetricsLoadMore} />}
             {mode === 'inventory' && <>
                 <View onLayout={event => { deletionBadgeY.current = event.nativeEvent.layout.y; updateDeletionBadgeVisibility() }} style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -416,7 +419,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                                         <VmResourcePills cpu={vm.limits_cpu} memory={vm.limits_memory} />
                                     </View>
                                     {scheduledForDeletion && <VmText>{deletionCountdown(vm.delete_after, deletionClock)}</VmText>}
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><VmText>{vm.organization_name || vm.organization_id || 'Personal'} |</VmText><UserRound size={13} color={theme.textMuted} /><VmText>{vm.owner}</VmText></View>
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><VmText>{vm.organization_name || w.snapshot.organizations?.find(organization => organization.id === vm.organization_id)?.name || (vm.organization_id ? 'Organization' : 'Personal')} |</VmText><UserRound size={13} color={theme.textMuted} /><VmText>{vm.owner}</VmText></View>
                                 </Pressable>
                                 {selectionMode ? <Pressable accessibilityRole='button' accessibilityLabel={`${isSelected ? 'Deselect' : 'Select'} ${vm.name}`} accessibilityState={{ disabled: !canSelect, selected: isSelected }} disabled={!canSelect} onPress={() => setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', opacity: canSelect ? 1 : 0.35 }}>{isSelected ? <CheckCircle2 size={22} color={theme.accent} /> : <Circle size={22} color={theme.textMuted} />}</Pressable> : <View style={{ flexDirection: 'row', gap: 4 }}>
                                     {scheduledForDeletion ? <Pressable accessibilityRole='button' accessibilityLabel={`Restore ${vm.name}`} disabled={!canRestore} onPress={() => w.request(g, 'restore', vm.name, 'Restore VM record?', `Restore ${vm.name} within its retention period. This does not guarantee the guest exists or is running.`, async (op, grant) => {

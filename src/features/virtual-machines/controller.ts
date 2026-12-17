@@ -39,7 +39,7 @@ export function requiredVmReads(kind: VmOperationKind | undefined, reads: VmRead
 }
 export type VmReview = Readonly<{ generation: number; inputRevision: number; kind: VmOperationKind; target: string; consoleMayStart?: true }>
 export type VmOperation = Readonly<{ generation: number; token: string; kind: VmOperationKind; target: string; signal: AbortSignal; consoleMayStart?: true }>
-export type VmRead = Readonly<{ generation: number; manual: boolean; target: string; intent?: string; kind?: VmOperationKind; signal: AbortSignal }>
+export type VmRead = Readonly<{ generation: number; manual: boolean; target: string; intent?: string; kind?: VmOperationKind; wasUnlocked: boolean; signal: AbortSignal }>
 export class VmController {
     visible = false
     generation = 0
@@ -60,7 +60,9 @@ export class VmController {
     get locked() { return this.needsRead || !!this.unknown }
     get canAcknowledge() { return !this.needsRead && !!this.unknown && this.reviewed === this.unknown.token }
     current(generation: number) { return this.visible && this.generation === generation }
-    idle(generation: number) { return this.current(generation) && !this.reading && !this.writing }
+    // A background refresh does not make an already-authorized inventory
+    // unavailable. Mutations still perform their own fresh authority read.
+    idle(generation: number) { return this.current(generation) && !this.writing }
     onClearPrivate(clear: () => void) { this.privateClearers.add(clear); return () => { this.privateClearers.delete(clear) } }
     private clearPrivate() { for (const clear of this.privateClearers) { try { clear() } catch { /* A failed consumer cannot prevent other private state from clearing. */ } } }
     hide() { this.visible = false; this.generation++; this.inputRevision++; this.pending?.abort(); this.operation = undefined; this.reading = false; this.writing = false; this.needsRead = true; this.reviewed = undefined; this.clearPrivate() }
@@ -70,6 +72,7 @@ export class VmController {
     }
     context(generation: number) {
         if (!this.idle(generation)) return false
+        if (this.reading) { this.pending?.abort(); this.pending = undefined; this.reading = false }
         this.generation++; this.inputRevision++; this.reviewed = undefined; this.clearPrivate(); return true
     }
     switchTarget(generation: number) {
@@ -96,6 +99,7 @@ export class VmController {
         // A console session is a reconnectable stream, not a one-shot mutation. Only
         // retain an intent if its optional VM start is actually left unconfirmed.
         if (review.kind !== 'console' && !this.intents.claim(this.scope, intent)) return null
+        this.pending?.abort(); this.pending = undefined; this.reading = false
         this.generation++; this.inputRevision++; this.writing = true; this.needsRead = true; this.reviewed = undefined; this.pending = new AbortController(); this.clearPrivate()
         this.operation = { ...intent, generation: this.generation, signal: this.pending.signal, ...(review.consoleMayStart ? { consoleMayStart: true as const } : {}) }
         return this.operation
@@ -118,15 +122,16 @@ export class VmController {
         this.generation++; this.inputRevision++; return true
     }
     beginRead(generation: number, manual: boolean, selected: string): VmRead | null {
-        if (!this.idle(generation)) return null
+        if (!this.idle(generation) || this.reading) return null
         const intent = this.unknown, target = intent?.target || selected
-        this.generation++; this.inputRevision++; this.reading = true; this.needsRead = true; this.reviewed = undefined; this.pending = new AbortController(); this.clearPrivate()
-        return { generation: this.generation, manual, target, intent: intent?.token, kind: intent?.kind, signal: this.pending.signal }
+        const wasUnlocked = !this.needsRead && !intent
+        this.generation++; this.inputRevision++; this.reading = true; this.reviewed = undefined; this.pending = new AbortController(); this.clearPrivate()
+        return { generation: this.generation, manual, target, intent: intent?.token, kind: intent?.kind, wasUnlocked, signal: this.pending.signal }
     }
-    finishRead(value: VmRead, result: { target: string; authorized: boolean; reads: VmReadSet }) {
+    finishRead(value: VmRead, result: { target: string; authorized: boolean; reads: VmReadSet; accessDenied?: boolean }) {
         if (!this.current(value.generation)) return false
         const complete = result.authorized && result.target === value.target && requiredVmReads(value.kind, result.reads)
-        this.reading = false; this.needsRead = !complete
+        this.reading = false; this.needsRead = !complete && !(value.wasUnlocked && !result.accessDenied)
         if (complete && value.intent && this.unknown?.token === value.intent) {
             if (this.unknown.kind === 'console') {
                 // Clear records left by older builds on any successful exact-target

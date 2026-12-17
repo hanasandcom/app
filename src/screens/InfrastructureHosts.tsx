@@ -12,12 +12,13 @@ import { GlassCard, InlineNotice, PillButton, useBottomBarRefreshReporter } from
 import { useAppTheme } from '../theme/context'
 
 type HostAccess = Awaited<ReturnType<typeof loadHostAccess>>
+export type InfrastructureHost = HostAccess['hosts'][number]
 
-export function InfrastructureHosts({ settings, search = '', status = '' }: { settings: AppSettings; search?: string; status?: string }) {
-    return <InfrastructureHostsForAccount key={accountToolKey(settings)} settings={settings} search={search} status={status} />
+export function InfrastructureHosts({ settings, search = '', status = '', selectedHostId, onOpenHostDetails }: { settings: AppSettings; search?: string; status?: string; selectedHostId?: string; onOpenHostDetails?: (id: string) => void }) {
+    return <InfrastructureHostsForAccount key={accountToolKey(settings)} settings={settings} search={search} status={status} selectedHostId={selectedHostId} onOpenHostDetails={onOpenHostDetails} />
 }
 
-function InfrastructureHostsForAccount({ settings, search, status }: { settings: AppSettings; search: string; status: string }) {
+function InfrastructureHostsForAccount({ settings, search, status, selectedHostId, onOpenHostDetails }: { settings: AppSettings; search: string; status: string; selectedHostId?: string; onOpenHostDetails?: (id: string) => void }) {
     const theme = useAppTheme()
     const [data, setData] = useState<HostAccess | null>(null)
     const [error, setError] = useState('')
@@ -79,6 +80,7 @@ function InfrastructureHostsForAccount({ settings, search, status }: { settings:
         const statusMatches = !status || status === 'running' && host.status === 'online' || status === 'stopped' && host.status === 'offline'
         return queryMatches && statusMatches
     }) || []
+    const displayedHosts = selectedHostId ? data?.hosts.filter(host => host.id === selectedHostId) || [] : hosts
     const filteredHosts = Boolean(needle || status)
 
     return <View style={{ gap: 10 }}>
@@ -87,9 +89,9 @@ function InfrastructureHostsForAccount({ settings, search, status }: { settings:
         {loading && !data && <Text style={text}>Loading accessible hosts…</Text>}
         {data?.hosts.length === 0 && <Text style={text}>No hosts are currently available to this account.</Text>}
         {filteredHosts && data && data.hosts.length > 0 && hosts.length === 0 && <Text style={text}>No hosts match these filters.</Text>}
-        {hosts.map(host => <GlassCard key={host.id} style={{ gap: 14, padding: 16 }}>
+        {displayedHosts.map(host => <GlassCard key={host.id} style={{ gap: 14, padding: 16 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 21, fontWeight: '700', flex: 1 }}>{host.name}</Text>
+                <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} details`} onPress={() => onOpenHostDetails?.(host.id)} style={{ flex: 1, minHeight: 40, justifyContent: 'center' }}><Text accessibilityRole='header' style={{ color: theme.text, fontSize: 21, fontWeight: '700' }}>{host.name}</Text></Pressable>
                 <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} host console`} disabled={Boolean(settings.impersonationToken || settings.impersonatingUserId)} onPress={() => showConsole(host.id)} style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.backgroundRaised, opacity: pressed ? 0.7 : 1 })}>
                     <Terminal size={19} color={theme.textMuted} />
                 </Pressable>
@@ -100,11 +102,11 @@ function InfrastructureHostsForAccount({ settings, search, status }: { settings:
                     <Info size={19} color={detailsHost === host.id ? theme.accent : theme.textMuted} />
                 </Pressable>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} details`} onPress={() => onOpenHostDetails?.(host.id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: host.status === 'online' ? theme.success : host.status === 'offline' ? theme.danger : theme.textSoft }} />
                 <Text style={{ ...text, color: host.status === 'online' ? theme.success : host.status === 'offline' ? theme.danger : theme.textMuted }}>{host.status === 'online' ? 'Online' : host.status === 'offline' ? 'Offline' : 'Status not reported'}</Text>
-            </View>
-            {detailsHost === host.id && <>
+            </Pressable>
+            {(detailsHost === host.id || selectedHostId === host.id) && <>
                 <View style={{ height: 1, backgroundColor: theme.surfaceBorderSoft }} />
                 <View style={{ flexDirection: 'row', gap: 18 }}>
                     {detail('Address', host.address)}

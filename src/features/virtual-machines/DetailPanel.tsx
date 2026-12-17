@@ -72,7 +72,7 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, 
                 <VmValue label='CPU limit' value={vm.limits_cpu} /><VmValue label='Memory limit' value={vm.limits_memory} />
                 <VmValue label='IPv4' value={vm.device_eth0_ipv4_address} /><VmValue label='Image' value={vm.config_image_description} />
                 <VmValue label='Last checked' value={vm.last_checked} />
-                <VmRow>{(['start', 'stop', 'restart'] as const).map(action => <PillButton key={action} label={`Review ${action}`} disabled={!canManage} onPress={() => w.request(g, 'power', target, `${action} ${target}?`, 'This sends one host power request. Review current state afterward; acceptance does not establish completion.', async (op, grant) => {
+                <VmRow>{(['start', 'stop', 'restart'] as const).map(action => <PillButton key={action} label={action === 'restart' ? 'Refresh' : action === 'start' ? 'Start' : 'Stop'} disabled={!canManage} onPress={() => w.request(g, 'power', target, `${action} ${target}?`, 'This sends one host power request. Review current state afterward; acceptance does not establish completion.', async (op, grant) => {
                     const receipt = await services.power(settings, grant.vm!, grant.management!, action, op.signal)
                     return `Power request returned HTTP ${receipt.status}. Refresh to observe host state.`
                 })} />)}</VmRow>

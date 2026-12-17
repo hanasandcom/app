@@ -74,7 +74,7 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
                 return merged
             })
             if (read.intent && value.vm) { selection.current = read.target; setSelected(read.target) }
-            ops.finishRead(read, { target: read.target, authorized: value.reads.inventory && (!read.kind || !['create', 'reprovision', 'setup_plan'].includes(read.kind) || canCreateVm(settings, value.organizations)), reads: value.reads })
+            ops.finishRead(read, { target: read.target, authorized: value.reads.inventory && (!read.kind || !['create', 'reprovision', 'setup_plan'].includes(read.kind) || canCreateVm(settings, value.organizations)), reads: value.reads, accessDenied: value.accessDenied })
         } catch {
             if (ops.current(read.generation)) {
                 setError('VM information could not be loaded.')
@@ -129,9 +129,9 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
                             ? 'The VM could not be started. Please try again.'
                             : !definite && kind === 'delete'
                                 ? `Unstable connection. Could not confirm deletion of VM ${op.target}. Refresh before trying again.`
-                            : definite
-                                ? cause instanceof Error ? cause.message : 'The VM console could not be opened. Try again.'
-                                : 'The operation outcome is unknown. Refresh current state before trying again.'
+                                : definite
+                                    ? cause instanceof Error ? cause.message : 'The VM console could not be opened. Try again.'
+                                    : 'The operation outcome is unknown. Refresh current state before trying again.'
                         setError(failure)
                         void refresh(ops.generation, false, op.target).finally(() => setError(failure))
                     }
