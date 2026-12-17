@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActionSheetIOS, Alert, BackHandler, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { ActionSheetIOS, Alert, BackHandler, Image, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { Archive, ArrowDownToLine, ArrowLeft, ArrowRight, Bell, Check, ChevronDown, CircleHelp, Ellipsis, Flag, Forward, FolderInput, Languages, LockKeyhole, Mail, MailOpen, MoreHorizontal, Paperclip, Printer, Search, ShieldAlert, Smile, Star, Sun, Tag, Trash2, VolumeX, X } from 'lucide-react-native'
 import * as Sharing from 'expo-sharing'
@@ -103,6 +103,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const [translationOpen, setTranslationOpen] = useState(true)
     const [attachmentsCollapsed, setAttachmentsCollapsed] = useState(false)
     const [attachmentPreviews, setAttachmentPreviews] = useState<Record<string, string>>({})
+    const [previewAttachment, setPreviewAttachment] = useState<MailAttachment | null>(null)
     const [attachmentSelection, setAttachmentSelection] = useState<string[]>([])
     const [selectingAttachments, setSelectingAttachments] = useState(false)
     const [quickReactionsOpen, setQuickReactionsOpen] = useState(false)
@@ -121,6 +122,17 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const sequence = useRef(0)
     const busyRef = useRef(false)
     const authenticated = Boolean(settings.authToken && settings.userId)
+    const imageAttachments = useMemo(() => selectedMessage?.attachments.filter(item => item.type.toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(item.name)) || [], [selectedMessage])
+    const previewIndex = previewAttachment ? imageAttachments.findIndex(item => item.blobId === previewAttachment.blobId) : -1
+    const previewPanResponder = useMemo(() => PanResponder.create({
+        onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 35 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
+        onPanResponderRelease: (_, gesture) => {
+            if (imageAttachments.length < 2) return
+            const currentIndex = imageAttachments.findIndex(item => item.blobId === previewAttachment?.blobId)
+            const nextIndex = gesture.dx < 0 ? Math.min(currentIndex + 1, imageAttachments.length - 1) : Math.max(currentIndex - 1, 0)
+            if (nextIndex !== currentIndex) setPreviewAttachment(imageAttachments[nextIndex])
+        },
+    }), [imageAttachments, previewAttachment?.blobId])
 
     useEffect(() => {
         sequence.current += 1
@@ -132,6 +144,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         setLoading(!cached)
         setError('')
         setSelectedMessage(null)
+        setPreviewAttachment(null)
         setTranslatedBody('')
         setMoreOpen(false)
         setAttachmentSelection([])
@@ -449,6 +462,23 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         } catch (cause) { Alert.alert('Unable to open attachment', errorMessage(cause)) } finally { busyRef.current = false; setBusy(false) }
     }
 
+    async function downloadPreviewAttachment() {
+        if (!previewAttachment || !overview) return
+        try {
+            const uri = await saveMailAttachment(settings, overview.mailboxUser, previewAttachment)
+            if (previewAttachment.type.toLowerCase().startsWith('image/')) await saveAttachments([previewAttachment])
+            else if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri, { mimeType: previewAttachment.type || 'application/octet-stream', dialogTitle: previewAttachment.name })
+            else Alert.alert('Attachment downloaded', 'The file is available in the app’s temporary files.')
+        } catch (cause) { Alert.alert('Unable to download attachment', errorMessage(cause)) }
+    }
+
+    function reportPreviewAttachment() {
+        Alert.alert('Report attachment?', 'This reports the email and its attachment for review.', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Report', style: 'destructive', onPress: () => { setPreviewAttachment(null); void action('report-illegal') } },
+        ])
+    }
+
     async function saveAttachments(items: MailAttachment[]) {
         if (busyRef.current || !overview || !items.length) return
         const photos = items.filter(item => item.type.startsWith('image/'))
@@ -576,183 +606,203 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const field = (name: keyof Omit<MailDraft, 'mailboxUser' | 'attachments'>, placeholder: string, multiline = false) => <VoiceTextInput accessibilityLabel={placeholder} value={draft[name]} onChangeText={value => { setComposer(current => editMailComposer(current, { [name]: value })) }} editable={!busy} placeholder={placeholder} placeholderTextColor={theme.textSoft} autoCapitalize={['to', 'cc', 'bcc'].includes(name) ? 'none' : 'sentences'} autoCorrect={!['to', 'cc', 'bcc'].includes(name)} multiline={multiline} style={[styles.input, multiline && { minHeight: 240, paddingTop: 14, textAlignVertical: 'top' }]} />
 
     return (
-        <Screen key={view} appearance='quiet' compactHeader={view === 'list' || view === 'reminders'} contentStyle={view === 'list' || view === 'reminders' ? { gap: spacing.sm } : view === 'message' ? { gap: spacing.sm, paddingBottom: selectedMessage?.attachments.length ? 255 : 165 } : undefined} title={view === 'compose' ? 'New message' : view === 'message' ? '' : view === 'reminders' ? 'Reminders' : (selectedFolder?.name || 'Inbox')} subtitle={view === 'list' ? overview?.mailboxAddress : undefined} left={view === 'message' || view === 'reminders' ? <Pressable accessibilityRole='button' accessibilityLabel='Back' onPress={closeView} disabled={busy} style={styles.readerBack}><ArrowLeft color={theme.text} size={22} /></Pressable> : view === 'compose' ? <PillButton label='Back' small onPress={closeView} disabled={busy} /> : undefined} right={view === 'message' && selectedMessage ? <View style={styles.readerToolbar}>
-            <Pressable accessibilityRole='button' accessibilityLabel='Archive' onPress={() => void action('archive')} disabled={busy} style={styles.readerToolbarButton}><Archive color={theme.text} size={19} /></Pressable>
-            <Pressable accessibilityRole='button' accessibilityLabel='Delete' onPress={() => void action('trash')} disabled={busy} style={styles.readerToolbarButton}><Trash2 color={theme.text} size={19} /></Pressable>
-            <Pressable accessibilityRole='button' accessibilityLabel={selectedMessage.isRead ? 'Mark unread' : 'Mark read'} onPress={() => void action(selectedMessage.isRead ? 'unread' : 'read')} disabled={busy} style={styles.readerToolbarButton}>{selectedMessage.isRead ? <MailOpen color={theme.text} size={19} /> : <Mail color={theme.text} size={19} />}</Pressable>
-            <Pressable accessibilityRole='button' accessibilityLabel='More message actions' accessibilityState={{ expanded: moreOpen }} onPress={() => setMoreOpen(value => !value)} disabled={busy} style={styles.readerToolbarButton}><MoreHorizontal color={theme.text} size={21} /></Pressable>
-        </View> : view === 'list' ? <View style={styles.headerActions}>
-            <Pressable accessibilityRole='button' accessibilityLabel='Open reminders' onPress={() => void openReminders()} disabled={!overview || busy} style={styles.headerIconButton}><Bell color={theme.text} size={18} /></Pressable>
-            <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close mail search' : 'Search mail'} onPress={() => {
-                if (searchOpen) { setQuery(''); applySearch('') }
-                setSearchOpen(value => !value)
-            }} style={styles.headerIconButton}><Search color={theme.text} size={18} /></Pressable>
-            <Pressable accessibilityRole='button' accessibilityLabel='Create message' onPress={() => compose('new')} disabled={!overview || loading || busy || !overview.canSend} style={({ pressed }) => [styles.createButton, pressed && { opacity: 0.82 }]}><Text style={styles.createLabel}>Create</Text></Pressable>
-        </View> : undefined} overlay={view === 'message' && selectedMessage ? <View pointerEvents='box-none' style={styles.readerDockOverlay}>
-            {!!selectedMessage.attachments.length && <View style={styles.readerAttachmentDock}>
-                <View style={styles.attachmentControls}>
-                    <Pressable accessibilityRole='button' onPress={() => void saveAttachments(selectingAttachments ? selectedMessage.attachments.filter(item => attachmentSelection.includes(item.blobId)) : selectedMessage.attachments)} disabled={busy || selectingAttachments && !attachmentSelection.length} style={styles.attachmentControl}><ArrowDownToLine color={theme.textMuted} size={16} /><Text style={styles.attachmentControlLabel}>Save</Text></Pressable>
-                    <Pressable accessibilityRole='button' onPress={() => { setSelectingAttachments(value => !value); setAttachmentSelection([]) }} style={styles.attachmentControl}><Text style={styles.attachmentControlLabel}>{selectingAttachments ? 'Done' : 'Select'}</Text></Pressable>
-                    <Pressable accessibilityRole='button' accessibilityLabel={attachmentsCollapsed ? 'Show attachments' : 'Hide attachments'} onPress={() => setAttachmentsCollapsed(value => !value)} style={styles.collapseAttachments}><ChevronDown color={theme.textMuted} size={18} style={attachmentsCollapsed ? { transform: [{ rotate: '180deg' }] } : undefined} /></Pressable>
-                </View>
-                {!attachmentsCollapsed && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.attachmentStrip}>{selectedMessage.attachments.map(item => {
-                    const selected = attachmentSelection.includes(item.blobId)
-                    const isImage = item.type.toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(item.name)
-                    const preview = attachmentPreviews[item.blobId]
-                    return <Pressable key={item.blobId} accessibilityRole='button' accessibilityLabel={`${isImage ? 'Preview' : 'Open'} attachment ${item.name}`} accessibilityState={{ selected }} onPress={() => selectingAttachments ? setAttachmentSelection(value => selected ? value.filter(id => id !== item.blobId) : [...value, item.blobId]) : void attachment(item)} style={[styles.attachmentTile, selected && styles.attachmentTileSelected]}>
-                        {isImage && preview ? <Image source={{ uri: preview }} resizeMode='cover' style={styles.attachmentThumbnail} /> : <Paperclip color={theme.textMuted} size={19} />}
-                        <Text numberOfLines={1} style={styles.attachmentTileName}>{item.name}</Text><Text style={styles.caption}>{Math.ceil(item.size / 1024)} KB</Text>
-                    </Pressable>
-                })}</ScrollView>}
-            </View>}
-            <View style={styles.bottomReplyActions}>
-                <PillButton label='Reply' icon={<ArrowLeft color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('reply')} />
-                <PillButton label='Forward' icon={<ArrowRight color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('forward')} />
-                <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' onPress={() => setQuickReactionsOpen(value => !value)} style={styles.bottomEmojiButton}><Smile color={theme.text} size={20} /></Pressable>
-            </View>
-        </View> : undefined} refreshing={pullRefreshing} onRefresh={view === 'list' ? () => { if (!busy && !busyRef.current) void refresh(undefined, true) } : undefined}>
-            {!!error && (view !== 'list' || messages.length > 0) && <InlineNotice message={error} />}
-            {!!overview?.notice && <InlineNotice message={overview.notice} />}
-            {!authenticated && <InlineNotice message='Sign in to load your mail.' />}
-            {view === 'compose' && <GlassCard>
-                <Text style={styles.muted}>From: {overview?.mailboxAddress}</Text>
-                <View style={styles.stack}>{field('to', 'To')}{field('cc', 'Cc')}{field('bcc', 'Bcc')}{field('subject', 'Subject')}{field('textBody', 'Message', true)}
-                    <PillButton label={preparingAttachments ? 'Reading files…' : 'Attach files'} disabled={busy} onPress={() => void attachFiles()} />
-                    {draft.attachments.map((item, index) => <View key={`${index}:${item.name}`} style={styles.message}>
-                        <Text style={{ color: theme.text }}>{item.name}</Text>
-                        <Text style={styles.caption}>{Math.ceil(item.size / 1024).toLocaleString()} KB</Text>
-                        <PillButton label={`Remove ${item.name}`} small disabled={busy} onPress={() => setComposer(current => editMailComposer(current, { attachments: current.draft.attachments.filter((_, position) => position !== index) }))} />
-                    </View>)}
-                    <PillButton label={preparingAttachments ? 'Reading files…' : busy ? 'Sending…' : 'Send'} tone='accent' disabled={busy || !canSendMail(draft)} onPress={() => void submit()} />
-                </View>
-            </GlassCard>}
-            {view === 'reminders' && <View style={styles.reminderList}>
-                {!reminders.length && <GlassCard><Text style={styles.muted}>{loading ? 'Loading reminders…' : 'No reminders yet.'}</Text></GlassCard>}
-                {reminders.map(reminder => <GlassCard key={reminder.id} style={styles.reminderCard}>
-                    <View style={{ flex: 1, gap: 4 }}><Text style={styles.subject}>{reminder.subject || '(No subject)'}</Text><Text style={styles.muted}>{reminder.sender}</Text><Text style={styles.caption}>{formatMailDate(reminder.createdAt)}</Text></View>
-                    <Pressable accessibilityRole='button' accessibilityLabel='Complete reminder' onPress={() => {
-                        void completeMailReminder(settings, reminder.id).then(() => setReminders(rows => rows.filter(row => row.id !== reminder.id))).catch(cause => Alert.alert('Unable to complete reminder', errorMessage(cause)))
-                    }} style={styles.completeReminder}><Check color={theme.textMuted} size={18} /></Pressable>
-                </GlassCard>)}
-            </View>}
-            {view === 'list' && <>
-                <View style={styles.mailControls}>
-                    {searchOpen && <View style={styles.searchField}>
-                        <Search color={theme.textMuted} size={19} />
-                        <VoiceTextInput accessibilityLabel='Search this folder' value={query} onChangeText={setQuery} onSubmitEditing={() => applySearch(query.trim())} placeholder='Search mail' placeholderTextColor={theme.textSoft} style={styles.searchInput} returnKeyType='search' editable={!busy} />
-                        {!!query.trim() && <Pressable accessibilityRole='button' accessibilityLabel='Search mail' onPress={() => applySearch(query.trim())} disabled={loading || !overview}><Text style={styles.searchAction}>Search</Text></Pressable>}
-                        {!!query && <Pressable accessibilityRole='button' accessibilityLabel='Clear search' onPress={() => { setQuery(''); applySearch('') }} hitSlop={10}><Text style={styles.clearSearch}>×</Text></Pressable>}
-                    </View>}
-                    <View style={styles.mailToolbar}>
-                        <Pressable accessibilityRole='button' accessibilityLabel={`Choose mailbox, currently ${overview?.accessibleAccounts.find(account => account.id === overview.mailboxUser)?.name || overview?.mailboxAddress || 'mailbox'}`} accessibilityState={{ expanded: showAccounts }} style={styles.selectorButton} onPress={() => { setShowAccounts(value => !value); setShowFolders(false) }} disabled={!overview || busy}>
-                            <Text numberOfLines={1} style={styles.folderLabel}>{overview?.accessibleAccounts.find(account => account.id === overview.mailboxUser)?.name || overview?.mailboxAddress || 'Mailbox'}</Text><ChevronDown color={theme.textMuted} size={16} />
-                        </Pressable>
-                        <Pressable accessibilityRole='button' accessibilityLabel={`Choose mailbox folder, currently ${selectedFolder?.name || 'Inbox'}`} accessibilityState={{ expanded: showFolders }} style={styles.selectorButton} onPress={() => { setShowFolders(value => !value); setShowAccounts(false) }} disabled={!overview || busy}>
-                            <Text numberOfLines={1} style={styles.folderLabel}>{selectedFolder?.name || 'Inbox'}</Text><ChevronDown color={theme.textMuted} size={16} />
-                        </Pressable>
+        <>
+            <Screen key={view} appearance='quiet' compactHeader={view === 'list' || view === 'reminders'} contentStyle={view === 'list' || view === 'reminders' ? { gap: spacing.sm } : view === 'message' ? { gap: spacing.sm, paddingBottom: selectedMessage?.attachments.length ? 255 : 165 } : undefined} title={view === 'compose' ? 'New message' : view === 'message' ? '' : view === 'reminders' ? 'Reminders' : (selectedFolder?.name || 'Inbox')} subtitle={view === 'list' ? overview?.mailboxAddress : undefined} left={view === 'message' || view === 'reminders' ? <Pressable accessibilityRole='button' accessibilityLabel='Back' onPress={closeView} disabled={busy} style={styles.readerBack}><ArrowLeft color={theme.text} size={22} /></Pressable> : view === 'compose' ? <PillButton label='Back' small onPress={closeView} disabled={busy} /> : undefined} right={view === 'message' && selectedMessage ? <View style={styles.readerToolbar}>
+                <Pressable accessibilityRole='button' accessibilityLabel='Archive' onPress={() => void action('archive')} disabled={busy} style={styles.readerToolbarButton}><Archive color={theme.text} size={19} /></Pressable>
+                <Pressable accessibilityRole='button' accessibilityLabel='Delete' onPress={() => void action('trash')} disabled={busy} style={styles.readerToolbarButton}><Trash2 color={theme.text} size={19} /></Pressable>
+                <Pressable accessibilityRole='button' accessibilityLabel={selectedMessage.isRead ? 'Mark unread' : 'Mark read'} onPress={() => void action(selectedMessage.isRead ? 'unread' : 'read')} disabled={busy} style={styles.readerToolbarButton}>{selectedMessage.isRead ? <MailOpen color={theme.text} size={19} /> : <Mail color={theme.text} size={19} />}</Pressable>
+                <Pressable accessibilityRole='button' accessibilityLabel='More message actions' accessibilityState={{ expanded: moreOpen }} onPress={() => setMoreOpen(value => !value)} disabled={busy} style={styles.readerToolbarButton}><MoreHorizontal color={theme.text} size={21} /></Pressable>
+            </View> : view === 'list' ? <View style={styles.headerActions}>
+                <Pressable accessibilityRole='button' accessibilityLabel='Open reminders' onPress={() => void openReminders()} disabled={!overview || busy} style={styles.headerIconButton}><Bell color={theme.text} size={18} /></Pressable>
+                <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close mail search' : 'Search mail'} onPress={() => {
+                    if (searchOpen) { setQuery(''); applySearch('') }
+                    setSearchOpen(value => !value)
+                }} style={styles.headerIconButton}><Search color={theme.text} size={18} /></Pressable>
+                <Pressable accessibilityRole='button' accessibilityLabel='Create message' onPress={() => compose('new')} disabled={!overview || loading || busy || !overview.canSend} style={({ pressed }) => [styles.createButton, pressed && { opacity: 0.82 }]}><Text style={styles.createLabel}>Create</Text></Pressable>
+            </View> : undefined} overlay={view === 'message' && selectedMessage ? <View pointerEvents='box-none' style={styles.readerDockOverlay}>
+                {!!selectedMessage.attachments.length && <View style={styles.readerAttachmentDock}>
+                    <View style={styles.attachmentControls}>
+                        <Pressable accessibilityRole='button' onPress={() => void saveAttachments(selectingAttachments ? selectedMessage.attachments.filter(item => attachmentSelection.includes(item.blobId)) : selectedMessage.attachments)} disabled={busy || selectingAttachments && !attachmentSelection.length} style={styles.attachmentControl}><ArrowDownToLine color={theme.textMuted} size={16} /><Text style={styles.attachmentControlLabel}>Save</Text></Pressable>
+                        <Pressable accessibilityRole='button' onPress={() => { setSelectingAttachments(value => !value); setAttachmentSelection([]) }} style={styles.attachmentControl}><Text style={styles.attachmentControlLabel}>{selectingAttachments ? 'Done' : 'Select'}</Text></Pressable>
+                        <Pressable accessibilityRole='button' accessibilityLabel={attachmentsCollapsed ? 'Show attachments' : 'Hide attachments'} onPress={() => setAttachmentsCollapsed(value => !value)} style={styles.collapseAttachments}><ChevronDown color={theme.textMuted} size={18} style={attachmentsCollapsed ? { transform: [{ rotate: '180deg' }] } : undefined} /></Pressable>
                     </View>
-                    {showAccounts && <View style={styles.folderPanel}>
-                        {overview?.accessibleAccounts.map(account => <Pressable key={account.id} accessibilityRole='button' accessibilityLabel={`Mailbox ${account.name || account.address}${account.unreadCount ? `, ${account.unreadCount} unread` : ''}`} accessibilityState={{ selected: overview.mailboxUser === account.id }} style={[styles.folderOption, overview.mailboxUser === account.id && styles.folderOptionSelected]} onPress={() => selectAccount(account.id)} disabled={loading || busy}>
-                            <Text numberOfLines={1} style={[styles.folderOptionLabel, overview.mailboxUser === account.id && styles.folderOptionLabelSelected]}>{account.name || account.address}</Text>
-                            {!!account.unreadCount && <Text style={styles.folderUnread}>{account.unreadCount}</Text>}
-                        </Pressable>)}
-                    </View>}
-                    {showFolders && <View style={styles.folderPanel}>
-                        {overview?.mailboxes.map(box => <Pressable key={box.id} accessibilityRole='button' accessibilityState={{ selected: overview.selectedMailboxId === box.id }} style={[styles.folderOption, overview.selectedMailboxId === box.id && styles.folderOptionSelected]} onPress={() => selectFolder(box.id)} disabled={busy || loading}>
-                            <Text style={[styles.folderOptionLabel, overview.selectedMailboxId === box.id && styles.folderOptionLabelSelected]}>{box.name}</Text>
-                            {!!box.unreadEmails && <Text style={styles.folderUnread}>{box.unreadEmails}</Text>}
-                        </Pressable>)}
-                        <View style={styles.newFolderRow}>
-                            <VoiceTextInput accessibilityLabel='New folder name' value={folderName} onChangeText={setFolderName} placeholder='New folder name' placeholderTextColor={theme.textSoft} style={[styles.input, { flex: 1 }]} editable={!busy} />
-                            <PillButton label='Add' small disabled={busy || !folderName.trim()} onPress={() => {
-                                if (!overview || busyRef.current) return
-                                busyRef.current = true; setBusy(true)
-                                void addMailFolder(settings, overview.mailboxUser, folderName.trim()).then(async () => { setFolderName(''); await refresh() }).catch(cause => Alert.alert('Unable to create folder', errorMessage(cause))).finally(() => { busyRef.current = false; setBusy(false) })
-                            }} />
-                        </View>
-                    </View>}
+                    {!attachmentsCollapsed && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.attachmentStrip}>{selectedMessage.attachments.map(item => {
+                        const selected = attachmentSelection.includes(item.blobId)
+                        const isImage = item.type.toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(item.name)
+                        const preview = attachmentPreviews[item.blobId]
+                        return <Pressable key={item.blobId} accessibilityRole='button' accessibilityLabel={`${isImage ? 'Preview' : 'Open'} attachment ${item.name}`} accessibilityHint='Touch and hold to preview.' accessibilityState={{ selected }} delayLongPress={450} onLongPress={() => { if (!selectingAttachments) setPreviewAttachment(item) }} onPress={() => selectingAttachments ? setAttachmentSelection(value => selected ? value.filter(id => id !== item.blobId) : [...value, item.blobId]) : void attachment(item)} style={[styles.attachmentTile, selected && styles.attachmentTileSelected]}>
+                            {isImage && preview ? <Image source={{ uri: preview }} resizeMode='cover' style={styles.attachmentThumbnail} /> : <Paperclip color={theme.textMuted} size={19} />}
+                            <Text numberOfLines={1} style={styles.attachmentTileName}>{item.name}</Text><Text style={styles.caption}>{Math.ceil(item.size / 1024)} KB</Text>
+                        </Pressable>
+                    })}</ScrollView>}
+                </View>}
+                <View style={styles.bottomReplyActions}>
+                    <PillButton label='Reply' icon={<ArrowLeft color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('reply')} />
+                    <PillButton label='Forward' icon={<ArrowRight color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('forward')} />
+                    <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' onPress={() => setQuickReactionsOpen(value => !value)} style={styles.bottomEmojiButton}><Smile color={theme.text} size={20} /></Pressable>
                 </View>
-                <View style={styles.messageList}>
-                    {!messages.length && <View style={styles.emptyState}>
-                        <Mail color={theme.textSoft} size={30} strokeWidth={1.6} />
-                        <Text style={styles.emptyTitle}>{loading ? 'Loading mail…' : error ? 'Mail is temporarily unavailable' : activeQuery ? 'No matching messages' : 'You’re all caught up'}</Text>
-                        <Text style={styles.muted}>{loading ? 'Your messages will appear here.' : error ? 'Trying again automatically…' : activeQuery ? 'Try another search or clear the search field.' : 'New messages in this mailbox will appear here.'}</Text>
-                    </View>}
-                    {messages.map(message => <Pressable key={message.id} accessibilityRole='button' accessibilityLabel={`${message.isRead ? '' : 'Unread. '}${senderName(message)}. ${message.subject || 'No subject'}. ${mailExcerpt(message.preview)}`} accessibilityHint='Tap to open. Touch and hold for message actions.' disabled={loading || busy} delayLongPress={450} onPress={() => void openMessage(message)} onLongPress={() => showMessageActions(message)} style={({ pressed }) => [styles.messageRow, !message.isRead && styles.unreadMessageRow, pressed && styles.messageRowPressed]}>
-                        <View style={[styles.avatar, !message.isRead && styles.unreadAvatar]}><Text style={styles.avatarText}>{senderInitial(message)}</Text></View>
-                        <View style={styles.messageContent}>
-                            <View style={styles.messageTopline}>
-                                <Text numberOfLines={1} style={[styles.sender, !message.isRead && styles.unreadText]}>{senderName(message)}</Text>
-                                <Text style={[styles.messageTime, !message.isRead && styles.unreadText]}>{formatMailDate(message.receivedAt)}</Text>
-                            </View>
-                            <Text numberOfLines={1} style={[styles.subject, !message.isRead && styles.unreadText]}>{message.subject || '(No subject)'}</Text>
-                            <Text numberOfLines={2} style={styles.preview}>{mailExcerpt(message.preview) || 'No preview available.'}</Text>
-                            {message.hasAttachment && <View style={styles.attachmentHint}><Paperclip color={theme.textSoft} size={12} /><Text style={styles.attachmentText}>Attachment</Text></View>}
-                        </View>
-                    </Pressable>)}
-                    {!!cursor && <View style={styles.loadMore}><PillButton label={loading ? 'Loading…' : 'Load more messages'} onPress={() => void refresh(cursor)} disabled={loading || busy} /></View>}
-                </View>
-            </>}
-            {view === 'message' && !selectedMessage && <GlassCard><Text style={styles.muted}>{loading ? 'Loading message…' : 'Message unavailable.'}</Text></GlassCard>}
-            {view === 'message' && selectedMessage && <>
-                {moreOpen && <GlassCard style={styles.moreActionsCard}>
-                    {([
-                        ['Move to', FolderInput], ['Label', Tag], ['Mark as unimportant', Flag], ['Snooze', Bell], ['Add to reminders', CircleHelp],
-                        ['Ignore', VolumeX], [lightMessage ? 'View in dark theme' : 'View in light theme', Sun], ['Print', Printer], [autoFit ? 'Undo auto-fit' : 'Auto-fit', Languages],
-                        ['Report spam', ShieldAlert], ['Report illegal content', ShieldAlert],
-                    ] as const).map(([label, Icon], index) => <Pressable key={label} accessibilityRole='button' onPress={() => moreAction(label)} style={[styles.readerMenuRow, index === 5 || index === 9 ? styles.readerMenuDivider : undefined]}>
-                        <Icon color={label.startsWith('Report') ? theme.danger : theme.textMuted} size={19} /><Text style={[styles.readerMenuLabel, label.startsWith('Report') && { color: theme.danger }]}>{label}</Text>
-                    </Pressable>)}
+            </View> : undefined} refreshing={pullRefreshing} onRefresh={view === 'list' ? () => { if (!busy && !busyRef.current) void refresh(undefined, true) } : undefined}>
+                {!!error && (view !== 'list' || messages.length > 0) && <InlineNotice message={error} />}
+                {!!overview?.notice && <InlineNotice message={overview.notice} />}
+                {!authenticated && <InlineNotice message='Sign in to load your mail.' />}
+                {view === 'compose' && <GlassCard>
+                    <Text style={styles.muted}>From: {overview?.mailboxAddress}</Text>
+                    <View style={styles.stack}>{field('to', 'To')}{field('cc', 'Cc')}{field('bcc', 'Bcc')}{field('subject', 'Subject')}{field('textBody', 'Message', true)}
+                        <PillButton label={preparingAttachments ? 'Reading files…' : 'Attach files'} disabled={busy} onPress={() => void attachFiles()} />
+                        {draft.attachments.map((item, index) => <View key={`${index}:${item.name}`} style={styles.message}>
+                            <Text style={{ color: theme.text }}>{item.name}</Text>
+                            <Text style={styles.caption}>{Math.ceil(item.size / 1024).toLocaleString()} KB</Text>
+                            <PillButton label={`Remove ${item.name}`} small disabled={busy} onPress={() => setComposer(current => editMailComposer(current, { attachments: current.draft.attachments.filter((_, position) => position !== index) }))} />
+                        </View>)}
+                        <PillButton label={preparingAttachments ? 'Reading files…' : busy ? 'Sending…' : 'Send'} tone='accent' disabled={busy || !canSendMail(draft)} onPress={() => void submit()} />
+                    </View>
                 </GlassCard>}
-                <View style={styles.subjectBlock}>
-                    <View style={styles.subjectHeader}><Text selectable style={styles.readerSubject}>{selectedMessage.subject || '(No subject)'}</Text><Pressable accessibilityRole='button' accessibilityLabel={selectedMessage.isFlagged ? 'Remove favorite' : 'Add favorite'} onPress={() => void toggleFlag(selectedMessage)} style={styles.favoriteButton}><Star color={selectedMessage.isFlagged ? theme.accent : theme.textMuted} fill={selectedMessage.isFlagged ? theme.accent : 'transparent'} size={23} /></Pressable></View>
-                    {!!selectedFolder?.name && <Text style={styles.folderChip}>{selectedFolder.name}</Text>}
+                {view === 'reminders' && <View style={styles.reminderList}>
+                    {!reminders.length && <GlassCard><Text style={styles.muted}>{loading ? 'Loading reminders…' : 'No reminders yet.'}</Text></GlassCard>}
+                    {reminders.map(reminder => <GlassCard key={reminder.id} style={styles.reminderCard}>
+                        <View style={{ flex: 1, gap: 4 }}><Text style={styles.subject}>{reminder.subject || '(No subject)'}</Text><Text style={styles.muted}>{reminder.sender}</Text><Text style={styles.caption}>{formatMailDate(reminder.createdAt)}</Text></View>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Complete reminder' onPress={() => {
+                            void completeMailReminder(settings, reminder.id).then(() => setReminders(rows => rows.filter(row => row.id !== reminder.id))).catch(cause => Alert.alert('Unable to complete reminder', errorMessage(cause)))
+                        }} style={styles.completeReminder}><Check color={theme.textMuted} size={18} /></Pressable>
+                    </GlassCard>)}
+                </View>}
+                {view === 'list' && <>
+                    <View style={styles.mailControls}>
+                        {searchOpen && <View style={styles.searchField}>
+                            <Search color={theme.textMuted} size={19} />
+                            <VoiceTextInput accessibilityLabel='Search this folder' value={query} onChangeText={setQuery} onSubmitEditing={() => applySearch(query.trim())} placeholder='Search mail' placeholderTextColor={theme.textSoft} style={styles.searchInput} returnKeyType='search' editable={!busy} />
+                            {!!query.trim() && <Pressable accessibilityRole='button' accessibilityLabel='Search mail' onPress={() => applySearch(query.trim())} disabled={loading || !overview}><Text style={styles.searchAction}>Search</Text></Pressable>}
+                            {!!query && <Pressable accessibilityRole='button' accessibilityLabel='Clear search' onPress={() => { setQuery(''); applySearch('') }} hitSlop={10}><Text style={styles.clearSearch}>×</Text></Pressable>}
+                        </View>}
+                        <View style={styles.mailToolbar}>
+                            <Pressable accessibilityRole='button' accessibilityLabel={`Choose mailbox, currently ${overview?.accessibleAccounts.find(account => account.id === overview.mailboxUser)?.name || overview?.mailboxAddress || 'mailbox'}`} accessibilityState={{ expanded: showAccounts }} style={styles.selectorButton} onPress={() => { setShowAccounts(value => !value); setShowFolders(false) }} disabled={!overview || busy}>
+                                <Text numberOfLines={1} style={styles.folderLabel}>{overview?.accessibleAccounts.find(account => account.id === overview.mailboxUser)?.name || overview?.mailboxAddress || 'Mailbox'}</Text><ChevronDown color={theme.textMuted} size={16} />
+                            </Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel={`Choose mailbox folder, currently ${selectedFolder?.name || 'Inbox'}`} accessibilityState={{ expanded: showFolders }} style={styles.selectorButton} onPress={() => { setShowFolders(value => !value); setShowAccounts(false) }} disabled={!overview || busy}>
+                                <Text numberOfLines={1} style={styles.folderLabel}>{selectedFolder?.name || 'Inbox'}</Text><ChevronDown color={theme.textMuted} size={16} />
+                            </Pressable>
+                        </View>
+                        {showAccounts && <View style={styles.folderPanel}>
+                            {overview?.accessibleAccounts.map(account => <Pressable key={account.id} accessibilityRole='button' accessibilityLabel={`Mailbox ${account.name || account.address}${account.unreadCount ? `, ${account.unreadCount} unread` : ''}`} accessibilityState={{ selected: overview.mailboxUser === account.id }} style={[styles.folderOption, overview.mailboxUser === account.id && styles.folderOptionSelected]} onPress={() => selectAccount(account.id)} disabled={loading || busy}>
+                                <Text numberOfLines={1} style={[styles.folderOptionLabel, overview.mailboxUser === account.id && styles.folderOptionLabelSelected]}>{account.name || account.address}</Text>
+                                {!!account.unreadCount && <Text style={styles.folderUnread}>{account.unreadCount}</Text>}
+                            </Pressable>)}
+                        </View>}
+                        {showFolders && <View style={styles.folderPanel}>
+                            {overview?.mailboxes.map(box => <Pressable key={box.id} accessibilityRole='button' accessibilityState={{ selected: overview.selectedMailboxId === box.id }} style={[styles.folderOption, overview.selectedMailboxId === box.id && styles.folderOptionSelected]} onPress={() => selectFolder(box.id)} disabled={busy || loading}>
+                                <Text style={[styles.folderOptionLabel, overview.selectedMailboxId === box.id && styles.folderOptionLabelSelected]}>{box.name}</Text>
+                                {!!box.unreadEmails && <Text style={styles.folderUnread}>{box.unreadEmails}</Text>}
+                            </Pressable>)}
+                            <View style={styles.newFolderRow}>
+                                <VoiceTextInput accessibilityLabel='New folder name' value={folderName} onChangeText={setFolderName} placeholder='New folder name' placeholderTextColor={theme.textSoft} style={[styles.input, { flex: 1 }]} editable={!busy} />
+                                <PillButton label='Add' small disabled={busy || !folderName.trim()} onPress={() => {
+                                    if (!overview || busyRef.current) return
+                                    busyRef.current = true; setBusy(true)
+                                    void addMailFolder(settings, overview.mailboxUser, folderName.trim()).then(async () => { setFolderName(''); await refresh() }).catch(cause => Alert.alert('Unable to create folder', errorMessage(cause))).finally(() => { busyRef.current = false; setBusy(false) })
+                                }} />
+                            </View>
+                        </View>}
+                    </View>
+                    <View style={styles.messageList}>
+                        {!messages.length && <View style={styles.emptyState}>
+                            <Mail color={theme.textSoft} size={30} strokeWidth={1.6} />
+                            <Text style={styles.emptyTitle}>{loading ? 'Loading mail…' : error ? 'Mail is temporarily unavailable' : activeQuery ? 'No matching messages' : 'You’re all caught up'}</Text>
+                            <Text style={styles.muted}>{loading ? 'Your messages will appear here.' : error ? 'Trying again automatically…' : activeQuery ? 'Try another search or clear the search field.' : 'New messages in this mailbox will appear here.'}</Text>
+                        </View>}
+                        {messages.map(message => <Pressable key={message.id} accessibilityRole='button' accessibilityLabel={`${message.isRead ? '' : 'Unread. '}${senderName(message)}. ${message.subject || 'No subject'}. ${mailExcerpt(message.preview)}`} accessibilityHint='Tap to open. Touch and hold for message actions.' disabled={loading || busy} delayLongPress={450} onPress={() => void openMessage(message)} onLongPress={() => showMessageActions(message)} style={({ pressed }) => [styles.messageRow, !message.isRead && styles.unreadMessageRow, pressed && styles.messageRowPressed]}>
+                            <View style={[styles.avatar, !message.isRead && styles.unreadAvatar]}><Text style={styles.avatarText}>{senderInitial(message)}</Text></View>
+                            <View style={styles.messageContent}>
+                                <View style={styles.messageTopline}>
+                                    <Text numberOfLines={1} style={[styles.sender, !message.isRead && styles.unreadText]}>{senderName(message)}</Text>
+                                    <Text style={[styles.messageTime, !message.isRead && styles.unreadText]}>{formatMailDate(message.receivedAt)}</Text>
+                                </View>
+                                <Text numberOfLines={1} style={[styles.subject, !message.isRead && styles.unreadText]}>{message.subject || '(No subject)'}</Text>
+                                <Text numberOfLines={2} style={styles.preview}>{mailExcerpt(message.preview) || 'No preview available.'}</Text>
+                                {message.hasAttachment && <View style={styles.attachmentHint}><Paperclip color={theme.textSoft} size={12} /><Text style={styles.attachmentText}>Attachment</Text></View>}
+                            </View>
+                        </Pressable>)}
+                        {!!cursor && <View style={styles.loadMore}><PillButton label={loading ? 'Loading…' : 'Load more messages'} onPress={() => void refresh(cursor)} disabled={loading || busy} /></View>}
+                    </View>
+                </>}
+                {view === 'message' && !selectedMessage && <GlassCard><Text style={styles.muted}>{loading ? 'Loading message…' : 'Message unavailable.'}</Text></GlassCard>}
+                {view === 'message' && selectedMessage && <>
+                    {moreOpen && <GlassCard style={styles.moreActionsCard}>
+                        {([
+                            ['Move to', FolderInput], ['Label', Tag], ['Mark as unimportant', Flag], ['Snooze', Bell], ['Add to reminders', CircleHelp],
+                            ['Ignore', VolumeX], [lightMessage ? 'View in dark theme' : 'View in light theme', Sun], ['Print', Printer], [autoFit ? 'Undo auto-fit' : 'Auto-fit', Languages],
+                            ['Report spam', ShieldAlert], ['Report illegal content', ShieldAlert],
+                        ] as const).map(([label, Icon], index) => <Pressable key={label} accessibilityRole='button' onPress={() => moreAction(label)} style={[styles.readerMenuRow, index === 5 || index === 9 ? styles.readerMenuDivider : undefined]}>
+                            <Icon color={label.startsWith('Report') ? theme.danger : theme.textMuted} size={19} /><Text style={[styles.readerMenuLabel, label.startsWith('Report') && { color: theme.danger }]}>{label}</Text>
+                        </Pressable>)}
+                    </GlassCard>}
+                    <View style={styles.subjectBlock}>
+                        <View style={styles.subjectHeader}><Text selectable style={styles.readerSubject}>{selectedMessage.subject || '(No subject)'}</Text><Pressable accessibilityRole='button' accessibilityLabel={selectedMessage.isFlagged ? 'Remove favorite' : 'Add favorite'} onPress={() => void toggleFlag(selectedMessage)} style={styles.favoriteButton}><Star color={selectedMessage.isFlagged ? theme.accent : theme.textMuted} fill={selectedMessage.isFlagged ? theme.accent : 'transparent'} size={23} /></Pressable></View>
+                        {!!selectedFolder?.name && <Text style={styles.folderChip}>{selectedFolder.name}</Text>}
+                    </View>
+                    <GlassCard style={styles.messageOuterCard}>
+                        <View style={styles.senderHeader}>
+                            <View style={styles.avatar}><Text style={styles.avatarText}>{senderInitial(selectedMessage)}</Text></View>
+                            <View style={styles.senderMeta}><Text numberOfLines={1} style={styles.senderHeadline}>{senderName(selectedMessage)}</Text><Text style={styles.caption}>{formatMailDate(selectedMessage.receivedAt)}</Text></View>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' onPress={() => setQuickReactionsOpen(value => !value)} style={styles.smallIconButton}><Smile color={theme.textMuted} size={19} /></Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Forward' onPress={() => compose('forward')} disabled={busy || !overview?.canSend} style={styles.smallIconButton}><Forward color={theme.textMuted} size={19} /></Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel='More sender actions' onPress={() => setSenderMoreOpen(value => !value)} style={styles.smallIconButton}><Ellipsis color={theme.textMuted} size={19} /></Pressable>
+                        </View>
+                        {senderMoreOpen && <View style={styles.senderMenu}>{([
+                            ['Reply', ArrowLeft, () => { setSenderMoreOpen(false); compose('reply') }],
+                            ['Forward', Forward, () => { setSenderMoreOpen(false); compose('forward') }],
+                            ['Print', Printer, () => { setSenderMoreOpen(false); void printMessage().catch(cause => Alert.alert('Unable to print message', errorMessage(cause))) }],
+                            ['Block sender', VolumeX, () => { setSenderMoreOpen(false); void action('ignore') }],
+                            ['Report spam', ShieldAlert, () => { setSenderMoreOpen(false); void action('junk') }],
+                        ] as Array<[string, typeof ArrowLeft, () => void]>).map(([label, Icon, onPress]) => <Pressable key={label} accessibilityRole='button' onPress={onPress} style={styles.senderMenuOption}><Icon color={theme.textMuted} size={17} /><Text style={styles.readerMenuLabel}>{label}</Text></Pressable>)}</View>}
+                        <Pressable accessibilityRole='button' accessibilityState={{ expanded: senderDetailsOpen }} onPress={() => setSenderDetailsOpen(value => !value)} style={styles.recipientsToggle}>
+                            <Text numberOfLines={1} style={styles.caption}>To {recipients(selectedMessage.to)}{selectedMessage.cc.length ? `, Cc ${recipients(selectedMessage.cc)}` : ''}</Text><ChevronDown color={theme.textSoft} size={16} style={senderDetailsOpen ? { transform: [{ rotate: '180deg' }] } : undefined} />
+                        </Pressable>
+                        {senderDetailsOpen && <View style={styles.senderDetails}>
+                            {[['From', recipients(selectedMessage.from)], ['Reply to', selectedMessage.replyTo.length ? recipients(selectedMessage.replyTo) : recipients(selectedMessage.from)], ['To', recipients(selectedMessage.to)], ...(selectedMessage.cc.length ? [['Cc', recipients(selectedMessage.cc)]] : []), ['Date', new Date(selectedMessage.receivedAt).toLocaleString()]].map(([label, value]) => <View key={label} style={styles.detailRow}><Text style={styles.detailLabel}>{label}</Text><Text selectable style={styles.detailValue}>{value}</Text></View>)}
+                            <View style={styles.encryptionRow}><LockKeyhole color={selectedMessage.transportSecurity.status === 'encrypted' ? theme.success : theme.textMuted} size={17} /><View style={{ flex: 1 }}><Text style={styles.detailValue}>{selectedMessage.transportSecurity.status === 'encrypted' ? [selectedMessage.transportSecurity.protocol || 'TLS', selectedMessage.transportSecurity.cipher].filter(Boolean).join(' · ') : 'Transport encryption details not reported'}</Text><Pressable accessibilityRole='link' onPress={() => void Linking.openURL('https://hanasand.com/help/email-encryption')}><Text style={styles.helpLink}>Find out more</Text></Pressable></View></View>
+                        </View>}
+                        {quickReactionsOpen && <View style={styles.reactionRow}>{['👍', '❤️', '😂', '😮', '🙏'].map(emoji => <Pressable key={emoji} accessibilityRole='button' accessibilityLabel={`React ${emoji}`} accessibilityState={{ selected: reactions.mine.includes(emoji) }} onPress={() => void toggleReaction(emoji)} style={[styles.reactionButton, reactions.mine.includes(emoji) && styles.reactionSelected]}><Text style={styles.reactionEmoji}>{emoji}</Text>{!!reactions.counts[emoji] && <Text style={styles.reactionCount}>{reactions.counts[emoji]}</Text>}</Pressable>)}</View>}
+                        {translationOpen && <View style={styles.translationCard}><Languages color={theme.textMuted} size={18} /><Pressable accessibilityRole='button' disabled={translationLoading} onPress={() => void translateMessage()} style={{ flex: 1 }}><Text style={styles.translationLabel}>{translationLoading ? 'Translating…' : translatedBody ? 'Translated' : `Translate to ${settings.language === 'nb' ? 'Norwegian' : settings.language === 'es' ? 'Spanish' : 'English'}`}</Text></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Never translate this message' onPress={() => void neverTranslateSender()}><Text style={styles.translationNever}>Never</Text></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Close translation prompt' onPress={() => setTranslationOpen(false)} style={styles.closeTranslation}><X color={theme.textMuted} size={19} /></Pressable></View>}
+                        <View style={[styles.bodyCard, lightMessage && styles.lightBodyCard]}>
+                            {selectedMessage.htmlBody ? <WebView
+                                source={{ html: safeMailHtml(selectedMessage.htmlBody, lightMessage ? '#171719' : theme.text, autoFit) }}
+                                originWhitelist={['about:blank']}
+                                javaScriptEnabled={false}
+                                domStorageEnabled={false}
+                                allowFileAccess={false}
+                                allowUniversalAccessFromFileURLs={false}
+                                mixedContentMode='never'
+                                setSupportMultipleWindows={false}
+                                onShouldStartLoadWithRequest={request => request.url === 'about:blank'}
+                                scrollEnabled={false}
+                                style={{ height: Math.min(920, Math.max(280, Math.ceil(selectedMessage.htmlBody.length / 42) * 23)), backgroundColor: 'transparent' }}
+                            /> : <Text selectable style={[styles.bodyText, lightMessage && styles.lightBodyText, autoFit && selectedMessage.textBody.length > 3000 && { fontSize: 14, lineHeight: 21 }]}>{selectedMessage.textBody || selectedMessage.preview || 'No plain text content.'}</Text>}
+                        </View>
+                        {!!translatedBody && <View style={styles.bodyCard}><Text selectable style={styles.bodyText}>{translatedBody}</Text></View>}
+                    </GlassCard>
+                    {labelPanelOpen && <GlassCard><View style={styles.moveHeader}><Text style={styles.moveTitle}>Label</Text><Pressable accessibilityRole='button' onPress={() => setLabelPanelOpen(false)}><X color={theme.textMuted} size={19} /></Pressable></View><View style={styles.labelForm}><VoiceTextInput accessibilityLabel='Label name' value={labelName} onChangeText={setLabelName} placeholder='Label name' placeholderTextColor={theme.textSoft} style={[styles.input, { flex: 1 }]} /><PillButton label='Add' small disabled={!labelName.trim() || busy} onPress={() => void action('label', undefined, { labelName: labelName.trim() })} /></View></GlassCard>}
+                    {moving && <GlassCard><View style={styles.moveHeader}><Text style={styles.moveTitle}>Move to</Text><Pressable accessibilityRole='button' onPress={() => setMoving(false)}><X color={theme.textMuted} size={19} /></Pressable></View><View style={styles.stack}>{overview?.mailboxes.filter(box => box.id !== overview.selectedMailboxId).map(box => <PillButton label={box.name} small key={box.id} disabled={busy} onPress={() => void action('move', box.id)} />)}</View></GlassCard>}
+                </>}
+            </Screen>
+            <Modal visible={!!previewAttachment} animationType='fade' presentationStyle='fullScreen' onRequestClose={() => setPreviewAttachment(null)}>
+                <View style={styles.previewScreen}>
+                    <View style={styles.previewToolbar}>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Download attachment' onPress={() => void downloadPreviewAttachment()} style={styles.previewControl}><ArrowDownToLine color={theme.text} size={21} /></Pressable>
+                        <Text numberOfLines={1} style={styles.previewFilename}>{previewAttachment?.name}</Text>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Report attachment' onPress={reportPreviewAttachment} style={styles.previewControl}><ShieldAlert color={theme.danger} size={21} /></Pressable>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Close preview' onPress={() => setPreviewAttachment(null)} style={styles.previewControl}><X color={theme.text} size={22} /></Pressable>
+                    </View>
+                    <View style={styles.previewImageArea} {...previewPanResponder.panHandlers}>
+                        {previewAttachment && attachmentPreviews[previewAttachment.blobId] ? <Image source={{ uri: attachmentPreviews[previewAttachment.blobId] }} resizeMode='contain' style={styles.previewImage} /> : <View style={styles.previewFileFallback}><Paperclip color={theme.textMuted} size={44} /><Text style={styles.previewFilename}>{previewAttachment?.name}</Text></View>}
+                    </View>
+                    <View style={styles.previewNavigation}>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Previous attachment' disabled={previewIndex <= 0} onPress={() => setPreviewAttachment(imageAttachments[previewIndex - 1])} style={[styles.previewControl, previewIndex <= 0 && styles.previewControlDisabled]}><ArrowLeft color={theme.text} size={22} /></Pressable>
+                        <Text style={styles.previewCount}>{previewIndex >= 0 ? `${previewIndex + 1} of ${imageAttachments.length}` : 'Attachment'}</Text>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Next attachment' disabled={previewIndex < 0 || previewIndex >= imageAttachments.length - 1} onPress={() => setPreviewAttachment(imageAttachments[previewIndex + 1])} style={[styles.previewControl, (previewIndex < 0 || previewIndex >= imageAttachments.length - 1) && styles.previewControlDisabled]}><ArrowRight color={theme.text} size={22} /></Pressable>
+                    </View>
                 </View>
-                <GlassCard style={styles.messageOuterCard}>
-                    <View style={styles.senderHeader}>
-                        <View style={styles.avatar}><Text style={styles.avatarText}>{senderInitial(selectedMessage)}</Text></View>
-                        <View style={styles.senderMeta}><Text numberOfLines={1} style={styles.senderHeadline}>{senderName(selectedMessage)}</Text><Text style={styles.caption}>{formatMailDate(selectedMessage.receivedAt)}</Text></View>
-                        <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' onPress={() => setQuickReactionsOpen(value => !value)} style={styles.smallIconButton}><Smile color={theme.textMuted} size={19} /></Pressable>
-                        <Pressable accessibilityRole='button' accessibilityLabel='Forward' onPress={() => compose('forward')} disabled={busy || !overview?.canSend} style={styles.smallIconButton}><Forward color={theme.textMuted} size={19} /></Pressable>
-                        <Pressable accessibilityRole='button' accessibilityLabel='More sender actions' onPress={() => setSenderMoreOpen(value => !value)} style={styles.smallIconButton}><Ellipsis color={theme.textMuted} size={19} /></Pressable>
-                    </View>
-                    {senderMoreOpen && <View style={styles.senderMenu}>{([
-                        ['Reply', ArrowLeft, () => { setSenderMoreOpen(false); compose('reply') }],
-                        ['Forward', Forward, () => { setSenderMoreOpen(false); compose('forward') }],
-                        ['Print', Printer, () => { setSenderMoreOpen(false); void printMessage().catch(cause => Alert.alert('Unable to print message', errorMessage(cause))) }],
-                        ['Block sender', VolumeX, () => { setSenderMoreOpen(false); void action('ignore') }],
-                        ['Report spam', ShieldAlert, () => { setSenderMoreOpen(false); void action('junk') }],
-                    ] as Array<[string, typeof ArrowLeft, () => void]>).map(([label, Icon, onPress]) => <Pressable key={label} accessibilityRole='button' onPress={onPress} style={styles.senderMenuOption}><Icon color={theme.textMuted} size={17} /><Text style={styles.readerMenuLabel}>{label}</Text></Pressable>)}</View>}
-                    <Pressable accessibilityRole='button' accessibilityState={{ expanded: senderDetailsOpen }} onPress={() => setSenderDetailsOpen(value => !value)} style={styles.recipientsToggle}>
-                        <Text numberOfLines={1} style={styles.caption}>To {recipients(selectedMessage.to)}{selectedMessage.cc.length ? `, Cc ${recipients(selectedMessage.cc)}` : ''}</Text><ChevronDown color={theme.textSoft} size={16} style={senderDetailsOpen ? { transform: [{ rotate: '180deg' }] } : undefined} />
-                    </Pressable>
-                    {senderDetailsOpen && <View style={styles.senderDetails}>
-                        {[['From', recipients(selectedMessage.from)], ['Reply to', selectedMessage.replyTo.length ? recipients(selectedMessage.replyTo) : recipients(selectedMessage.from)], ['To', recipients(selectedMessage.to)], ...(selectedMessage.cc.length ? [['Cc', recipients(selectedMessage.cc)]] : []), ['Date', new Date(selectedMessage.receivedAt).toLocaleString()]].map(([label, value]) => <View key={label} style={styles.detailRow}><Text style={styles.detailLabel}>{label}</Text><Text selectable style={styles.detailValue}>{value}</Text></View>)}
-                        <View style={styles.encryptionRow}><LockKeyhole color={selectedMessage.transportSecurity.status === 'encrypted' ? theme.success : theme.textMuted} size={17} /><View style={{ flex: 1 }}><Text style={styles.detailValue}>{selectedMessage.transportSecurity.status === 'encrypted' ? [selectedMessage.transportSecurity.protocol || 'TLS', selectedMessage.transportSecurity.cipher].filter(Boolean).join(' · ') : 'Transport encryption details not reported'}</Text><Pressable accessibilityRole='link' onPress={() => void Linking.openURL('https://hanasand.com/help/email-encryption')}><Text style={styles.helpLink}>Find out more</Text></Pressable></View></View>
-                    </View>}
-                    {quickReactionsOpen && <View style={styles.reactionRow}>{['👍', '❤️', '😂', '😮', '🙏'].map(emoji => <Pressable key={emoji} accessibilityRole='button' accessibilityLabel={`React ${emoji}`} accessibilityState={{ selected: reactions.mine.includes(emoji) }} onPress={() => void toggleReaction(emoji)} style={[styles.reactionButton, reactions.mine.includes(emoji) && styles.reactionSelected]}><Text style={styles.reactionEmoji}>{emoji}</Text>{!!reactions.counts[emoji] && <Text style={styles.reactionCount}>{reactions.counts[emoji]}</Text>}</Pressable>)}</View>}
-                    {translationOpen && <View style={styles.translationCard}><Languages color={theme.textMuted} size={18} /><Pressable accessibilityRole='button' disabled={translationLoading} onPress={() => void translateMessage()} style={{ flex: 1 }}><Text style={styles.translationLabel}>{translationLoading ? 'Translating…' : translatedBody ? 'Translated' : `Translate to ${settings.language === 'nb' ? 'Norwegian' : settings.language === 'es' ? 'Spanish' : 'English'}`}</Text></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Never translate this message' onPress={() => void neverTranslateSender()}><Text style={styles.translationNever}>Never</Text></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Close translation prompt' onPress={() => setTranslationOpen(false)} style={styles.closeTranslation}><X color={theme.textMuted} size={19} /></Pressable></View>}
-                    <View style={[styles.bodyCard, lightMessage && styles.lightBodyCard]}>
-                        {selectedMessage.htmlBody ? <WebView
-                            source={{ html: safeMailHtml(selectedMessage.htmlBody, lightMessage ? '#171719' : theme.text, autoFit) }}
-                            originWhitelist={['about:blank']}
-                            javaScriptEnabled={false}
-                            domStorageEnabled={false}
-                            allowFileAccess={false}
-                            allowUniversalAccessFromFileURLs={false}
-                            mixedContentMode='never'
-                            setSupportMultipleWindows={false}
-                            onShouldStartLoadWithRequest={request => request.url === 'about:blank'}
-                            scrollEnabled={false}
-                            style={{ height: Math.min(920, Math.max(280, Math.ceil(selectedMessage.htmlBody.length / 42) * 23)), backgroundColor: 'transparent' }}
-                        /> : <Text selectable style={[styles.bodyText, lightMessage && styles.lightBodyText, autoFit && selectedMessage.textBody.length > 3000 && { fontSize: 14, lineHeight: 21 }]}>{selectedMessage.textBody || selectedMessage.preview || 'No plain text content.'}</Text>}
-                    </View>
-                    {!!translatedBody && <View style={styles.bodyCard}><Text selectable style={styles.bodyText}>{translatedBody}</Text></View>}
-                </GlassCard>
-                {labelPanelOpen && <GlassCard><View style={styles.moveHeader}><Text style={styles.moveTitle}>Label</Text><Pressable accessibilityRole='button' onPress={() => setLabelPanelOpen(false)}><X color={theme.textMuted} size={19} /></Pressable></View><View style={styles.labelForm}><VoiceTextInput accessibilityLabel='Label name' value={labelName} onChangeText={setLabelName} placeholder='Label name' placeholderTextColor={theme.textSoft} style={[styles.input, { flex: 1 }]} /><PillButton label='Add' small disabled={!labelName.trim() || busy} onPress={() => void action('label', undefined, { labelName: labelName.trim() })} /></View></GlassCard>}
-                {moving && <GlassCard><View style={styles.moveHeader}><Text style={styles.moveTitle}>Move to</Text><Pressable accessibilityRole='button' onPress={() => setMoving(false)}><X color={theme.textMuted} size={19} /></Pressable></View><View style={styles.stack}>{overview?.mailboxes.filter(box => box.id !== overview.selectedMailboxId).map(box => <PillButton label={box.name} small key={box.id} disabled={busy} onPress={() => void action('move', box.id)} />)}</View></GlassCard>}
-            </>}
-        </Screen>
+            </Modal>
+        </>
     )
 }
 
@@ -819,6 +869,16 @@ function createStyles(theme: ThemePalette) {
         attachmentTileName: { color: theme.text, fontSize: 12, fontWeight: '500' },
         bottomReplyActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
         bottomEmojiButton: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: theme.surfaceStrong, borderWidth: 1, borderColor: theme.surfaceBorderSoft },
+        previewScreen: { flex: 1, backgroundColor: theme.background, paddingHorizontal: spacing.lg, paddingTop: 48, paddingBottom: 28, justifyContent: 'space-between' },
+        previewToolbar: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8 },
+        previewControl: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surfaceStrong, borderWidth: 1, borderColor: theme.surfaceBorderSoft },
+        previewControlDisabled: { opacity: 0.35 },
+        previewFilename: { color: theme.text, fontSize: 13, flex: 1, textAlign: 'center' },
+        previewImageArea: { flex: 1, alignItems: 'center', justifyContent: 'center', marginVertical: spacing.md },
+        previewImage: { width: '100%', height: '100%' },
+        previewFileFallback: { alignItems: 'center', justifyContent: 'center', gap: spacing.md },
+        previewNavigation: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 24 },
+        previewCount: { color: theme.textMuted, fontSize: 13, minWidth: 74, textAlign: 'center' },
         moveHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
         moveTitle: { color: theme.text, fontWeight: '700', fontSize: 15 },
         labelForm: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md },
