@@ -60,3 +60,57 @@ export async function loadHostAccess(settings: AppSettings, signal: AbortSignal)
         users: rows(payload.users).map(row => ({ id: text(row.id), name: text(row.name), username: text(row.username), keyCount: count(row.keyCount) })),
     }
 }
+
+export type HostIdentity = 'inspur' | 'ovh'
+export type HostPowerImpact = { runningVmCount: number; unverifiedVmCount: number; checkedAt: string; hostStatus: 'online' | 'offline' | 'unknown' }
+export type HostMetrics = {
+    sampledAt: string
+    cpuPercent: number | null
+    memoryPercent: number | null
+    memoryTotalBytes: number | null
+    memoryAvailableBytes: number | null
+    storage: Array<{ path: string; usedPercent: number | null; totalBytes: number | null; availableBytes: number | null; error: string }>
+    storageTargets: Array<{ name: string; path: string; usedPercent: number | null; totalBytes: number | null; availableBytes: number | null; error: string }>
+    temperatures: Array<{ label: string; value: number | null; unit: string }>
+    power: Array<{ label: string; value: number | null; unit: string }>
+    gpus: Array<{ name: string; usedPercent: number | null }>
+    unavailable: string[]
+}
+export type HostPowerAction = 'poweroff' | 'reboot'
+
+export async function loadHostPowerImpact(settings: AppSettings, host: HostIdentity, signal: AbortSignal): Promise<HostPowerImpact> {
+    const payload = object(await accountRequest<unknown>(settings, `host-overview/${host}`, { signal }))
+    const runningVmCount = count(payload.runningVmCount), unverifiedVmCount = count(payload.unverifiedVmCount)
+    const checkedAt = text(payload.checkedAt)
+    const hostStatus = payload.hostStatus === 'online' || payload.hostStatus === 'offline' ? payload.hostStatus : 'unknown'
+    if (payload.host !== host || runningVmCount === null || unverifiedVmCount === null || !Number.isFinite(Date.parse(checkedAt))) throw new Error('Host VM activity could not be verified.')
+    return { runningVmCount, unverifiedVmCount, checkedAt, hostStatus }
+}
+
+function metricNumber(value: unknown) { return typeof value === 'number' && Number.isFinite(value) ? value : null }
+function metricText(value: unknown) { return typeof value === 'string' ? value : '' }
+function metricRows(value: unknown) { return Array.isArray(value) ? value.map(object) : [] }
+function metricPercent(value: unknown) { const number = metricNumber(value); return number === null ? null : Math.max(0, Math.min(100, number)) }
+
+export async function loadHostMetrics(settings: AppSettings, host: HostIdentity, signal: AbortSignal): Promise<HostMetrics> {
+    const response = object(await accountRequest<unknown>(settings, 'metrics', { signal }))
+    const payload = object(response.data || response)
+    const sample = host === 'inspur' ? object(payload.host) : object(object(payload.hosts).ovhcloud)
+    const storage = metricRows(sample.storage).map(row => ({ path: metricText(row.path) || 'Filesystem', usedPercent: metricPercent(row.usedPercent), totalBytes: metricNumber(row.totalBytes), availableBytes: metricNumber(row.availableBytes), error: metricText(row.error) }))
+    const storageTargets = Object.entries(object(sample.storageTargets)).map(([name, value]) => {
+        const row = object(value)
+        return { name, path: metricText(row.path) || name, usedPercent: metricPercent(row.usedPercent), totalBytes: metricNumber(row.totalBytes), availableBytes: metricNumber(row.availableBytes), error: metricText(row.error) }
+    })
+    const temperatures = metricRows(sample.temperatures).map(row => ({ label: metricText(row.label) || 'Sensor', value: metricNumber(row.value), unit: metricText(row.unit) }))
+    const power = metricRows(sample.power).map(row => ({ label: metricText(row.label) || 'Device', value: metricNumber(row.value), unit: metricText(row.unit) }))
+    const gpus = metricRows(sample.gpus).map(row => ({ name: metricText(row.name) || metricText(row.id) || 'GPU', usedPercent: metricPercent(row.usedPercent) }))
+    const unavailable = strings(sample.unavailable)
+    if (!sample.sampledAt || !Number.isFinite(Date.parse(String(sample.sampledAt)))) throw new Error(`${host === 'inspur' ? 'Inspur' : 'OVH'} telemetry is unavailable.`)
+    return { sampledAt: String(sample.sampledAt), cpuPercent: metricPercent(sample.cpuPercent), memoryPercent: metricPercent(sample.memoryPercent), memoryTotalBytes: metricNumber(sample.memoryTotalBytes), memoryAvailableBytes: metricNumber(sample.memoryAvailableBytes), storage, storageTargets, temperatures, power, gpus, unavailable }
+}
+
+export async function requestHostPowerAction(settings: AppSettings, host: HostIdentity, action: HostPowerAction, confirmation: string, impact: HostPowerImpact, signal: AbortSignal) {
+    const payload = object(await accountRequest<unknown>(settings, `host-overview/${host}/power`, { method: 'POST', signal, body: JSON.stringify({ action, confirmation, runningVmCount: impact.runningVmCount, unverifiedVmCount: impact.unverifiedVmCount }) }))
+    if (payload.status !== 'requested' || payload.host !== host || payload.action !== action || !Number.isFinite(Date.parse(text(payload.requestedAt)))) throw new Error('The host power request could not be confirmed. Refresh its status before trying again.')
+    return { requestedAt: text(payload.requestedAt), runningVmCount: count(payload.runningVmCount) ?? impact.runningVmCount, unverifiedVmCount: count(payload.unverifiedVmCount) ?? impact.unverifiedVmCount }
+}

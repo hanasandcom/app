@@ -4,29 +4,24 @@ import { Text } from '../components/LocalizedText'
 import { Info, KeyRound, Terminal } from 'lucide-react-native'
 import type { AppSettings } from '../types'
 import { accountToolKey, loadHostAccess } from '../lib/account-system-tools'
-import { openHostConsole } from '../lib/host-console'
-import { TerminalSurface } from '../features/terminal/TerminalSurface'
-import type { TerminalChannel } from '../features/terminal/channel'
 import { useRefreshOnReentry } from '../hooks/useRefreshOnReentry'
-import { GlassCard, InlineNotice, PillButton, useBottomBarRefreshReporter } from '../components/ui'
+import { GlassCard, InlineNotice, useBottomBarRefreshReporter } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 
 type HostAccess = Awaited<ReturnType<typeof loadHostAccess>>
 export type InfrastructureHost = HostAccess['hosts'][number]
 
-export function InfrastructureHosts({ settings, search = '', status = '', selectedHostId, onOpenHostDetails }: { settings: AppSettings; search?: string; status?: string; selectedHostId?: string; onOpenHostDetails?: (id: string) => void }) {
-    return <InfrastructureHostsForAccount key={accountToolKey(settings)} settings={settings} search={search} status={status} selectedHostId={selectedHostId} onOpenHostDetails={onOpenHostDetails} />
+export function InfrastructureHosts({ settings, search = '', status = '', onOpenHostDetails }: { settings: AppSettings; search?: string; status?: string; onOpenHostDetails?: (id: string, tab?: 'overview' | 'console') => void }) {
+    return <InfrastructureHostsForAccount key={accountToolKey(settings)} settings={settings} search={search} status={status} onOpenHostDetails={onOpenHostDetails} />
 }
 
-function InfrastructureHostsForAccount({ settings, search, status, selectedHostId, onOpenHostDetails }: { settings: AppSettings; search: string; status: string; selectedHostId?: string; onOpenHostDetails?: (id: string) => void }) {
+function InfrastructureHostsForAccount({ settings, search, status, onOpenHostDetails }: { settings: AppSettings; search: string; status: string; onOpenHostDetails?: (id: string, tab?: 'overview' | 'console') => void }) {
     const theme = useAppTheme()
     const [data, setData] = useState<HostAccess | null>(null)
     const [error, setError] = useState('')
     const [loading, setLoading] = useState(false)
     const [expandedHost, setExpandedHost] = useState('')
     const [detailsHost, setDetailsHost] = useState('')
-    const [consoleHost, setConsoleHost] = useState<string>('')
-    const [channel, setChannel] = useState<(TerminalChannel & { close(): void }) | null>(null)
     const refreshSource = useId()
     const reportRefreshState = useBottomBarRefreshReporter()
     const request = useRef<AbortController | null>(null)
@@ -54,21 +49,6 @@ function InfrastructureHostsForAccount({ settings, search, status, selectedHostI
         return () => reportRefreshState?.(refreshSource, false)
     }, [reportRefreshState, refreshSource, loading])
     useRefreshOnReentry(run, Boolean(settings.authToken && settings.userId))
-    useEffect(() => () => channel?.close(), [channel])
-
-    const showConsole = (id: string) => {
-        channel?.close()
-        setError('')
-        try {
-            const next = openHostConsole(settings, id)
-            setChannel(next)
-            setConsoleHost(id)
-        } catch (cause) {
-            setError(cause instanceof Error ? cause.message : 'Unable to open this host console.')
-            setConsoleHost('')
-        }
-    }
-    const closeConsole = () => { channel?.close(); setChannel(null); setConsoleHost('') }
     const text = { color: theme.textMuted, fontSize: 14, lineHeight: 20 }
     const detail = (label: string, value: string) => <View key={label} style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <Text style={{ color: theme.textMuted, fontSize: 13 }}>{label}</Text>
@@ -80,7 +60,7 @@ function InfrastructureHostsForAccount({ settings, search, status, selectedHostI
         const statusMatches = !status || status === 'running' && host.status === 'online' || status === 'stopped' && host.status === 'offline'
         return queryMatches && statusMatches
     }) || []
-    const displayedHosts = selectedHostId ? data?.hosts.filter(host => host.id === selectedHostId) || [] : hosts
+    const displayedHosts = hosts
     const filteredHosts = Boolean(needle || status)
 
     return <View style={{ gap: 10 }}>
@@ -90,9 +70,10 @@ function InfrastructureHostsForAccount({ settings, search, status, selectedHostI
         {data?.hosts.length === 0 && <Text style={text}>No hosts are currently available to this account.</Text>}
         {filteredHosts && data && data.hosts.length > 0 && hosts.length === 0 && <Text style={text}>No hosts match these filters.</Text>}
         {displayedHosts.map(host => <GlassCard key={host.id} style={{ gap: 14, padding: 16 }}>
+            <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} details`} onPress={() => onOpenHostDetails?.(host.id, 'overview')} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} details`} onPress={() => onOpenHostDetails?.(host.id)} style={{ flex: 1, minHeight: 40, justifyContent: 'center' }}><Text accessibilityRole='header' style={{ color: theme.text, fontSize: 21, fontWeight: '700' }}>{host.name}</Text></Pressable>
-                <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} host console`} disabled={Boolean(settings.impersonationToken || settings.impersonatingUserId)} onPress={() => showConsole(host.id)} style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.backgroundRaised, opacity: pressed ? 0.7 : 1 })}>
+                <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} details`} onPress={() => onOpenHostDetails?.(host.id, 'overview')} style={{ flex: 1, minHeight: 40, justifyContent: 'center' }}><Text accessibilityRole='header' style={{ color: theme.text, fontSize: 21, fontWeight: '700' }}>{host.name}</Text></Pressable>
+                <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} host console`} disabled={Boolean(settings.impersonationToken || settings.impersonatingUserId)} onPress={() => onOpenHostDetails?.(host.id, 'console')} style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.backgroundRaised, opacity: pressed ? 0.7 : 1 })}>
                     <Terminal size={19} color={theme.textMuted} />
                 </Pressable>
                 <Pressable accessibilityRole='button' accessibilityLabel={`${expandedHost === host.id ? 'Hide' : 'Show'} SSH users for ${host.name}`} accessibilityState={{ expanded: expandedHost === host.id }} onPress={() => setExpandedHost(current => current === host.id ? '' : host.id)} style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.backgroundRaised, opacity: pressed ? 0.7 : 1 })}>
@@ -102,11 +83,11 @@ function InfrastructureHostsForAccount({ settings, search, status, selectedHostI
                     <Info size={19} color={detailsHost === host.id ? theme.accent : theme.textMuted} />
                 </Pressable>
             </View>
-            <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} details`} onPress={() => onOpenHostDetails?.(host.id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} details`} onPress={() => onOpenHostDetails?.(host.id, 'overview')} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: host.status === 'online' ? theme.success : host.status === 'offline' ? theme.danger : theme.textSoft }} />
                 <Text style={{ ...text, color: host.status === 'online' ? theme.success : host.status === 'offline' ? theme.danger : theme.textMuted }}>{host.status === 'online' ? 'Online' : host.status === 'offline' ? 'Offline' : 'Status not reported'}</Text>
             </Pressable>
-            {(detailsHost === host.id || selectedHostId === host.id) && <>
+            {detailsHost === host.id && <>
                 <View style={{ height: 1, backgroundColor: theme.surfaceBorderSoft }} />
                 <View style={{ flexDirection: 'row', gap: 18 }}>
                     {detail('Address', host.address)}
@@ -124,13 +105,6 @@ function InfrastructureHostsForAccount({ settings, search, status, selectedHostI
                     <Text style={{ color: theme.text, fontSize: 13, flex: 1 }}>{user.name} · @{user.username}{user.id === settings.userId ? ' · You' : ''}</Text>
                     <Text style={{ color: theme.textMuted, fontSize: 12 }}>{user.keyCount === null ? 'Count unavailable' : `${user.keyCount} ${user.keyCount === 1 ? 'key' : 'keys'}`}</Text>
                 </View>)}
-            </View>}
-            {consoleHost === host.id && channel && <View style={{ gap: 10 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ color: theme.text, fontWeight: '700' }}>{host.name} console</Text>
-                    <PillButton small label='Close console' onPress={closeConsole} />
-                </View>
-                <TerminalSurface channel={channel} active onFailure={() => { channel.close(); setError('Host console display stopped. Reopen the console to reconnect.') }} />
             </View>}
         </GlassCard>)}
     </View>

@@ -17,6 +17,7 @@ import { VmRow, VmText } from '../features/virtual-machines/ui'
 import { VmResourcePills } from '../features/virtual-machines/ResourcePills'
 import { InfrastructureHosts } from './InfrastructureHosts'
 import { TerminalSurface } from '../features/terminal/TerminalSurface'
+import { HostDetailsPanel } from '../features/virtual-machines/HostDetailsPanel'
 export type VirtualMachinesScreenProps = { settings: AppSettings; onOpenCheckout: (url: string) => void | Promise<void>; services?: VmServices }
 type PowerAction = 'start' | 'stop' | 'restart'
 type PowerProgress = { target: string; action: PowerAction; lines: string[] }
@@ -47,11 +48,13 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     const scrollViewRef = useRef<ScrollView>(null)
     const workspaceRef = useRef(w); workspaceRef.current = w
     const metricsLoadMoreRef = useRef<(() => void) | null>(null)
+    const hostDetailsRefreshRef = useRef<(() => Promise<void>) | null>(null)
     const metricsActiveRef = useRef(false)
     const bindMetricsLoadMore = useCallback((loadMore: (() => void) | null) => { metricsLoadMoreRef.current = loadMore }, [])
     const setMetricsActive = useCallback((active: boolean) => { metricsActiveRef.current = active }, [])
-    const [mode, setMode] = useState<'inventory' | 'create' | 'details'>('inventory'), [filter, setFilter] = useState(defaultVmFilter), [limit, setLimit] = useState(30), [showMoreFilters, setShowMoreFilters] = useState(false), [searchOpen, setSearchOpen] = useState(false), [globalSearch, setGlobalSearch] = useState(''), [consoleTarget, setConsoleTarget] = useState('')
+    const [mode, setMode] = useState<'inventory' | 'create' | 'details' | 'host-details'>('inventory'), [filter, setFilter] = useState(defaultVmFilter), [limit, setLimit] = useState(30), [showMoreFilters, setShowMoreFilters] = useState(false), [searchOpen, setSearchOpen] = useState(false), [globalSearch, setGlobalSearch] = useState(''), [consoleTarget, setConsoleTarget] = useState('')
     const [selectedHostId, setSelectedHostId] = useState('')
+    const [hostInitialTab, setHostInitialTab] = useState<'overview' | 'console'>('overview')
     const [showDeleted, setShowDeleted] = useState(false)
     const [pullRefreshing, setPullRefreshing] = useState(false)
     const [startingTarget, setStartingTarget] = useState('')
@@ -314,7 +317,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
         lastMessage.current = w.message
     }, [w.message, showToastAfterDelay])
     const createVm = () => { if (w.ops.context(g)) { setMode('create'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() } }
-    const backToInventory = () => { if (mode === 'details' && !w.ops.context(g)) return; setSelectedHostId(''); setMode('inventory'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() }
+    const backToInventory = () => { if (mode === 'details' && !w.ops.context(g)) return; setSelectedHostId(''); setHostInitialTab('overview'); setMode('inventory'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() }
     return <>
     <Screen scrollViewRef={scrollViewRef} overlay={toast ? <VmToast key={toast.id} toast={toast} onDone={dismissToast} /> : undefined} onViewportLayout={event => {
         deletionBadgeViewport.current.height = event.nativeEvent.layout.height
@@ -328,10 +331,15 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
             input(() => setLimit(current => Math.min(filtered.length, current + 30)))
         }
         if (mode === 'details' && metricsActiveRef.current && contentOffset.y + layoutMeasurement.height >= contentSize.height - 220) metricsLoadMoreRef.current?.()
-    }} title='Virtual machines' left={(mode === 'details' || !!selectedHostId) ? <Pressable accessibilityRole='button' accessibilityLabel='Back to inventory' onPress={backToInventory} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><ArrowLeft size={18} color={theme.text} /></Pressable> : undefined} right={<View style={{ flexDirection: 'row', gap: 4 }}><Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close infrastructure search and filters' : 'Search infrastructure'} accessibilityState={{ expanded: searchOpen }} onPress={() => { setSearchOpen(value => !value); if (searchOpen) { setGlobalSearch(''); setShowMoreFilters(false) } }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search size={18} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Create VM' accessibilityState={{ disabled: !w.writable }} disabled={!w.writable} onPress={createVm} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface, opacity: w.writable ? 1 : 0.5 }}><Plus size={18} color={theme.text} /></Pressable></View>} refreshing={pullRefreshing} onRefresh={() => {
+    }} title={mode === 'host-details' ? selectedHostId === 'ovh' ? 'OVH' : 'Inspur' : 'Virtual machines'} left={(mode === 'details' || mode === 'host-details' || !!selectedHostId) ? <Pressable accessibilityRole='button' accessibilityLabel='Back to inventory' onPress={backToInventory} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><ArrowLeft size={18} color={theme.text} /></Pressable> : undefined} right={mode === 'host-details' ? undefined : <View style={{ flexDirection: 'row', gap: 4 }}><Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close infrastructure search and filters' : 'Search infrastructure'} accessibilityState={{ expanded: searchOpen }} onPress={() => { setSearchOpen(value => !value); if (searchOpen) { setGlobalSearch(''); setShowMoreFilters(false) } }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search size={18} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Create VM' accessibilityState={{ disabled: !w.writable }} disabled={!w.writable} onPress={createVm} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface, opacity: w.writable ? 1 : 0.5 }}><Plus size={18} color={theme.text} /></Pressable></View>} refreshing={pullRefreshing} onRefresh={() => {
         if (w.ops.writing || pullRefreshing) return
         setPullRefreshing(true)
-        void w.refresh(g, true).finally(() => setPullRefreshing(false))
+        if (mode === 'host-details') {
+            const refreshHost = hostDetailsRefreshRef.current
+            if (refreshHost) void refreshHost().finally(() => setPullRefreshing(false))
+            else setPullRefreshing(false)
+        }
+        else void w.refresh(g, true).finally(() => setPullRefreshing(false))
     }}>
         <View style={{ gap: 12 }}>
             {searchOpen && <>
@@ -359,7 +367,8 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                 <VmText>{w.ops.unknown.kind.replaceAll('_', ' ')} · {w.ops.unknown.target}. No automatic retry was made. Refresh reads its exact current target and authority. Acknowledging only permits a new reviewed action; it does not establish the prior outcome.</VmText>
                 <PillButton label='Acknowledge reviewed current state' disabled={!w.ops.canAcknowledge} onPress={() => { const token = w.ops.unknown?.token; if (token && w.ops.acknowledge(g, token)) w.publish() }} />
             </GlassCard>}
-            {mode === 'inventory' && <InfrastructureHosts settings={settings} search={globalSearch} status={filter.status} selectedHostId={selectedHostId || undefined} onOpenHostDetails={id => { setSelectedHostId(id); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }} />}
+            {mode === 'inventory' && <InfrastructureHosts settings={settings} search={globalSearch} status={filter.status} onOpenHostDetails={(id, tab = 'overview') => { setSelectedHostId(id); setHostInitialTab(tab); setMode('host-details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }} />}
+            {mode === 'host-details' && !!selectedHostId && <HostDetailsPanel key={`host:${selectedHostId}`} hostId={selectedHostId} settings={settings} initialTab={hostInitialTab} onBindRefresh={refresh => { hostDetailsRefreshRef.current = refresh }} />}
             {mode === 'details' && !!w.selected && <DetailPanel key={w.selected} workspace={w} settings={settings} services={services} onOpenCheckout={onOpenCheckout} onMetricsActiveChange={setMetricsActive} onBindMetricsLoadMore={bindMetricsLoadMore} />}
             {mode === 'inventory' && <>
                 <View onLayout={event => { deletionBadgeY.current = event.nativeEvent.layout.y; updateDeletionBadgeVisibility() }} style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
