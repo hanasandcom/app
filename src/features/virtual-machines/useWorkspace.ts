@@ -50,21 +50,29 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
                 if (partial.accessDenied) {
                     completedInventoryCacheScope.current = cacheScope
                     void clearVmInventoryCache(settings)
-                } else if (partial.reads.inventory && partial.inventory) {
-                    completedInventoryCacheScope.current = cacheScope
-                    void saveVmInventoryCache(settings, partial.inventory.value)
                 }
-                setSnapshot(previous => preserveVmSnapshot(previous, partial))
+                setSnapshot(previous => {
+                    const merged = preserveVmSnapshot(previous, partial)
+                    if (partial.reads.inventory && merged.inventory) {
+                        completedInventoryCacheScope.current = cacheScope
+                        void saveVmInventoryCache(settings, merged.inventory.value)
+                    }
+                    return merged
+                })
             }, previous)
             if (!ops.current(read.generation)) return
             if (value.accessDenied) {
                 completedInventoryCacheScope.current = cacheScope
                 void clearVmInventoryCache(settings)
-            } else if (value.reads.inventory && value.inventory) {
-                completedInventoryCacheScope.current = cacheScope
-                void saveVmInventoryCache(settings, value.inventory.value)
             }
-            setSnapshot(current => preserveVmSnapshot(current, value))
+            setSnapshot(current => {
+                const merged = preserveVmSnapshot(current, value)
+                if (value.reads.inventory && merged.inventory) {
+                    completedInventoryCacheScope.current = cacheScope
+                    void saveVmInventoryCache(settings, merged.inventory.value)
+                }
+                return merged
+            })
             if (read.intent && value.vm) { selection.current = read.target; setSelected(read.target) }
             ops.finishRead(read, { target: read.target, authorized: value.reads.inventory && (!read.kind || !['create', 'reprovision', 'setup_plan'].includes(read.kind) || canCreateVm(settings, value.organizations)), reads: value.reads })
         } catch {
@@ -144,11 +152,12 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
         await live.opened
         return ''
     }, true, false)
-    const updateVmStatus = (target: string, status: string) => {
+    const updateVmStatus = (target: string, status: string, statusCheckedAt?: string | null) => {
         setSnapshot(current => {
-            const update = (vm: Vm) => vm.name.toLowerCase() === target.toLowerCase() ? { ...vm, status } : vm
+            const update = (vm: Vm) => vm.name.toLowerCase() === target.toLowerCase() ? { ...vm, status, status_checked_at: statusCheckedAt || new Date().toISOString() } : vm
             const inventory = current.inventory ? { ...current.inventory, value: current.inventory.value.map(update) } : current.inventory
             const vm = current.vm && update(current.vm.value) !== current.vm.value ? { ...current.vm, value: update(current.vm.value) } : current.vm
+            if (inventory) void saveVmInventoryCache(settings, inventory.value)
             return { ...current, inventory, vm }
         })
     }

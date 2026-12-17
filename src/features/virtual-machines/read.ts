@@ -16,10 +16,18 @@ export const emptySnapshot = (): VmSnapshot => ({ inventory: null, vm: null, man
     reads: { inventory: false, target: false, management: false, platform: false, products: false, details: false, services: false }, accessDenied: false })
 export function preserveVmSnapshot(previous: VmSnapshot, partial: VmSnapshot): VmSnapshot {
     if (partial.accessDenied || partial.platform?.value.canRead === false) return { ...partial, inventory: null, vm: null, management: null, details: null, metrics: null }
+    const vm = partial.vm ?? previous.vm
+    const inventory = partial.inventory ?? previous.inventory
+    // The exact VM endpoint is the freshest status source. Inventory endpoints
+    // may lag behind a successful power transition, so keep the exact record in
+    // the list while background inventory reads catch up.
+    const inventoryWithTarget = inventory && vm
+        ? { ...inventory, value: inventory.value.map(row => row.name.toLowerCase() === vm.value.name.toLowerCase() ? mergeVmRecord(row, vm.value, true) : row) }
+        : inventory
     return {
         ...partial,
-        inventory: partial.inventory ?? previous.inventory,
-        vm: partial.vm ?? previous.vm,
+        inventory: inventoryWithTarget,
+        vm,
         management: partial.management ?? previous.management,
         platform: partial.platform ?? previous.platform,
         products: partial.products ?? previous.products,

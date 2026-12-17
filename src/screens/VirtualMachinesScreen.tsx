@@ -156,7 +156,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                 try {
                     const latest = await services.loadVm(settings, startingTarget, controller.signal)
                     if (['running', 'frozen'].includes(latest.value.status?.toLowerCase() || '')) {
-                        workspaceRef.current.updateVmStatus(startingTarget, latest.value.status || 'Running')
+                        workspaceRef.current.updateVmStatus(startingTarget, latest.value.status || 'Running', latest.value.status_checked_at)
                         showToastAfterDelay(`VM ${startingTarget} started.`)
                         setStartingTarget(''); setConsoleTarget('')
                         workspaceRef.current.dismissPrivate()
@@ -213,7 +213,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                     const latest = await services.loadVm(settings, progressTarget, controller.signal)
                     if (cancelled) return
                     const status = latest.value.status || 'Status unavailable'
-                    workspaceRef.current.updateVmStatus(progressTarget, status)
+                    workspaceRef.current.updateVmStatus(progressTarget, status, latest.value.status_checked_at)
                     const normalizedStatus = status.toLowerCase()
                     const complete = progressAction === 'stop'
                         ? normalizedStatus === 'stopped'
@@ -361,13 +361,13 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                                         if (canSelect) setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])
                                     } else { w.select(g, vm.name); setMode('details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }
                                 }} style={({ pressed }) => ({ flex: 1, gap: 3, opacity: !w.visible || w.ops.writing || !w.snapshot.reads.inventory ? 0.55 : pressed ? 0.76 : 1 })}>
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><View accessibilityLabel={vm.status || 'Status unavailable'} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusColor }} /><VmText strong>{vm.name}</VmText></View>
-                                    {scheduledForDeletion && <VmText>{deletionCountdown(vm.delete_after, deletionClock)}</VmText>}
                                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><View accessibilityLabel={vm.status || 'Status unavailable'} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusColor }} /><VmText strong>{vm.name}</VmText></View>
                                         <View accessibilityLabel={`${vm.limits_cpu || 'Unknown'} CPU`} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8, backgroundColor: `${cpuColor}20`, borderWidth: 1, borderColor: `${cpuColor}55` }}><Cpu size={12} color={cpuColor} /><Text style={{ color: cpuColor, fontSize: 11 }}>{vm.limits_cpu || '?'}</Text></View>
                                         <View accessibilityLabel={`${vm.limits_memory || 'Unknown'} memory`} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8, backgroundColor: `${memoryColor}20`, borderWidth: 1, borderColor: `${memoryColor}55` }}><MemoryStick size={12} color={memoryColor} /><Text style={{ color: memoryColor, fontSize: 11 }}>{vm.limits_memory || '—'}</Text></View>
                                     </View>
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><VmText>{vm.organization_name || vm.organization_id || 'Personal'} ·</VmText><UserRound size={13} color={theme.textMuted} /><VmText>{vm.owner}</VmText></View>
+                                    {scheduledForDeletion && <VmText>{deletionCountdown(vm.delete_after, deletionClock)}</VmText>}
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><VmText>{vm.organization_name || vm.organization_id || 'Personal'} |</VmText><UserRound size={13} color={theme.textMuted} /><VmText>{vm.owner}</VmText></View>
                                 </Pressable>
                                 {selectionMode ? <Pressable accessibilityRole='button' accessibilityLabel={`${isSelected ? 'Deselect' : 'Select'} ${vm.name}`} accessibilityState={{ disabled: !canSelect, selected: isSelected }} disabled={!canSelect} onPress={() => setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', opacity: canSelect ? 1 : 0.35 }}>{isSelected ? <CheckCircle2 size={22} color={theme.accent} /> : <Circle size={22} color={theme.textMuted} />}</Pressable> : <View style={{ flexDirection: 'row', gap: 4 }}>
                                     {scheduledForDeletion ? <Pressable accessibilityRole='button' accessibilityLabel={`Restore ${vm.name}`} disabled={!canRestore} onPress={() => w.request(g, 'restore', vm.name, 'Restore VM record?', `Restore ${vm.name} within its retention period. This does not guarantee the guest exists or is running.`, async (op, grant) => {
@@ -384,10 +384,10 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                                             if (stopped) { setStartingTarget(vm.name); setConsoleTarget(vm.name); w.openConsole(g, vm.name) }
                                             else requestPower(vm.name, 'stop')
                                         }} style={actionStyle(!canAct || starting || powerBusy)}>
-                                            {starting || bulkStarting || stopping ? <ActivityIndicator size='small' color={theme.textMuted} /> : stopped ? <Play size={18} color={theme.textMuted} /> : <Pause size={18} color={theme.textMuted} />}
+                                            {starting || bulkStarting || stopping ? <ActivityIndicator size='small' color={theme.warning} /> : stopped ? <Play size={18} color={theme.success} /> : <Pause size={18} color={theme.danger} />}
                                         </Pressable>}
                                         {running && <Pressable accessibilityRole='button' accessibilityLabel={`Restart ${vm.name}`} disabled={!canAct || powerBusy} onPress={() => requestPower(vm.name, 'restart')} style={actionStyle(!canAct || restarting)}>
-                                            {restarting ? <ActivityIndicator size='small' color={theme.textMuted} /> : <RotateCw size={18} color={theme.textMuted} />}
+                                            {restarting ? <ActivityIndicator size='small' color={theme.warning} /> : <RotateCw size={18} color={theme.warning} />}
                                         </Pressable>}
                                     </>}
                                 </View>}
