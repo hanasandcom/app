@@ -4,6 +4,7 @@ import { Text } from '../components/LocalizedText'
 import { Info, KeyRound, Terminal } from 'lucide-react-native'
 import type { AppSettings } from '../types'
 import { accountToolKey, loadHostAccess } from '../lib/account-system-tools'
+import { loadHostAccessCache, saveHostAccessCache } from '../features/virtual-machines/host-access-cache'
 import { useRefreshOnReentry } from '../hooks/useRefreshOnReentry'
 import { GlassCard, InlineNotice, useBottomBarRefreshReporter } from '../components/ui'
 import { useAppTheme } from '../theme/context'
@@ -25,13 +26,18 @@ function InfrastructureHostsForAccount({ settings, search, status, onOpenHostDet
     const refreshSource = useId()
     const reportRefreshState = useBottomBarRefreshReporter()
     const request = useRef<AbortController | null>(null)
+    const receivedFreshData = useRef(false)
     const run = useCallback(() => {
         request.current?.abort()
         const controller = new AbortController()
         request.current = controller
         setLoading(true); setError('')
         void loadHostAccess(settings, controller.signal).then(value => {
-            if (request.current === controller) setData(value)
+            if (request.current === controller) {
+                receivedFreshData.current = true
+                setData(value)
+                void saveHostAccessCache(settings, value)
+            }
         }).catch(cause => {
             if (request.current !== controller) return
             setError(cause instanceof Error ? cause.message : 'Unable to load hosts.')
@@ -41,9 +47,14 @@ function InfrastructureHostsForAccount({ settings, search, status, onOpenHostDet
         })
     }, [settings])
     useEffect(() => {
-        run()
-        return () => { request.current?.abort(); request.current = null }
-    }, [run])
+        let active = true
+        void loadHostAccessCache(settings).then(cached => {
+            if (!active) return
+            if (cached && !receivedFreshData.current) setData(cached)
+            run()
+        })
+        return () => { active = false; request.current?.abort(); request.current = null }
+    }, [run, settings])
     useEffect(() => {
         reportRefreshState?.(refreshSource, loading)
         return () => reportRefreshState?.(refreshSource, false)
