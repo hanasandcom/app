@@ -99,7 +99,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
         clearTimeout(deletionBadgeTimer.current)
         deletionBadgeTimer.current = setTimeout(() => {
             if (!showDeletedRef.current) setDeletionBadgeExpanded(false)
-        }, 3000)
+        }, 5000)
     }
     useEffect(() => {
         if (!hasScheduledDeletion) return
