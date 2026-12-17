@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
+import { LinearGradient } from 'expo-linear-gradient'
 import { randomUUID } from 'expo-crypto'
 import { useIsFocused } from '@react-navigation/native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -24,19 +25,29 @@ function formatDuration(durationMs?: number) {
 
 function ThinkingIndicator({ color }: { color: string }) {
     const position = useRef(new Animated.Value(0)).current
+    const [width, setWidth] = useState(0)
     useEffect(() => {
         const animation = Animated.loop(Animated.sequence([
-            Animated.timing(position, { toValue: 1, duration: 900, easing: Easing.linear, useNativeDriver: true }),
+            Animated.timing(position, { toValue: 1, duration: 1170, easing: Easing.linear, useNativeDriver: true }),
             Animated.timing(position, { toValue: 0, duration: 0, useNativeDriver: true }),
         ]))
         animation.start()
         return () => animation.stop()
     }, [position])
-    const translateX = position.interpolate({ inputRange: [0, 1], outputRange: [-18, 150] })
-    return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 22, overflow: 'hidden' }}>
+    const sweepWidth = Math.max(36, Math.min(58, width * 0.36))
+    const translateX = position.interpolate({ inputRange: [0, 1], outputRange: [-sweepWidth, width] })
+    return <View onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 22, overflow: 'hidden' }}>
         <Sparkles size={14} color={color} strokeWidth={1.8} />
         <Text style={{ color, fontSize: 13, lineHeight: 19 }}>Thinking...</Text>
-        <Animated.View pointerEvents='none' style={{ position: 'absolute', left: 0, top: -3, width: 4, height: 28, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.42)', opacity: 0.8, transform: [{ translateX }, { rotate: '-24deg' }] }} />
+        <Animated.View pointerEvents='none' style={{ position: 'absolute', left: 0, top: -3, width: sweepWidth, height: 28, opacity: 0.72, transform: [{ translateX }] }}>
+            <LinearGradient
+                colors={['rgba(255,255,255,0)', 'rgba(0,0,0,0.52)', 'rgba(255,255,255,0)']}
+                locations={[0, 0.5, 1]}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={{ flex: 1 }}
+            />
+        </Animated.View>
     </View>
 }
 
