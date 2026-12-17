@@ -32,13 +32,11 @@ function ThinkingIndicator({ color }: { color: string }) {
         animation.start()
         return () => animation.stop()
     }, [position])
-    const translateX = position.interpolate({ inputRange: [0, 1], outputRange: [-4, 22] })
-    return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 22 }}>
+    const translateX = position.interpolate({ inputRange: [0, 1], outputRange: [-18, 150] })
+    return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 22, overflow: 'hidden' }}>
         <Sparkles size={14} color={color} strokeWidth={1.8} />
         <Text style={{ color, fontSize: 13, lineHeight: 19 }}>Thinking...</Text>
-        <View style={{ width: 20, height: 18, overflow: 'hidden', justifyContent: 'center' }}>
-            <Animated.View style={{ width: 3, height: 15, borderRadius: 2, backgroundColor: '#fff', transform: [{ translateX }, { rotate: '24deg' }] }} />
-        </View>
+        <Animated.View pointerEvents='none' style={{ position: 'absolute', left: 0, top: -3, width: 4, height: 28, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.42)', opacity: 0.8, transform: [{ translateX }, { rotate: '-24deg' }] }} />
     </View>
 }
 
@@ -517,6 +515,7 @@ export function HomeScreen({
                         contentContainerStyle={styles.chatContent}
                         data={latestMessages.slice().reverse()}
                         inverted
+                        showsVerticalScrollIndicator={false}
                         onScroll={event => reportBottomBarScroll?.(event.nativeEvent.contentOffset.y, true)}
                         scrollEventThrottle={100}
                         initialNumToRender={18}
