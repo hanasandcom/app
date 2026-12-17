@@ -14,6 +14,7 @@ export type AiConversation = {
     title: string
     messages: WorkspaceMessage[]
     archivedAt?: string | null
+    workspaceMeta?: Record<string, unknown>
     updatedAt: string
     collaboration?: { role?: string }
 }
@@ -85,6 +86,7 @@ async function request<T>(settings: AppSettings, url: string, init: RequestInit 
         init.signal?.removeEventListener('abort', abort)
     }
     if (!response.ok) throw new AiServiceHttpError(typeof body?.error === 'string' ? body.error : body?.error?.message || `AI service request failed (${response.status}).`, response.status)
+    if (response.status === 204) return {} as T
     if (!body || typeof body !== 'object') throw new Error('The AI service returned an invalid response.')
     return body as T
 }
@@ -148,6 +150,27 @@ export async function createAiConversation(settings: AppSettings, conversation: 
     })
     // The creation response has no message rows; preserve the local draft until hydration.
     return normalizeConversation({ ...body, messages: body.messages || [] })
+}
+export async function patchAiConversation(settings: AppSettings, conversation: AiConversation, patch: Partial<AiConversation>) {
+    const next = { ...conversation, ...patch, workspaceMeta: patch.workspaceMeta ?? conversation.workspaceMeta ?? {} }
+    const body = await request<AiConversation>(settings, workspaceUrl(settings, `conversations/${encodeURIComponent(conversation.id)}`), {
+        method: 'PUT', body: JSON.stringify({
+            id: next.id,
+            title: next.title,
+            preferredModel: null,
+            activeModel: null,
+            modelStrategy: 'auto',
+            workspaceKind: null,
+            workspaceId: null,
+            shareIds: [],
+            workspaceMeta: next.workspaceMeta,
+            archivedAt: next.archivedAt ?? null,
+        }),
+    })
+    return normalizeConversation({ ...next, ...body, messages: next.messages })
+}
+export async function deleteAiConversation(settings: AppSettings, conversationId: string) {
+    await request<{ ok?: boolean }>(settings, workspaceUrl(settings, `conversations/${encodeURIComponent(conversationId)}`), { method: 'DELETE' })
 }
 export async function persistAiMessage(settings: AppSettings, conversationId: string, message: WorkspaceMessage) {
     await request(settings, workspaceUrl(settings, `conversations/${encodeURIComponent(conversationId)}/messages`), {

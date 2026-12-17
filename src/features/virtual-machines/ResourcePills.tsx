@@ -1,7 +1,6 @@
 import { Cpu, MemoryStick } from 'lucide-react-native'
 import { View } from 'react-native'
 import { Text } from '../../components/LocalizedText'
-import { useAppTheme } from '../../theme/context'
 
 function tierColor(amount: number, resource: 'cpu' | 'memory') {
     const tiers = resource === 'cpu'
@@ -27,7 +26,6 @@ function memoryGiB(value: string | null | undefined) {
 }
 
 export function VmResourcePills({ cpu, memory }: { cpu: string | null | undefined; memory: string | null | undefined }) {
-    const theme = useAppTheme()
     const cpuColor = tierColor(Number.parseFloat(cpu || ''), 'cpu')
     const memoryColor = tierColor(memoryGiB(memory), 'memory')
     const pill = (color: string) => ({ flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8, backgroundColor: `${color}20`, borderWidth: 1, borderColor: `${color}55` })

@@ -1,26 +1,61 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
-import { Text } from '../components/LocalizedText'
+import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { Text, TextInput } from '../components/LocalizedText'
 import { LinearGradient } from 'expo-linear-gradient'
 import { randomUUID } from 'expo-crypto'
 import { useIsFocused } from '@react-navigation/native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-worklets'
-import { ArrowUp, ChevronDown, Clock3, Pencil, Sparkles } from 'lucide-react-native'
+import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
 import type { AiChatMessage, AppSettings, DesktopAgentStatus } from '../types'
 import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
-import { InlineNotice, PillButton, Screen, useBottomBarScrollReporter } from '../components/ui'
+import { InlineNotice, Screen, useBottomBarScrollReporter } from '../components/ui'
 import { MarkdownView } from '../components/MarkdownView'
-import { createAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem } from '../lib/ai-workspace'
+import { createAiConversation, deleteAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, patchAiConversation, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem } from '../lib/ai-workspace'
 import { spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
+import { appText } from '../lib/localization'
+
+const historyTranslations = {
+    nb: { 'Conversation history': 'Samtalehistorikk', 'What can I help you with?': 'Hva kan jeg hjelpe deg med?', Archived: 'Arkivert', Pinned: 'Festet', 'More actions': 'Flere handlinger', 'Rename conversation': 'Gi samtalen nytt navn', 'Conversation name': 'Samtalenavn', 'No archived conversations.': 'Ingen arkiverte samtaler.', 'No conversations yet.': 'Ingen samtaler ennå.', Unpin: 'Løsne', Pin: 'Fest', 'Mark as read': 'Marker som lest', 'Mark as unread': 'Marker som ulest' },
+    es: { 'Conversation history': 'Historial de conversaciones', 'What can I help you with?': '¿En qué puedo ayudarte?', Archived: 'Archivadas', Pinned: 'Fijada', 'More actions': 'Más acciones', 'Rename conversation': 'Cambiar nombre de la conversación', 'Conversation name': 'Nombre de la conversación', 'No archived conversations.': 'No hay conversaciones archivadas.', 'No conversations yet.': 'Aún no hay conversaciones.', Unpin: 'Desfijar', Pin: 'Fijar', 'Mark as read': 'Marcar como leída', 'Mark as unread': 'Marcar como no leída' },
+} as const
+
+function historyText(value: string, language: AppSettings['language']) {
+    return (language === 'nb' || language === 'es') && value in historyTranslations[language]
+        ? historyTranslations[language][value as keyof typeof historyTranslations[typeof language]]
+        : appText(value, language)
+}
 
 function formatDuration(durationMs?: number) {
     if (!durationMs) return ''
     if (durationMs < 1000) return `${Math.round(durationMs)} ms`
     return `${(durationMs / 1000).toFixed(1)} s`
+}
+
+function newChatSuggestions(conversations: AiConversation[], activeId: string) {
+    const candidates: Array<{ text: string; priority: number; date: number }> = []
+    const unfinished = /uncommitted|not pushed|unpushed|not released|unreleased|unfinished|not complete|failed|error|not found|could not|unable to/i
+    for (const conversation of conversations.filter(item => item.id !== activeId).slice().sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))) {
+        const messages = conversation.messages.slice(-16)
+        const lastUser = [...messages].reverse().find(message => message.role === 'user' && message.content.trim())
+        if (!lastUser) continue
+        const tail = messages.slice(Math.max(0, messages.indexOf(lastUser))).map(message => message.content).join(' ')
+        const hasError = messages.some(message => message.error) || unfinished.test(tail)
+        const source = lastUser.content.replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '')
+        if (source.length < 12) continue
+        const candidate = hasError ? `Fix: ${source}` : source
+        candidates.push({ text: candidate.length > 48 ? `${candidate.slice(0, 45).trimEnd()}…` : candidate, priority: hasError ? 1 : 0, date: Date.parse(conversation.updatedAt) || 0 })
+    }
+    const seen = new Set<string>()
+    return candidates.sort((a, b) => b.priority - a.priority || b.date - a.date).filter(item => {
+        const key = item.text.toLocaleLowerCase()
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+    }).slice(0, 3).map(item => item.text)
 }
 
 function ThinkingIndicator({ color }: { color: string }) {
@@ -76,6 +111,13 @@ export function HomeScreen({
     const [workspaceLoading, setWorkspaceLoading] = useState(true)
     const [workspaceError, setWorkspaceError] = useState('')
     const [historyVisible, setHistoryVisible] = useState(false)
+    const [historyShowArchived, setHistoryShowArchived] = useState(false)
+    const [historyActionsFor, setHistoryActionsFor] = useState<string | null>(null)
+    const [renameConversationId, setRenameConversationId] = useState<string | null>(null)
+    const [renameDraft, setRenameDraft] = useState('')
+    const [aiRootHeight, setAiRootHeight] = useState(0)
+    const [promptHeight, setPromptHeight] = useState(48)
+    const promptOffset = useRef(new Animated.Value(0)).current
     const [workspaceRevision, setWorkspaceRevision] = useState(0)
     const isFocused = useIsFocused()
     const [portalItems, setPortalItems] = useState<PromptPortalItem[]>([])
@@ -115,7 +157,14 @@ export function HomeScreen({
     const contextBlocked = !workspaceCurrent || !aiAgentCanSubmit(selectedAgent, contextReady, accountScope, membership, portalUncertain)
     const preferenceKey = `hanasand-mobile/ai-active/${settings.userId}/${settings.selectedOrganizationId || 'personal'}`
     const activeConversation = conversations.find(item => item.id === activeConversationId)
+    const historyConversations = conversations
+        .filter(item => historyShowArchived ? Boolean(item.archivedAt) : !item.archivedAt)
+        .slice()
+        .sort((left, right) => Number(Boolean(right.workspaceMeta?.sidebarPinnedAt)) - Number(Boolean(left.workspaceMeta?.sidebarPinnedAt)) || Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
     const latestMessages = workspaceMessages(activeConversation?.messages || [], portalConversationRef.current === portalScope ? portalItems : [])
+    const isNewChat = latestMessages.length === 0
+    const suggestions = newChatSuggestions(conversations, activeConversationId)
+    const showNewChatWelcome = !workspaceLoading && !aiUnavailable && isNewChat
     const readOnly = activeConversation?.collaboration?.role === 'reviewer'
     const historySwipe = useMemo(() => Gesture.Pan()
         .activeOffsetX(20)
@@ -124,6 +173,16 @@ export function HomeScreen({
         .onEnd(event => {
             if (event.translationX > 80) runOnJS(setHistoryVisible)(true)
         }), [busy, conversations, workspaceLoading])
+
+    useEffect(() => {
+        Animated.spring(promptOffset, {
+            toValue: showNewChatWelcome ? -Math.max(0, (aiRootHeight - promptHeight) / 2) : 0,
+            stiffness: 180,
+            damping: 23,
+            mass: 0.9,
+            useNativeDriver: true,
+        }).start()
+    }, [aiRootHeight, promptHeight, promptOffset, showNewChatWelcome])
 
     useEffect(() => { saveAiMessagesRef.current = onSaveAiMessages }, [onSaveAiMessages])
     useEffect(() => {
@@ -414,6 +473,80 @@ export function HomeScreen({
         await refreshDesktopScreenshot()
     }
 
+    async function saveConversationPatch(id: string, patch: Partial<AiConversation>) {
+        const current = conversationsRef.current.find(item => item.id === id)
+        if (!current) return false
+        const updated = { ...current, ...patch, updatedAt: new Date().toISOString() }
+        updateConversations(conversationsRef.current.map(item => item.id === id ? updated : item))
+        try {
+            await patchAiConversation(settings, current, patch)
+            return true
+        } catch (cause) {
+            updateConversations(conversationsRef.current.map(item => item.id === id ? current : item))
+            setWorkspaceError(cause instanceof Error ? cause.message : 'Could not update this conversation.')
+            return false
+        }
+    }
+
+    async function toggleConversationPin(conversation: AiConversation) {
+        const pinned = Boolean(conversation.workspaceMeta?.sidebarPinnedAt)
+        const workspaceMeta = { ...conversation.workspaceMeta, sidebarPinnedAt: pinned ? null : new Date().toISOString() }
+        await saveConversationPatch(conversation.id, { workspaceMeta })
+    }
+
+    async function toggleConversationUnread(conversation: AiConversation) {
+        const unread = Boolean(conversation.workspaceMeta?.sidebarUnreadAt)
+        const workspaceMeta = { ...conversation.workspaceMeta, sidebarUnreadAt: unread ? null : new Date().toISOString() }
+        await saveConversationPatch(conversation.id, { workspaceMeta })
+    }
+
+    async function toggleConversationArchive(conversation: AiConversation) {
+        const archiving = !conversation.archivedAt
+        const saved = await saveConversationPatch(conversation.id, { archivedAt: archiving ? new Date().toISOString() : null })
+        setHistoryActionsFor(null)
+        if (saved && archiving && selectedConversationRef.current === conversation.id) {
+            const next = conversationsRef.current.find(item => item.id !== conversation.id && !item.archivedAt)
+            if (next) selectConversation(next.id)
+            else startNewConversation()
+        }
+    }
+
+    function beginRenameConversation(conversation: AiConversation) {
+        setHistoryActionsFor(null)
+        setRenameConversationId(conversation.id)
+        setRenameDraft(conversation.title)
+    }
+
+    async function confirmRenameConversation() {
+        const id = renameConversationId
+        const title = renameDraft.trim()
+        if (!id || !title) return
+        if (await saveConversationPatch(id, { title })) setRenameConversationId(null)
+    }
+
+    function confirmDeleteConversation(conversation: AiConversation) {
+        setHistoryActionsFor(null)
+        Alert.alert('Delete chat?', `Delete “${conversation.title}”?`, [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Delete', style: 'destructive', onPress: () => {
+                const previous = conversationsRef.current
+                const next = previous.filter(item => item.id !== conversation.id)
+                updateConversations(next)
+                void deleteAiConversation(settings, conversation.id).then(() => {
+                    persistedConversationIds.current.delete(conversation.id)
+                    if (selectedConversationRef.current === conversation.id) {
+                        const fallback = next.find(item => !item.archivedAt) || next[0]
+                        if (fallback) selectConversation(fallback.id)
+                        else startNewConversation()
+                    }
+                }).catch(cause => {
+                    updateConversations(previous)
+                    setWorkspaceError(cause instanceof Error ? cause.message : 'Could not delete this conversation.')
+                })
+            } },
+        ])
+    }
+
     async function submitPrompt() {
         const trimmed = prompt.trim()
         const id = selectedConversationRef.current
@@ -477,156 +610,218 @@ export function HomeScreen({
     }
 
     return (
-        <Screen title='Hanasand AI' subtitle='' scroll={false} showWorkspaceControls={!aiUnavailable} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={aiUnavailable ? null : <View style={{ flexDirection: 'row', gap: spacing.xs }}><Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => setHistoryVisible(value => !value)} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable></View>}>
-            <View style={styles.aiRoot}>
-                {aiUnavailable ? <View style={{ minHeight: 250, marginTop: 65, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: spacing.xl }}><Sparkles size={30} color={theme.textSoft} strokeWidth={1.6} /><Text style={{ color: theme.text, fontSize: 17, fontWeight: '700', textAlign: 'center' }}>Hanasand AI is temporarily unavailable.</Text><Text style={{ color: theme.textMuted, fontSize: 14, lineHeight: 21, textAlign: 'center' }}>Trying again automatically…</Text></View> : <>
-                    <InlineNotice message={workspaceError} />
-                    {!contextReady && <Text style={styles.emptyChat}>{membershipStatus === 'loading' ? 'Checking AI history access…' : portalHistory.status === 'error' ? 'Conversation history is unavailable. Reopen this page to retry before sending.' : 'Loading complete conversation history…'}</Text>}
-                    {workspaceLoading && <Text style={styles.emptyChat}>Loading conversations…</Text>}
-                    {historyVisible && <ScrollView style={{ maxHeight: 180 }} contentContainerStyle={{ gap: 6 }}>
-                        {conversations.filter(item => !item.archivedAt).map(item => <PillButton key={item.id} label={item.title} tone={item.id === activeConversationId ? 'accent' : 'default'} disabled={busy || workspaceLoading} onPress={() => selectConversation(item.id)} />)}
-                    </ScrollView>}
-                    {readOnly && <Text style={styles.emptyChat}>This shared conversation has reviewer access.</Text>}
-                    {canUseChatGpt && (selectedAgent === 'chatgpt' || portalItems.length > 0 || !!portalError) && <>
-                        <InlineNotice message={portalError} />
-                    </>}
-
-                    {!!desktopScreenshotUri && <Pressable
-                        accessibilityRole='button'
-                        accessibilityLabel='Tap Mac screen preview to click the Mac'
-                        onLayout={event => setScreenPreviewSize(event.nativeEvent.layout)}
-                        onPress={event => void clickDesktopPreview(event.nativeEvent.locationX, event.nativeEvent.locationY)}
-                        style={({ pressed }) => [styles.macWindow, pressed && desktopScreenshotUri && styles.pressed]}
-                    >
-                        <Image source={{ uri: desktopScreenshotUri }} style={styles.macPreview} resizeMode='contain' />
-                    </Pressable>}
-
-                    {desktopStatus?.ok && (desktopStatus.screenCaptureAllowed === false || desktopStatus.accessibilityAllowed === false) && (
-                        <Pressable
-                            accessibilityRole='button'
-                            accessibilityLabel='Open Mac remote-control privacy permissions'
-                            onPress={() => void runRemoteDesktopCommand('mac_control_authorize', 'Authorize Mac')}
-                            style={({ pressed }) => [styles.permissionLine, pressed && styles.pressed]}
-                        >
-                            <Text style={styles.permissionText} numberOfLines={1}>
-                                {desktopStatus.screenCaptureAllowed === false && desktopStatus.accessibilityAllowed === false
-                                    ? 'Needs Screen Recording + Accessibility'
-                                    : desktopStatus.screenCaptureAllowed === false
-                                        ? 'Needs Screen Recording'
-                                        : 'Needs Accessibility'}
-                            </Text>
-                            <Text style={styles.remoteMiniButtonText}>Open</Text>
-                        </Pressable>
-                    )}
-
-                    <GestureDetector gesture={historySwipe}>
-                    <FlatList
-                        key={activeConversationId}
-                        style={styles.chatScroll}
-                        contentContainerStyle={styles.chatContent}
-                        data={latestMessages.slice().reverse()}
-                        inverted
-                        showsVerticalScrollIndicator={false}
-                        onScroll={event => reportBottomBarScroll?.(event.nativeEvent.contentOffset.y, true)}
-                        scrollEventThrottle={100}
-                        initialNumToRender={18}
-                        maxToRenderPerBatch={12}
-                        windowSize={7}
-                        keyboardShouldPersistTaps='handled'
-                        keyExtractor={message => message.id}
-                        renderItem={({ item: message }) => (
-                            <View
-                                style={[
-                                    styles.chatBubble,
-                                    message.role === 'user' ? styles.userBubble : styles.assistantBubble,
-                                    message.error && styles.errorBubble,
-                                ]}
-                            >
-                                <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
-                                {message.pending && !message.content.trim()
-                                    ? <ThinkingIndicator color={theme.textMuted} />
-                                    : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
-                                {message.role === 'assistant' && !!message.durationMs && (
-                                    <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
-                                )}
-                                {message.role === 'assistant' && !!message.thoughtSummary && (
-                                    <View style={styles.detailBox}>
-                                        <Text style={styles.detailLabel}>Summary</Text>
-                                        <Text style={styles.detailText}>{message.thoughtSummary}</Text>
-                                    </View>
-                                )}
-                                {message.role === 'assistant' && !!message.toolUses?.length && (
-                                    <View style={styles.detailBox}>
-                                        <Text style={styles.detailLabel}>{message.pending ? 'Working' : 'Tools'}</Text>
-                                        {message.toolUses.map((tool, index) => (
-                                            <View key={tool.id || `${tool.name}-${index}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                                                {tool.state === 'running' && <ActivityIndicator size='small' color={theme.textMuted} />}
-                                                {tool.state === 'completed' && <Text style={styles.detailText}>✓</Text>}
-                                                {tool.state === 'error' && <Text style={{ ...styles.detailText, color: theme.danger }}>!</Text>}
-                                                <View style={{ flex: 1 }}>
-                                                    <Text style={styles.detailText}>{tool.name}{tool.durationMs ? ` · ${formatDuration(tool.durationMs)}` : ''}</Text>
-                                                    {!!tool.summary && <Text numberOfLines={2} style={styles.detailText}>{tool.summary}</Text>}
-                                                </View>
-                                            </View>
-                                        ))}
-                                    </View>
-                                )}
-                                {message.role === 'assistant' && !!message.fileSummaries?.length && (
-                                    <View style={styles.detailBox}>
-                                        <Text style={styles.detailLabel}>Files</Text>
-                                        {message.fileSummaries.map((file, index) => (
-                                            <Text key={`${file.path}-${index}`} style={styles.detailText}>
-                                                {file.path}{typeof file.additions === 'number' || typeof file.deletions === 'number'
-                                                    ? ` +${file.additions || 0} -${file.deletions || 0}`
-                                                    : ''}{file.summary ? `: ${file.summary}` : ''}
-                                            </Text>
-                                        ))}
-                                    </View>
-                                )}
-                            </View>
-                        )}
-                        ListEmptyComponent={<Text style={styles.emptyChat}>Start a conversation or choose a previous chat.</Text>}
-                    />
-                    </GestureDetector>
-
-                    {(promptFocused || modelMenuOpen) && (canUseChatGpt || selectedAgent === 'chatgpt') && <View style={{ position: 'relative', alignSelf: 'flex-start' }}>
-                        {modelMenuOpen && <View style={{ position: 'absolute', left: 0, bottom: 42, zIndex: 20, minWidth: 160, padding: 5, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
-                            {([['hanasand', 'Hanasand GPT'], ['chatgpt', 'ChatGPT']] as const).map(([agent, label]) => <Pressable key={agent} accessibilityRole='button' accessibilityState={{ selected: selectedAgent === agent, disabled: agent === 'chatgpt' && !canUseChatGpt }} disabled={busy || agent === 'chatgpt' && !canUseChatGpt} onPress={() => { setSelectedAgent(agent); setModelMenuOpen(false) }} style={{ paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, opacity: agent === 'chatgpt' && !canUseChatGpt ? 0.45 : 1 }}><Text style={{ color: selectedAgent === agent ? theme.accent : theme.text, fontWeight: '600' }}>{label}</Text></Pressable>)}
+        <>
+            <Screen title='Hanasand AI' subtitle='' scroll={false} showWorkspaceControls={!aiUnavailable} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={aiUnavailable ? null : <View style={{ flexDirection: 'row', gap: spacing.xs }}><Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => setHistoryVisible(value => !value)} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable></View>}>
+                <View style={styles.aiRoot} onLayout={event => setAiRootHeight(event.nativeEvent.layout.height)}>
+                    {showNewChatWelcome && <View pointerEvents='box-none' style={{ position: 'absolute', zIndex: 2, left: spacing.sm, right: spacing.sm, bottom: Math.max(0, (aiRootHeight + promptHeight) / 2) + 14, alignItems: 'center', gap: spacing.sm }}>
+                        <Text style={{ color: theme.text, textAlign: 'center', fontSize: 21, fontWeight: '700' }}>{historyText('What can I help you with?', settings.language)}</Text>
+                        {suggestions.length > 0 && <View style={{ width: '100%', gap: 6 }}>
+                            {suggestions.map((suggestion, index) => <Pressable key={`${index}-${suggestion}`} accessibilityRole='button' onPress={() => setPrompt(suggestion)} style={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
+                                <Text numberOfLines={1} ellipsizeMode='tail' style={{ color: theme.textMuted, textAlign: 'left', fontSize: 12 }}>{suggestion}</Text>
+                            </Pressable>)}
                         </View>}
-                        <Pressable accessibilityRole='button' accessibilityLabel='Choose AI model' accessibilityState={{ expanded: modelMenuOpen }} disabled={busy} onPress={() => setModelMenuOpen(value => !value)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5 }}>
-                            <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>{selectedAgent === 'chatgpt' ? 'ChatGPT' : 'Hanasand GPT'}</Text><ChevronDown size={14} color={theme.textMuted} />
-                        </Pressable>
                     </View>}
-                    <View style={[styles.promptShell, keyboardVisible && { marginBottom: keyboardHeight }]}>
-                        <Sparkles color={theme.textMuted} size={15} strokeWidth={2.1} />
-                        <VoiceTextInput
-                            value={prompt}
-                            onChangeText={setPrompt}
-                            placeholder={selectedAgent === 'chatgpt' ? 'Ask ChatGPT…' : 'Ask Hanasand GPT…'}
-                            placeholderTextColor={theme.textSoft}
-                            style={styles.promptInput}
-                            returnKeyType='send'
-                            onFocus={() => setPromptFocused(true)}
-                            onBlur={() => { setPromptFocused(false); setModelMenuOpen(false) }}
-                            onSubmitEditing={() => void submitPrompt()}
-                        />
-                        {prompt.trim() ? (
+                    {aiUnavailable ? <View style={{ minHeight: 250, marginTop: 65, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: spacing.xl }}><Sparkles size={30} color={theme.textSoft} strokeWidth={1.6} /><Text style={{ color: theme.text, fontSize: 17, fontWeight: '700', textAlign: 'center' }}>Hanasand AI is temporarily unavailable.</Text><Text style={{ color: theme.textMuted, fontSize: 14, lineHeight: 21, textAlign: 'center' }}>Trying again automatically…</Text></View> : <>
+                        <InlineNotice message={workspaceError} />
+                        {!contextReady && <Text style={styles.emptyChat}>{membershipStatus === 'loading' ? 'Checking AI history access…' : portalHistory.status === 'error' ? 'Conversation history is unavailable. Reopen this page to retry before sending.' : 'Loading complete conversation history…'}</Text>}
+                        {workspaceLoading && <Text style={styles.emptyChat}>Loading conversations…</Text>}
+                        {readOnly && <Text style={styles.emptyChat}>This shared conversation has reviewer access.</Text>}
+                        {canUseChatGpt && (selectedAgent === 'chatgpt' || portalItems.length > 0 || !!portalError) && <>
+                            <InlineNotice message={portalError} />
+                        </>}
+
+                        {!!desktopScreenshotUri && <Pressable
+                            accessibilityRole='button'
+                            accessibilityLabel='Tap Mac screen preview to click the Mac'
+                            onLayout={event => setScreenPreviewSize(event.nativeEvent.layout)}
+                            onPress={event => void clickDesktopPreview(event.nativeEvent.locationX, event.nativeEvent.locationY)}
+                            style={({ pressed }) => [styles.macWindow, pressed && desktopScreenshotUri && styles.pressed]}
+                        >
+                            <Image source={{ uri: desktopScreenshotUri }} style={styles.macPreview} resizeMode='contain' />
+                        </Pressable>}
+
+                        {desktopStatus?.ok && (desktopStatus.screenCaptureAllowed === false || desktopStatus.accessibilityAllowed === false) && (
                             <Pressable
-                                disabled={busy || workspaceLoading || readOnly || contextBlocked}
                                 accessibilityRole='button'
-                                accessibilityLabel='Send prompt'
-                                accessibilityState={{ disabled: busy || workspaceLoading || readOnly || contextBlocked }}
-                                onPress={() => void submitPrompt()}
-                                style={({ pressed }) => [styles.promptArrowButton, busy && styles.disabled, pressed && !busy && styles.pressed]}
+                                accessibilityLabel='Open Mac remote-control privacy permissions'
+                                onPress={() => void runRemoteDesktopCommand('mac_control_authorize', 'Authorize Mac')}
+                                style={({ pressed }) => [styles.permissionLine, pressed && styles.pressed]}
                             >
-                                {busy ? <ActivityIndicator color={theme.background} size='small' /> : <ArrowUp color={theme.background} size={14} strokeWidth={2.7} />}
+                                <Text style={styles.permissionText} numberOfLines={1}>
+                                    {desktopStatus.screenCaptureAllowed === false && desktopStatus.accessibilityAllowed === false
+                                        ? 'Needs Screen Recording + Accessibility'
+                                        : desktopStatus.screenCaptureAllowed === false
+                                            ? 'Needs Screen Recording'
+                                            : 'Needs Accessibility'}
+                                </Text>
+                                <Text style={styles.remoteMiniButtonText}>Open</Text>
                             </Pressable>
-                        ) : null}
+                        )}
+
+                        <GestureDetector gesture={historySwipe}>
+                            <FlatList
+                                key={activeConversationId}
+                                style={styles.chatScroll}
+                                contentContainerStyle={styles.chatContent}
+                                data={latestMessages.slice().reverse()}
+                                inverted
+                                showsVerticalScrollIndicator={false}
+                                onScroll={event => reportBottomBarScroll?.(event.nativeEvent.contentOffset.y, true)}
+                                scrollEventThrottle={100}
+                                initialNumToRender={18}
+                                maxToRenderPerBatch={12}
+                                windowSize={7}
+                                keyboardShouldPersistTaps='handled'
+                                keyExtractor={message => message.id}
+                                renderItem={({ item: message }) => (
+                                    <View
+                                        style={[
+                                            styles.chatBubble,
+                                            message.role === 'user' ? styles.userBubble : styles.assistantBubble,
+                                            message.error && styles.errorBubble,
+                                        ]}
+                                    >
+                                        <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
+                                        {message.pending && !message.content.trim()
+                                            ? <ThinkingIndicator color={theme.textMuted} />
+                                            : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
+                                        {message.role === 'assistant' && !!message.durationMs && (
+                                            <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
+                                        )}
+                                        {message.role === 'assistant' && !!message.thoughtSummary && (
+                                            <View style={styles.detailBox}>
+                                                <Text style={styles.detailLabel}>Summary</Text>
+                                                <Text style={styles.detailText}>{message.thoughtSummary}</Text>
+                                            </View>
+                                        )}
+                                        {message.role === 'assistant' && !!message.toolUses?.length && (
+                                            <View style={styles.detailBox}>
+                                                <Text style={styles.detailLabel}>{message.pending ? 'Working' : 'Tools'}</Text>
+                                                {message.toolUses.map((tool, index) => (
+                                                    <View key={tool.id || `${tool.name}-${index}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                                                        {tool.state === 'running' && <ActivityIndicator size='small' color={theme.textMuted} />}
+                                                        {tool.state === 'completed' && <Text style={styles.detailText}>✓</Text>}
+                                                        {tool.state === 'error' && <Text style={{ ...styles.detailText, color: theme.danger }}>!</Text>}
+                                                        <View style={{ flex: 1 }}>
+                                                            <Text style={styles.detailText}>{tool.name}{tool.durationMs ? ` · ${formatDuration(tool.durationMs)}` : ''}</Text>
+                                                            {!!tool.summary && <Text numberOfLines={2} style={styles.detailText}>{tool.summary}</Text>}
+                                                        </View>
+                                                    </View>
+                                                ))}
+                                            </View>
+                                        )}
+                                        {message.role === 'assistant' && !!message.fileSummaries?.length && (
+                                            <View style={styles.detailBox}>
+                                                <Text style={styles.detailLabel}>Files</Text>
+                                                {message.fileSummaries.map((file, index) => (
+                                                    <Text key={`${file.path}-${index}`} style={styles.detailText}>
+                                                        {file.path}{typeof file.additions === 'number' || typeof file.deletions === 'number'
+                                                            ? ` +${file.additions || 0} -${file.deletions || 0}`
+                                                            : ''}{file.summary ? `: ${file.summary}` : ''}
+                                                    </Text>
+                                                ))}
+                                            </View>
+                                        )}
+                                    </View>
+                                )}
+                                ListEmptyComponent={null}
+                            />
+                        </GestureDetector>
+
+                        {(promptFocused || modelMenuOpen) && (canUseChatGpt || selectedAgent === 'chatgpt') && <View style={{ position: 'relative', alignSelf: 'flex-start' }}>
+                            {modelMenuOpen && <View style={{ position: 'absolute', left: 0, bottom: 42, zIndex: 20, minWidth: 160, padding: 5, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
+                                {([['hanasand', 'Hanasand GPT'], ['chatgpt', 'ChatGPT']] as const).map(([agent, label]) => <Pressable key={agent} accessibilityRole='button' accessibilityState={{ selected: selectedAgent === agent, disabled: agent === 'chatgpt' && !canUseChatGpt }} disabled={busy || agent === 'chatgpt' && !canUseChatGpt} onPress={() => { setSelectedAgent(agent); setModelMenuOpen(false) }} style={{ paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, opacity: agent === 'chatgpt' && !canUseChatGpt ? 0.45 : 1 }}><Text style={{ color: selectedAgent === agent ? theme.accent : theme.text, fontWeight: '600' }}>{label}</Text></Pressable>)}
+                            </View>}
+                            <Pressable accessibilityRole='button' accessibilityLabel='Choose AI model' accessibilityState={{ expanded: modelMenuOpen }} disabled={busy} onPress={() => setModelMenuOpen(value => !value)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5 }}>
+                                <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>{selectedAgent === 'chatgpt' ? 'ChatGPT' : 'Hanasand GPT'}</Text><ChevronDown size={14} color={theme.textMuted} />
+                            </Pressable>
+                        </View>}
+                        <Animated.View style={{ transform: [{ translateY: promptOffset }] }}>
+                            <View onLayout={event => setPromptHeight(event.nativeEvent.layout.height)} style={[styles.promptShell, keyboardVisible && { marginBottom: keyboardHeight }]}>
+                                <Sparkles color={theme.textMuted} size={15} strokeWidth={2.1} />
+                                <VoiceTextInput
+                                    value={prompt}
+                                    onChangeText={setPrompt}
+                                    placeholder={selectedAgent === 'chatgpt' ? 'Ask ChatGPT…' : 'Ask Hanasand GPT…'}
+                                    placeholderTextColor={theme.textSoft}
+                                    style={styles.promptInput}
+                                    returnKeyType='send'
+                                    onFocus={() => setPromptFocused(true)}
+                                    onBlur={() => { setPromptFocused(false); setModelMenuOpen(false) }}
+                                    onSubmitEditing={() => void submitPrompt()}
+                                />
+                                {prompt.trim() ? (
+                                    <Pressable
+                                        disabled={busy || workspaceLoading || readOnly || contextBlocked}
+                                        accessibilityRole='button'
+                                        accessibilityLabel='Send prompt'
+                                        accessibilityState={{ disabled: busy || workspaceLoading || readOnly || contextBlocked }}
+                                        onPress={() => void submitPrompt()}
+                                        style={({ pressed }) => [styles.promptArrowButton, busy && styles.disabled, pressed && !busy && styles.pressed]}
+                                    >
+                                        {busy ? <ActivityIndicator color={theme.background} size='small' /> : <ArrowUp color={theme.background} size={14} strokeWidth={2.7} />}
+                                    </Pressable>
+                                ) : null}
+                            </View>
+                        </Animated.View>
+                    </>}
+                </View>
+            </Screen>
+            <Modal visible={historyVisible} animationType='slide' presentationStyle='fullScreen' onRequestClose={() => setHistoryVisible(false)}>
+                <View style={{ flex: 1, backgroundColor: theme.background, paddingHorizontal: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.md }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.md }}>
+                        <Text style={{ color: theme.text, fontSize: 22, fontWeight: '700' }}>{historyText('Conversation history', settings.language)}</Text>
+                        <Pressable accessibilityRole='button' accessibilityLabel={historyText('Close', settings.language)} onPress={() => { setHistoryVisible(false); setHistoryActionsFor(null) }} style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surface }}><X size={20} color={theme.text} /></Pressable>
                     </View>
-                </>}
-            </View>
-        </Screen>
+                    <View style={{ flexDirection: 'row', gap: spacing.xs, marginBottom: spacing.md }}>
+                        {([false, true] as const).map(archived => <Pressable key={String(archived)} accessibilityRole='button' accessibilityState={{ selected: historyShowArchived === archived }} onPress={() => { setHistoryShowArchived(archived); setHistoryActionsFor(null) }} style={{ minHeight: 38, paddingHorizontal: spacing.md, justifyContent: 'center', borderRadius: 20, backgroundColor: historyShowArchived === archived ? theme.surfaceStrong : theme.backgroundRaised, borderWidth: 1, borderColor: theme.surfaceBorder }}><Text style={{ color: historyShowArchived === archived ? theme.accent : theme.text, fontWeight: '600' }}>{historyText(archived ? 'Archived' : 'Open', settings.language)}</Text></Pressable>)}
+                    </View>
+                    <ScrollView contentContainerStyle={{ gap: spacing.xs, paddingBottom: 24 }}>
+                        {historyConversations.map(conversation => {
+                            const pinned = Boolean(conversation.workspaceMeta?.sidebarPinnedAt)
+                            const unread = Boolean(conversation.workspaceMeta?.sidebarUnreadAt)
+                            const active = conversation.id === activeConversationId
+                            return <View key={conversation.id} style={{ borderRadius: 16, borderWidth: 1, borderColor: active ? theme.accent : theme.surfaceBorder, backgroundColor: active ? theme.surfaceStrong : theme.surface, padding: spacing.sm }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+                                    <Pressable accessibilityRole='button' accessibilityState={{ selected: active }} disabled={busy || workspaceLoading} onPress={() => selectConversation(conversation.id)} style={{ flex: 1, minWidth: 0, paddingVertical: 7, paddingHorizontal: 5, alignItems: 'flex-start' }}>
+                                        <Text numberOfLines={2} style={{ color: active ? theme.text : theme.text, textAlign: 'left', fontSize: 15, fontWeight: active || unread ? '700' : '500' }}>{conversation.title}</Text>
+                                        <Text style={{ color: theme.textMuted, textAlign: 'left', fontSize: 11, marginTop: 3 }}>{pinned ? `${historyText('Pinned', settings.language)} · ` : ''}{new Date(conversation.updatedAt).toLocaleDateString()}</Text>
+                                    </Pressable>
+                                    <Pressable accessibilityRole='button' accessibilityLabel={historyText(pinned ? 'Unpin' : 'Pin', settings.language)} onPress={() => void toggleConversationPin(conversation)} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: theme.backgroundRaised }}><Pin size={17} color={pinned ? theme.accent : theme.textMuted} /></Pressable>
+                                    <Pressable accessibilityRole='button' accessibilityLabel={historyText(historyShowArchived ? 'Restore' : 'Archive', settings.language)} onPress={() => void toggleConversationArchive(conversation)} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: theme.backgroundRaised }}>{historyShowArchived ? <ArchiveRestore size={17} color={theme.textMuted} /> : <Archive size={17} color={theme.textMuted} />}</Pressable>
+                                    <Pressable accessibilityRole='button' accessibilityLabel={historyText('More actions', settings.language)} accessibilityState={{ expanded: historyActionsFor === conversation.id }} onPress={() => setHistoryActionsFor(current => current === conversation.id ? null : conversation.id)} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: theme.backgroundRaised }}><Ellipsis size={18} color={theme.textMuted} /></Pressable>
+                                </View>
+                                {historyActionsFor === conversation.id && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, borderTopWidth: 1, borderTopColor: theme.surfaceBorderSoft, marginTop: spacing.xs, paddingTop: spacing.xs }}>
+                                    <HistoryAction label={historyText('Rename', settings.language)} icon={<Pencil size={15} color={theme.text} />} onPress={() => beginRenameConversation(conversation)} theme={theme} />
+                                    <HistoryAction label={historyText(unread ? 'Mark as read' : 'Mark as unread', settings.language)} icon={unread ? <Eye size={15} color={theme.text} /> : <EyeOff size={15} color={theme.text} />} onPress={() => void toggleConversationUnread(conversation)} theme={theme} />
+                                    <HistoryAction label={historyText('Delete', settings.language)} icon={<Trash2 size={15} color={theme.danger} />} onPress={() => confirmDeleteConversation(conversation)} theme={theme} danger />
+                                </View>}
+                            </View>
+                        })}
+                        {!historyConversations.length && <Text style={{ color: theme.textMuted, paddingVertical: spacing.md, textAlign: 'left' }}>{historyText(historyShowArchived ? 'No archived conversations.' : 'No conversations yet.', settings.language)}</Text>}
+                    </ScrollView>
+                </View>
+            </Modal>
+            <Modal visible={renameConversationId !== null} transparent animationType='fade' onRequestClose={() => setRenameConversationId(null)}>
+                <View style={{ flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: 'rgba(0,0,0,0.62)' }}>
+                    <View style={{ gap: spacing.md, padding: spacing.lg, borderRadius: 22, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
+                        <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>{historyText('Rename conversation', settings.language)}</Text>
+                        <TextInput value={renameDraft} onChangeText={setRenameDraft} autoFocus placeholder={historyText('Conversation name', settings.language)} placeholderTextColor={theme.textSoft} returnKeyType='done' onSubmitEditing={() => void confirmRenameConversation()} style={{ minHeight: 48, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 14, color: theme.text, backgroundColor: theme.backgroundRaised }} />
+                        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.xs }}>
+                            <HistoryAction label={historyText('Cancel', settings.language)} icon={<X size={15} color={theme.text} />} onPress={() => setRenameConversationId(null)} theme={theme} />
+                            <HistoryAction label={historyText('Save', settings.language)} icon={<Check size={15} color={theme.accent} />} onPress={() => void confirmRenameConversation()} theme={theme} />
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+        </>
     )
+}
+
+function HistoryAction({ label, icon, onPress, theme, danger = false }: { label: string; icon: React.ReactNode; onPress: () => void; theme: ThemePalette; danger?: boolean }) {
+    return <Pressable accessibilityRole='button' onPress={onPress} style={{ minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }}>
+        {icon}<Text style={{ color: danger ? theme.danger : theme.text, fontSize: 12, fontWeight: '600' }}>{label}</Text>
+    </Pressable>
 }
 
 function createStyles(theme: ThemePalette) {

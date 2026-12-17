@@ -216,7 +216,6 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                 await wait(2000)
             }
             if (!cancelled) {
-                const target = startingTarget
                 setStartingTarget(''); setConsoleTarget('')
                 workspaceRef.current.dismissPrivate()
                 const message = 'The VM could not be started. Please try again.'
@@ -319,178 +318,178 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     const createVm = () => { if (w.ops.context(g)) { setMode('create'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() } }
     const backToInventory = () => { if (mode === 'details' && !w.ops.context(g)) return; setSelectedHostId(''); setHostInitialTab('overview'); setMode('inventory'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() }
     return <>
-    <Screen scrollViewRef={scrollViewRef} overlay={toast ? <VmToast key={toast.id} toast={toast} onDone={dismissToast} /> : undefined} onViewportLayout={event => {
-        deletionBadgeViewport.current.height = event.nativeEvent.layout.height
-        updateDeletionBadgeVisibility()
-    }} onScroll={event => {
-        const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
-        deletionBadgeViewport.current.y = contentOffset.y
-        deletionBadgeViewport.current.height = layoutMeasurement.height
-        updateDeletionBadgeVisibility()
-        if (mode === 'inventory' && contentOffset.y + layoutMeasurement.height >= contentSize.height - 240 && limit < filtered.length) {
-            input(() => setLimit(current => Math.min(filtered.length, current + 30)))
-        }
-        if (mode === 'details' && metricsActiveRef.current && contentOffset.y + layoutMeasurement.height >= contentSize.height - 220) metricsLoadMoreRef.current?.()
-    }} title={mode === 'host-details' ? selectedHostId === 'ovh' ? 'OVH' : 'Inspur' : 'Virtual machines'} left={(mode === 'details' || mode === 'host-details' || !!selectedHostId) ? <Pressable accessibilityRole='button' accessibilityLabel='Back to inventory' onPress={backToInventory} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><ArrowLeft size={18} color={theme.text} /></Pressable> : undefined} right={mode === 'host-details' ? undefined : <View style={{ flexDirection: 'row', gap: 4 }}><Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close infrastructure search and filters' : 'Search infrastructure'} accessibilityState={{ expanded: searchOpen }} onPress={() => { setSearchOpen(value => !value); if (searchOpen) { setGlobalSearch(''); setShowMoreFilters(false) } }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search size={18} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Create VM' accessibilityState={{ disabled: !w.writable }} disabled={!w.writable} onPress={createVm} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface, opacity: w.writable ? 1 : 0.5 }}><Plus size={18} color={theme.text} /></Pressable></View>} refreshing={pullRefreshing} onRefresh={() => {
-        if (w.ops.writing || pullRefreshing) return
-        setPullRefreshing(true)
-        if (mode === 'host-details') {
-            const refreshHost = hostDetailsRefreshRef.current
-            if (refreshHost) void refreshHost().finally(() => setPullRefreshing(false))
-            else setPullRefreshing(false)
-        }
-        else void w.refresh(g, true).finally(() => setPullRefreshing(false))
-    }}>
-        <View style={{ gap: 12 }}>
-            {searchOpen && <>
-                <VoiceTextInput accessibilityLabel='Search VMs and hosts' autoFocus autoCapitalize='none' autoCorrect={false} value={globalSearch} onChangeText={setGlobalSearch} placeholder='Search VMs and hosts' placeholderTextColor={theme.textMuted} style={{ color: theme.text, backgroundColor: theme.ambientNeutral, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11 }} />
-                <GlassCard style={{ gap: 10 }}>
-                    <VmRow>{['', 'running', 'stopped'].map(status => <PillButton key={status} small label={`${filter.status === status ? '✓ ' : ''}${status || 'Any power state'}`} onPress={() => input(() => { setFilter(v => ({ ...v, status })); setLimit(30) })} />)}</VmRow>
-                    <PillButton small label={`${showMoreFilters ? 'Hide' : 'More'} VM filters${[filter.lifecycle !== 'all', !!filter.editor, !!filter.cpu, !!filter.memory].filter(Boolean).length ? ` · ${[filter.lifecycle !== 'all', !!filter.editor, !!filter.cpu, !!filter.memory].filter(Boolean).length} active` : ''}`} onPress={() => setShowMoreFilters(value => !value)} />
-                    {showMoreFilters && <View style={{ gap: 10 }}>
-                        <VmText>Lifecycle, editor access, and minimum resources</VmText>
-                        <VmRow>{(['all', 'active', 'deleted'] as const).map(lifecycle => <PillButton key={lifecycle} label={`${filter.lifecycle === lifecycle ? '✓ ' : ''}${lifecycle}`} small onPress={() => input(() => { setFilter(v => ({ ...v, lifecycle })); setLimit(30) })} />)}</VmRow>
-                        <VmRow>{['with', 'without', ''].map(editor => <PillButton key={editor} small label={editor === 'with' ? 'Has editors' : editor === 'without' ? 'No editors' : 'Any editors'} onPress={() => input(() => setFilter(v => ({ ...v, editor })))} />)}</VmRow>
-                        <VmField label='Editor ID, with, or without' value={filter.editor} onChange={editor => input(() => { setFilter(value => ({ ...value, editor })); setLimit(30) })} />
-                        <VmField label='Minimum CPU cores' value={filter.cpu} onChange={cpu => input(() => { setFilter(v => ({ ...v, cpu })); setLimit(30) })} max={5} />
-                        <VmField label='Minimum memory (GiB)' value={filter.memory} onChange={memory => input(() => { setFilter(v => ({ ...v, memory })); setLimit(30) })} max={8} />
-                    </View>}
-                </GlassCard>
-            </>}
-            {w.ops.writing && w.ops.activeOperationKind !== 'console' && <InlineNotice message='An operation is in progress. Leaving interrupts observation, so its outcome may need manual reconciliation.' />}
-            {!ownAccount(settings) && <InlineNotice message='VM actions and credentials are unavailable while impersonating. Read access remains subject to the server.' />}
-            {!!w.error && w.error !== actionError && !w.error.startsWith('Unstable connection.') && <InlineNotice message={w.error} tone='error' />}
-            {w.snapshot.errors.map((error, index) => <InlineNotice key={index} message={error} tone='error' />)}
-            {w.snapshot.accessDenied && <InlineNotice message='Access to this VM workspace is no longer available. Its cached inventory has been cleared.' tone='error' />}
-            {w.ops.unknown && w.ops.unknown.kind !== 'console' && <GlassCard>
-                <VmText strong>Review an uncertain operation</VmText>
-                <VmText>{w.ops.unknown.kind.replaceAll('_', ' ')} · {w.ops.unknown.target}. No automatic retry was made. Refresh reads its exact current target and authority. Acknowledging only permits a new reviewed action; it does not establish the prior outcome.</VmText>
-                <PillButton label='Acknowledge reviewed current state' disabled={!w.ops.canAcknowledge} onPress={() => { const token = w.ops.unknown?.token; if (token && w.ops.acknowledge(g, token)) w.publish() }} />
-            </GlassCard>}
-            {mode === 'inventory' && <InfrastructureHosts settings={settings} search={globalSearch} status={filter.status} onOpenHostDetails={(id, tab = 'overview') => { setSelectedHostId(id); setHostInitialTab(tab); setMode('host-details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }} />}
-            {mode === 'host-details' && !!selectedHostId && <HostDetailsPanel key={`host:${selectedHostId}`} hostId={selectedHostId} settings={settings} initialTab={hostInitialTab} onBindRefresh={refresh => { hostDetailsRefreshRef.current = refresh }} />}
-            {mode === 'details' && !!w.selected && <DetailPanel key={w.selected} workspace={w} settings={settings} services={services} onOpenCheckout={onOpenCheckout} onMetricsActiveChange={setMetricsActive} onBindMetricsLoadMore={bindMetricsLoadMore} />}
-            {mode === 'inventory' && <>
-                <View onLayout={event => { deletionBadgeY.current = event.nativeEvent.layout.y; updateDeletionBadgeVisibility() }} style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-                        <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>VMs</Text>
-                        {selectionMode && <><Text style={{ color: theme.textMuted, fontSize: 13 }}>{selectedVms.length} selected</Text><Pressable accessibilityRole='button' accessibilityLabel='Exit selection mode' onPress={() => { setSelectionMode(false); setSelectedVms([]) }} style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}><X size={16} color={theme.textMuted} /></Pressable></>}
-                    </View>
-                    <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                        {deletedCount > 0 && <Animated.View style={{ width: deletionBadgeWidth, height: 38, overflow: 'hidden', borderRadius: 14, backgroundColor: deletedSurface, borderWidth: 1, borderColor: deletedBorder }}>
-                            <Pressable accessibilityRole='button' accessibilityLabel={showDeleted ? `Hide ${deletionLabel}` : `Show ${deletionLabel}`} accessibilityState={{ selected: showDeleted, expanded: deletionBadgeExpanded }} onPress={() => { const next = !showDeleted; setShowDeleted(next); setDeletionBadgeExpanded(next); setLimit(30) }} style={{ width: '100%', height: '100%', position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
-                                <Animated.Text numberOfLines={1} style={{ position: 'absolute', left: 10, width: deletionLabelAnimatedWidth, opacity: deletionLabelOpacity, overflow: 'hidden', color: theme.danger, fontSize: 13, fontWeight: '600' }}>{deletionLabel}</Animated.Text>
-                                <View style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: deletionBadgeIconSlotWidth, alignItems: 'center', justifyContent: 'center' }}><Trash2 size={16} color={theme.danger} /></View>
-                            </Pressable>
-                        </Animated.View>}
-                        <DropdownMenu title='Actions' label='' icon={<MoreHorizontal size={20} color={theme.text} />} iconOnly items={[
-                            ...(!selectionMode ? [{ label: 'Select', onPress: () => { setSelectionMode(true); setSelectedVms([]) } }] : []),
-                            ...(selectionMode ? [
-                                { label: 'Select all filtered VMs', onPress: () => setSelectedVms(filtered.filter(vm => !(vm.deleted_at || vm.delete_after)).map(vm => vm.name)) },
-                                { label: 'Start selected', disabled: !w.writable || !startTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(startTargets, 'start') },
-                                { label: 'Stop selected', destructive: true, disabled: !w.writable || !stopTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(stopTargets, 'stop') },
-                                { label: 'Restart selected', disabled: !w.writable || !restartTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(restartTargets, 'restart') },
-                            ] : []),
-                            { label: 'Stop all', destructive: true, disabled: !w.writable || w.snapshot.platform?.value.canEdit !== true, onPress: stopAll },
-                        ]} />
-                    </View>
-                </View>
-                {!rows ? <VmText>{w.snapshot.accessDenied ? 'No accessible VMs in this workspace.' : w.ops.reading ? 'Loading VM inventory…' : 'Inventory unavailable.'}</VmText> : <>
-                    {!filtered.length && <VmText>No loaded VMs match these filters.</VmText>}
-                    {filtered.slice(0, limit).map(vm => {
-                        const status = vm.status?.toLowerCase()
-                        const stopped = status === 'stopped'
-                        const running = status === 'running'
-                        const transitioning = /starting|stopping|restarting|deleting|transition|pending/.test(status || '')
-                        const statusColor = running ? theme.success : stopped ? theme.danger : transitioning ? theme.warning : theme.textSoft
-                        const scheduledForDeletion = !!(vm.deleted_at || vm.delete_after)
-                        const canSelect = !scheduledForDeletion
-                        const isSelected = selectedVms.includes(vm.name)
-                        const canAct = w.writable && w.snapshot.reads.inventory && !scheduledForDeletion
-                        const canRestore = w.writable && w.snapshot.reads.inventory && w.snapshot.platform?.value.canEdit === true
-                        const consoleOpen = consoleTarget === vm.name && !!w.channel
-                        const consoleInline = consoleOpen && !consoleModalOpen
-                        const starting = startingTarget === vm.name
-                        const stopping = powerProgress?.target === vm.name && powerProgress.action === 'stop'
-                        const restarting = powerProgress?.target === vm.name && powerProgress.action === 'restart'
-                        const bulkStarting = powerProgress?.target === vm.name && powerProgress.action === 'start'
-                        const powerBusy = bulkStarting || stopping || restarting
-                        const actionStyle = (disabled: boolean, deletion = false) => ({ width: 36, height: 36, borderRadius: 13, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: deletion ? deletedSurface : theme.backgroundRaised, opacity: disabled ? 0.45 : 1 })
-                        return <GlassCard key={vm.name} style={{ gap: 8, paddingVertical: 12, paddingHorizontal: 14, ...(scheduledForDeletion ? { backgroundColor: deletedSurface, borderColor: deletedBorder } : isSelected ? { borderColor: theme.accent } : {}) }}>
-                            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                                <Pressable accessibilityRole='button' accessibilityLabel={selectionMode ? `${isSelected ? 'Deselect' : 'Select'} ${vm.name}` : `Open ${vm.name}`} accessibilityState={{ selected: isSelected }} disabled={!w.visible || w.ops.writing || !w.snapshot.reads.inventory} onPress={() => {
-                                    if (selectionMode) {
-                                        if (canSelect) setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])
-                                    } else { w.select(g, vm.name); setMode('details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }
-                                }} style={({ pressed }) => ({ flex: 1, gap: 3, opacity: !w.visible || w.ops.writing || !w.snapshot.reads.inventory ? 0.55 : pressed ? 0.76 : 1 })}>
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><View accessibilityLabel={vm.status || 'Status unavailable'} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusColor }} /><VmText strong>{vm.name}</VmText></View>
-                                        <VmResourcePills cpu={vm.limits_cpu} memory={vm.limits_memory} />
-                                    </View>
-                                    {scheduledForDeletion && <VmText>{deletionCountdown(vm.delete_after, deletionClock)}</VmText>}
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><VmText>{vm.organization_name || w.snapshot.organizations?.find(organization => organization.id === vm.organization_id)?.name || (vm.organization_id ? 'Organization' : 'Personal')} |</VmText><UserRound size={13} color={theme.textMuted} /><VmText>{vm.owner}</VmText></View>
-                                </Pressable>
-                                {selectionMode ? <Pressable accessibilityRole='button' accessibilityLabel={`${isSelected ? 'Deselect' : 'Select'} ${vm.name}`} accessibilityState={{ disabled: !canSelect, selected: isSelected }} disabled={!canSelect} onPress={() => setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', opacity: canSelect ? 1 : 0.35 }}>{isSelected ? <CheckCircle2 size={22} color={theme.accent} /> : <Circle size={22} color={theme.textMuted} />}</Pressable> : <View style={{ flexDirection: 'row', gap: 4 }}>
-                                    {scheduledForDeletion ? <Pressable accessibilityRole='button' accessibilityLabel={`Restore ${vm.name}`} disabled={!canRestore} onPress={() => w.request(g, 'restore', vm.name, 'Restore VM record?', `Restore ${vm.name} within its retention period. This does not guarantee the guest exists or is running.`, async (op, grant) => {
-                                        const receipt = await services.changeDeletion(settings, grant.vm!, grant.platform!, 'restore', undefined, op.signal)
-                                        return `${receipt.message}${receipt.vm.deletion_restore?.instanceMissing ? ' Guest instance is missing; separate setup is required.' : ''}`
-                                    })} style={actionStyle(!canRestore, true)}><RotateCcw size={18} color={theme.danger} /></Pressable> : <>
-                                        <Pressable accessibilityRole='button' accessibilityLabel={consoleOpen ? `Show ${vm.name} console` : `Open ${vm.name} console`} disabled={!canAct || powerBusy || Boolean(w.channel && !consoleOpen)} onPress={() => {
-                                            if (consoleOpen) { setConsoleModalOpen(true) }
-                                            else { setConsoleModalOpen(true); setConsoleTarget(vm.name); w.openConsole(g, vm.name) }
-                                        }} style={actionStyle(!canAct || Boolean(w.channel && !consoleOpen))}>
-                                            <Terminal size={18} color={theme.textMuted} />
-                                        </Pressable>
-                                        {(stopped || running) && <Pressable accessibilityRole='button' accessibilityLabel={`${stopped ? 'Start' : 'Stop'} ${vm.name}`} disabled={!canAct || starting || powerBusy} onPress={() => {
-                                            if (stopped) { setStartingTarget(vm.name); setConsoleTarget(vm.name); w.openConsole(g, vm.name) }
-                                            else requestPower(vm.name, 'stop')
-                                        }} style={actionStyle(!canAct || starting || powerBusy)}>
-                                            {starting || bulkStarting || stopping ? <ActivityIndicator size='small' color={theme.warning} /> : stopped ? <Play size={18} color={theme.success} /> : <Pause size={18} color={theme.danger} />}
-                                        </Pressable>}
-                                        {running && <Pressable accessibilityRole='button' accessibilityLabel={`Restart ${vm.name}`} disabled={!canAct || powerBusy} onPress={() => requestPower(vm.name, 'restart')} style={actionStyle(!canAct || restarting)}>
-                                            {restarting ? <ActivityIndicator size='small' color={theme.warning} /> : <RotateCw size={18} color={theme.warning} />}
-                                        </Pressable>}
-                                    </>}
-                                </View>}
-                            </View>
-                            {powerProgress?.target === vm.name && <View style={{ gap: 3, paddingTop: 2 }}>{powerProgress.lines.slice(-5).map((line, index) => <VmText key={`${index}-${line}`}>{line}</VmText>)}</View>}
-                            {consoleInline && w.channel && <View style={{ gap: 8 }}>
-                                <Text style={{ color: theme.text, fontWeight: '700' }}>{vm.name} console</Text>
-                                {starting && <VmText strong>Starting VM...</VmText>}
-                                {starting && !!w.bootStatus && <VmText>{w.bootStatus}</VmText>}
-                                {starting && !!w.boot && <VmText>{w.boot}</VmText>}
-                                <TerminalSurface key={w.channel.id} channel={w.channel} active={w.visible} onFailure={() => { w.dismissPrivate(); setConsoleTarget('') }} />
-                            </View>}
-                        </GlassCard>
-                    })}
+        <Screen scrollViewRef={scrollViewRef} overlay={toast ? <VmToast key={toast.id} toast={toast} onDone={dismissToast} /> : undefined} onViewportLayout={event => {
+            deletionBadgeViewport.current.height = event.nativeEvent.layout.height
+            updateDeletionBadgeVisibility()
+        }} onScroll={event => {
+            const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
+            deletionBadgeViewport.current.y = contentOffset.y
+            deletionBadgeViewport.current.height = layoutMeasurement.height
+            updateDeletionBadgeVisibility()
+            if (mode === 'inventory' && contentOffset.y + layoutMeasurement.height >= contentSize.height - 240 && limit < filtered.length) {
+                input(() => setLimit(current => Math.min(filtered.length, current + 30)))
+            }
+            if (mode === 'details' && metricsActiveRef.current && contentOffset.y + layoutMeasurement.height >= contentSize.height - 220) metricsLoadMoreRef.current?.()
+        }} title={mode === 'host-details' ? selectedHostId === 'ovh' ? 'OVH' : 'Inspur' : 'Virtual machines'} left={(mode === 'details' || mode === 'host-details' || !!selectedHostId) ? <Pressable accessibilityRole='button' accessibilityLabel='Back to inventory' onPress={backToInventory} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><ArrowLeft size={18} color={theme.text} /></Pressable> : undefined} right={mode === 'host-details' ? undefined : <View style={{ flexDirection: 'row', gap: 4 }}><Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close infrastructure search and filters' : 'Search infrastructure'} accessibilityState={{ expanded: searchOpen }} onPress={() => { setSearchOpen(value => !value); if (searchOpen) { setGlobalSearch(''); setShowMoreFilters(false) } }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search size={18} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Create VM' accessibilityState={{ disabled: !w.writable }} disabled={!w.writable} onPress={createVm} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface, opacity: w.writable ? 1 : 0.5 }}><Plus size={18} color={theme.text} /></Pressable></View>} refreshing={pullRefreshing} onRefresh={() => {
+            if (w.ops.writing || pullRefreshing) return
+            setPullRefreshing(true)
+            if (mode === 'host-details') {
+                const refreshHost = hostDetailsRefreshRef.current
+                if (refreshHost) void refreshHost().finally(() => setPullRefreshing(false))
+                else setPullRefreshing(false)
+            }
+            else void w.refresh(g, true).finally(() => setPullRefreshing(false))
+        }}>
+            <View style={{ gap: 12 }}>
+                {searchOpen && <>
+                    <VoiceTextInput accessibilityLabel='Search VMs and hosts' autoFocus autoCapitalize='none' autoCorrect={false} value={globalSearch} onChangeText={setGlobalSearch} placeholder='Search VMs and hosts' placeholderTextColor={theme.textMuted} style={{ color: theme.text, backgroundColor: theme.ambientNeutral, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11 }} />
+                    <GlassCard style={{ gap: 10 }}>
+                        <VmRow>{['', 'running', 'stopped'].map(status => <PillButton key={status} small label={`${filter.status === status ? '✓ ' : ''}${status || 'Any power state'}`} onPress={() => input(() => { setFilter(v => ({ ...v, status })); setLimit(30) })} />)}</VmRow>
+                        <PillButton small label={`${showMoreFilters ? 'Hide' : 'More'} VM filters${[filter.lifecycle !== 'all', !!filter.editor, !!filter.cpu, !!filter.memory].filter(Boolean).length ? ` · ${[filter.lifecycle !== 'all', !!filter.editor, !!filter.cpu, !!filter.memory].filter(Boolean).length} active` : ''}`} onPress={() => setShowMoreFilters(value => !value)} />
+                        {showMoreFilters && <View style={{ gap: 10 }}>
+                            <VmText>Lifecycle, editor access, and minimum resources</VmText>
+                            <VmRow>{(['all', 'active', 'deleted'] as const).map(lifecycle => <PillButton key={lifecycle} label={`${filter.lifecycle === lifecycle ? '✓ ' : ''}${lifecycle}`} small onPress={() => input(() => { setFilter(v => ({ ...v, lifecycle })); setLimit(30) })} />)}</VmRow>
+                            <VmRow>{['with', 'without', ''].map(editor => <PillButton key={editor} small label={editor === 'with' ? 'Has editors' : editor === 'without' ? 'No editors' : 'Any editors'} onPress={() => input(() => setFilter(v => ({ ...v, editor })))} />)}</VmRow>
+                            <VmField label='Editor ID, with, or without' value={filter.editor} onChange={editor => input(() => { setFilter(value => ({ ...value, editor })); setLimit(30) })} />
+                            <VmField label='Minimum CPU cores' value={filter.cpu} onChange={cpu => input(() => { setFilter(v => ({ ...v, cpu })); setLimit(30) })} max={5} />
+                            <VmField label='Minimum memory (GiB)' value={filter.memory} onChange={memory => input(() => { setFilter(v => ({ ...v, memory })); setLimit(30) })} max={8} />
+                        </View>}
+                    </GlassCard>
                 </>}
-            </>}
-        </View>
-        {mode === 'create' && <CreatePanel workspace={w} settings={settings} services={services} />}
-    </Screen>
-    <Modal visible={!!powerConfirmation} transparent animationType='fade' onRequestClose={() => setPowerConfirmation(null)}>
-        <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.72)' }}>
-            <Pressable accessibilityRole='button' accessibilityLabel='Cancel power request' style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }} onPress={() => setPowerConfirmation(null)} />
-            <GlassCard style={{ width: '100%', maxWidth: 440, alignSelf: 'center', gap: 18, padding: 20, backgroundColor: theme.backgroundAlt, borderColor: theme.surfaceBorder }}>
-                <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 20, fontWeight: '700' }}>{powerConfirmation ? `${powerConfirmation.action === 'start' ? 'Start' : powerConfirmation.action === 'stop' ? 'Stop' : 'Restart'} ${powerConfirmation.targets.length > 1 ? `${powerConfirmation.targets.length} VMs` : powerConfirmation.targets[0]}?` : ''}</Text>
-                <View style={{ flexDirection: 'row', gap: 10 }}>
-                    <Pressable accessibilityRole='button' onPress={() => setPowerConfirmation(null)} style={{ flex: 1, height: 46, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: theme.text, fontWeight: '600' }}>Cancel</Text></Pressable>
-                    <Pressable accessibilityRole='button' onPress={confirmPower} style={{ flex: 1, height: 46, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surfaceStrong, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: powerConfirmation?.action === 'stop' ? theme.danger : theme.text, fontWeight: '600' }}>Confirm</Text></Pressable>
-                </View>
-            </GlassCard>
-        </View>
-    </Modal>
-    <Modal visible={consoleModalOpen && !!consoleTarget && !!w.channel} animationType='slide' presentationStyle='fullScreen' onRequestClose={() => { w.dismissPrivate(); setConsoleTarget(''); setConsoleModalOpen(false) }}>
-        <View style={{ flex: 1, padding: 16, paddingTop: 54, paddingBottom: 28, backgroundColor: theme.background }}>
-            <GlassCard style={{ flex: 1, minHeight: 0, gap: 12, padding: 14, backgroundColor: theme.backgroundAlt }}>
-                <View style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                    <Text accessibilityRole='header' style={{ flex: 1, color: theme.text, fontSize: 18, fontWeight: '700' }}>{consoleTarget} console</Text>
-                    <Pressable accessibilityRole='button' accessibilityLabel='Close console' onPress={() => { w.dismissPrivate(); setConsoleTarget(''); setConsoleModalOpen(false) }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><X size={18} color={theme.text} /></Pressable>
-                </View>
-                {w.channel && <TerminalSurface key={w.channel.id} channel={w.channel} active={w.visible} fill onFailure={() => { w.dismissPrivate(); setConsoleTarget(''); setConsoleModalOpen(false) }} />}
-            </GlassCard>
-        </View>
-    </Modal>
+                {w.ops.writing && w.ops.activeOperationKind !== 'console' && <InlineNotice message='An operation is in progress. Leaving interrupts observation, so its outcome may need manual reconciliation.' />}
+                {!ownAccount(settings) && <InlineNotice message='VM actions and credentials are unavailable while impersonating. Read access remains subject to the server.' />}
+                {!!w.error && w.error !== actionError && !w.error.startsWith('Unstable connection.') && <InlineNotice message={w.error} tone='error' />}
+                {w.snapshot.errors.map((error, index) => <InlineNotice key={index} message={error} tone='error' />)}
+                {w.snapshot.accessDenied && <InlineNotice message='Access to this VM workspace is no longer available. Its cached inventory has been cleared.' tone='error' />}
+                {w.ops.unknown && w.ops.unknown.kind !== 'console' && <GlassCard>
+                    <VmText strong>Review an uncertain operation</VmText>
+                    <VmText>{w.ops.unknown.kind.replaceAll('_', ' ')} · {w.ops.unknown.target}. No automatic retry was made. Refresh reads its exact current target and authority. Acknowledging only permits a new reviewed action; it does not establish the prior outcome.</VmText>
+                    <PillButton label='Acknowledge reviewed current state' disabled={!w.ops.canAcknowledge} onPress={() => { const token = w.ops.unknown?.token; if (token && w.ops.acknowledge(g, token)) w.publish() }} />
+                </GlassCard>}
+                {mode === 'inventory' && <InfrastructureHosts settings={settings} search={globalSearch} status={filter.status} onOpenHostDetails={(id, tab = 'overview') => { setSelectedHostId(id); setHostInitialTab(tab); setMode('host-details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }} />}
+                {mode === 'host-details' && !!selectedHostId && <HostDetailsPanel key={`host:${selectedHostId}`} hostId={selectedHostId} settings={settings} initialTab={hostInitialTab} onBindRefresh={refresh => { hostDetailsRefreshRef.current = refresh }} />}
+                {mode === 'details' && !!w.selected && <DetailPanel key={w.selected} workspace={w} settings={settings} services={services} onOpenCheckout={onOpenCheckout} onMetricsActiveChange={setMetricsActive} onBindMetricsLoadMore={bindMetricsLoadMore} />}
+                {mode === 'inventory' && <>
+                    <View onLayout={event => { deletionBadgeY.current = event.nativeEvent.layout.y; updateDeletionBadgeVisibility() }} style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+                            <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>VMs</Text>
+                            {selectionMode && <><Text style={{ color: theme.textMuted, fontSize: 13 }}>{selectedVms.length} selected</Text><Pressable accessibilityRole='button' accessibilityLabel='Exit selection mode' onPress={() => { setSelectionMode(false); setSelectedVms([]) }} style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}><X size={16} color={theme.textMuted} /></Pressable></>}
+                        </View>
+                        <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                            {deletedCount > 0 && <Animated.View style={{ width: deletionBadgeWidth, height: 38, overflow: 'hidden', borderRadius: 14, backgroundColor: deletedSurface, borderWidth: 1, borderColor: deletedBorder }}>
+                                <Pressable accessibilityRole='button' accessibilityLabel={showDeleted ? `Hide ${deletionLabel}` : `Show ${deletionLabel}`} accessibilityState={{ selected: showDeleted, expanded: deletionBadgeExpanded }} onPress={() => { const next = !showDeleted; setShowDeleted(next); setDeletionBadgeExpanded(next); setLimit(30) }} style={{ width: '100%', height: '100%', position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
+                                    <Animated.Text numberOfLines={1} style={{ position: 'absolute', left: 10, width: deletionLabelAnimatedWidth, opacity: deletionLabelOpacity, overflow: 'hidden', color: theme.danger, fontSize: 13, fontWeight: '600' }}>{deletionLabel}</Animated.Text>
+                                    <View style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: deletionBadgeIconSlotWidth, alignItems: 'center', justifyContent: 'center' }}><Trash2 size={16} color={theme.danger} /></View>
+                                </Pressable>
+                            </Animated.View>}
+                            <DropdownMenu title='Actions' label='' icon={<MoreHorizontal size={20} color={theme.text} />} iconOnly items={[
+                                ...(!selectionMode ? [{ label: 'Select', onPress: () => { setSelectionMode(true); setSelectedVms([]) } }] : []),
+                                ...(selectionMode ? [
+                                    { label: 'Select all filtered VMs', onPress: () => setSelectedVms(filtered.filter(vm => !(vm.deleted_at || vm.delete_after)).map(vm => vm.name)) },
+                                    { label: 'Start selected', disabled: !w.writable || !startTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(startTargets, 'start') },
+                                    { label: 'Stop selected', destructive: true, disabled: !w.writable || !stopTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(stopTargets, 'stop') },
+                                    { label: 'Restart selected', disabled: !w.writable || !restartTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(restartTargets, 'restart') },
+                                ] : []),
+                                { label: 'Stop all', destructive: true, disabled: !w.writable || w.snapshot.platform?.value.canEdit !== true, onPress: stopAll },
+                            ]} />
+                        </View>
+                    </View>
+                    {!rows ? <VmText>{w.snapshot.accessDenied ? 'No accessible VMs in this workspace.' : w.ops.reading ? 'Loading VM inventory…' : 'Inventory unavailable.'}</VmText> : <>
+                        {!filtered.length && <VmText>No loaded VMs match these filters.</VmText>}
+                        {filtered.slice(0, limit).map(vm => {
+                            const status = vm.status?.toLowerCase()
+                            const stopped = status === 'stopped'
+                            const running = status === 'running'
+                            const transitioning = /starting|stopping|restarting|deleting|transition|pending/.test(status || '')
+                            const statusColor = running ? theme.success : stopped ? theme.danger : transitioning ? theme.warning : theme.textSoft
+                            const scheduledForDeletion = !!(vm.deleted_at || vm.delete_after)
+                            const canSelect = !scheduledForDeletion
+                            const isSelected = selectedVms.includes(vm.name)
+                            const canAct = w.writable && w.snapshot.reads.inventory && !scheduledForDeletion
+                            const canRestore = w.writable && w.snapshot.reads.inventory && w.snapshot.platform?.value.canEdit === true
+                            const consoleOpen = consoleTarget === vm.name && !!w.channel
+                            const consoleInline = consoleOpen && !consoleModalOpen
+                            const starting = startingTarget === vm.name
+                            const stopping = powerProgress?.target === vm.name && powerProgress.action === 'stop'
+                            const restarting = powerProgress?.target === vm.name && powerProgress.action === 'restart'
+                            const bulkStarting = powerProgress?.target === vm.name && powerProgress.action === 'start'
+                            const powerBusy = bulkStarting || stopping || restarting
+                            const actionStyle = (disabled: boolean, deletion = false) => ({ width: 36, height: 36, borderRadius: 13, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: deletion ? deletedSurface : theme.backgroundRaised, opacity: disabled ? 0.45 : 1 })
+                            return <GlassCard key={vm.name} style={{ gap: 8, paddingVertical: 12, paddingHorizontal: 14, ...(scheduledForDeletion ? { backgroundColor: deletedSurface, borderColor: deletedBorder } : isSelected ? { borderColor: theme.accent } : {}) }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                                    <Pressable accessibilityRole='button' accessibilityLabel={selectionMode ? `${isSelected ? 'Deselect' : 'Select'} ${vm.name}` : `Open ${vm.name}`} accessibilityState={{ selected: isSelected }} disabled={!w.visible || w.ops.writing || !w.snapshot.reads.inventory} onPress={() => {
+                                        if (selectionMode) {
+                                            if (canSelect) setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])
+                                        } else { w.select(g, vm.name); setMode('details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }
+                                    }} style={({ pressed }) => ({ flex: 1, gap: 3, opacity: !w.visible || w.ops.writing || !w.snapshot.reads.inventory ? 0.55 : pressed ? 0.76 : 1 })}>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><View accessibilityLabel={vm.status || 'Status unavailable'} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusColor }} /><VmText strong>{vm.name}</VmText></View>
+                                            <VmResourcePills cpu={vm.limits_cpu} memory={vm.limits_memory} />
+                                        </View>
+                                        {scheduledForDeletion && <VmText>{deletionCountdown(vm.delete_after, deletionClock)}</VmText>}
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><VmText>{vm.organization_name || w.snapshot.organizations?.find(organization => organization.id === vm.organization_id)?.name || (vm.organization_id ? 'Organization' : 'Personal')} |</VmText><UserRound size={13} color={theme.textMuted} /><VmText>{vm.owner}</VmText></View>
+                                    </Pressable>
+                                    {selectionMode ? <Pressable accessibilityRole='button' accessibilityLabel={`${isSelected ? 'Deselect' : 'Select'} ${vm.name}`} accessibilityState={{ disabled: !canSelect, selected: isSelected }} disabled={!canSelect} onPress={() => setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', opacity: canSelect ? 1 : 0.35 }}>{isSelected ? <CheckCircle2 size={22} color={theme.accent} /> : <Circle size={22} color={theme.textMuted} />}</Pressable> : <View style={{ flexDirection: 'row', gap: 4 }}>
+                                        {scheduledForDeletion ? <Pressable accessibilityRole='button' accessibilityLabel={`Restore ${vm.name}`} disabled={!canRestore} onPress={() => w.request(g, 'restore', vm.name, 'Restore VM record?', `Restore ${vm.name} within its retention period. This does not guarantee the guest exists or is running.`, async (op, grant) => {
+                                            const receipt = await services.changeDeletion(settings, grant.vm!, grant.platform!, 'restore', undefined, op.signal)
+                                            return `${receipt.message}${receipt.vm.deletion_restore?.instanceMissing ? ' Guest instance is missing; separate setup is required.' : ''}`
+                                        })} style={actionStyle(!canRestore, true)}><RotateCcw size={18} color={theme.danger} /></Pressable> : <>
+                                            <Pressable accessibilityRole='button' accessibilityLabel={consoleOpen ? `Show ${vm.name} console` : `Open ${vm.name} console`} disabled={!canAct || powerBusy || Boolean(w.channel && !consoleOpen)} onPress={() => {
+                                                if (consoleOpen) { setConsoleModalOpen(true) }
+                                                else { setConsoleModalOpen(true); setConsoleTarget(vm.name); w.openConsole(g, vm.name) }
+                                            }} style={actionStyle(!canAct || Boolean(w.channel && !consoleOpen))}>
+                                                <Terminal size={18} color={theme.textMuted} />
+                                            </Pressable>
+                                            {(stopped || running) && <Pressable accessibilityRole='button' accessibilityLabel={`${stopped ? 'Start' : 'Stop'} ${vm.name}`} disabled={!canAct || starting || powerBusy} onPress={() => {
+                                                if (stopped) { setStartingTarget(vm.name); setConsoleTarget(vm.name); w.openConsole(g, vm.name) }
+                                                else requestPower(vm.name, 'stop')
+                                            }} style={actionStyle(!canAct || starting || powerBusy)}>
+                                                {starting || bulkStarting || stopping ? <ActivityIndicator size='small' color={theme.warning} /> : stopped ? <Play size={18} color={theme.success} /> : <Pause size={18} color={theme.danger} />}
+                                            </Pressable>}
+                                            {running && <Pressable accessibilityRole='button' accessibilityLabel={`Restart ${vm.name}`} disabled={!canAct || powerBusy} onPress={() => requestPower(vm.name, 'restart')} style={actionStyle(!canAct || restarting)}>
+                                                {restarting ? <ActivityIndicator size='small' color={theme.warning} /> : <RotateCw size={18} color={theme.warning} />}
+                                            </Pressable>}
+                                        </>}
+                                    </View>}
+                                </View>
+                                {powerProgress?.target === vm.name && <View style={{ gap: 3, paddingTop: 2 }}>{powerProgress.lines.slice(-5).map((line, index) => <VmText key={`${index}-${line}`}>{line}</VmText>)}</View>}
+                                {consoleInline && w.channel && <View style={{ gap: 8 }}>
+                                    <Text style={{ color: theme.text, fontWeight: '700' }}>{vm.name} console</Text>
+                                    {starting && <VmText strong>Starting VM...</VmText>}
+                                    {starting && !!w.bootStatus && <VmText>{w.bootStatus}</VmText>}
+                                    {starting && !!w.boot && <VmText>{w.boot}</VmText>}
+                                    <TerminalSurface key={w.channel.id} channel={w.channel} active={w.visible} onFailure={() => { w.dismissPrivate(); setConsoleTarget('') }} />
+                                </View>}
+                            </GlassCard>
+                        })}
+                    </>}
+                </>}
+            </View>
+            {mode === 'create' && <CreatePanel workspace={w} settings={settings} services={services} />}
+        </Screen>
+        <Modal visible={!!powerConfirmation} transparent animationType='fade' onRequestClose={() => setPowerConfirmation(null)}>
+            <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.72)' }}>
+                <Pressable accessibilityRole='button' accessibilityLabel='Cancel power request' style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }} onPress={() => setPowerConfirmation(null)} />
+                <GlassCard style={{ width: '100%', maxWidth: 440, alignSelf: 'center', gap: 18, padding: 20, backgroundColor: theme.backgroundAlt, borderColor: theme.surfaceBorder }}>
+                    <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 20, fontWeight: '700' }}>{powerConfirmation ? `${powerConfirmation.action === 'start' ? 'Start' : powerConfirmation.action === 'stop' ? 'Stop' : 'Restart'} ${powerConfirmation.targets.length > 1 ? `${powerConfirmation.targets.length} VMs` : powerConfirmation.targets[0]}?` : ''}</Text>
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                        <Pressable accessibilityRole='button' onPress={() => setPowerConfirmation(null)} style={{ flex: 1, height: 46, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: theme.text, fontWeight: '600' }}>Cancel</Text></Pressable>
+                        <Pressable accessibilityRole='button' onPress={confirmPower} style={{ flex: 1, height: 46, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surfaceStrong, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: powerConfirmation?.action === 'stop' ? theme.danger : theme.text, fontWeight: '600' }}>Confirm</Text></Pressable>
+                    </View>
+                </GlassCard>
+            </View>
+        </Modal>
+        <Modal visible={consoleModalOpen && !!consoleTarget && !!w.channel} animationType='slide' presentationStyle='fullScreen' onRequestClose={() => { w.dismissPrivate(); setConsoleTarget(''); setConsoleModalOpen(false) }}>
+            <View style={{ flex: 1, padding: 16, paddingTop: 54, paddingBottom: 28, backgroundColor: theme.background }}>
+                <GlassCard style={{ flex: 1, minHeight: 0, gap: 12, padding: 14, backgroundColor: theme.backgroundAlt }}>
+                    <View style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                        <Text accessibilityRole='header' style={{ flex: 1, color: theme.text, fontSize: 18, fontWeight: '700' }}>{consoleTarget} console</Text>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Close console' onPress={() => { w.dismissPrivate(); setConsoleTarget(''); setConsoleModalOpen(false) }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><X size={18} color={theme.text} /></Pressable>
+                    </View>
+                    {w.channel && <TerminalSurface key={w.channel.id} channel={w.channel} active={w.visible} fill onFailure={() => { w.dismissPrivate(); setConsoleTarget(''); setConsoleModalOpen(false) }} />}
+                </GlassCard>
+            </View>
+        </Modal>
     </>
 }
 
