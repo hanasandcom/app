@@ -79,11 +79,11 @@ export async function power(s: AppSettings, vm: Scoped<Vm>, permission: Scoped<V
 export async function batchPower(s: AppSettings, targets: string[], access: Scoped<PlatformAccess>, action: 'stop' | 'restart', signal: AbortSignal, options?: VmRequestOptions) {
     requireOwn(s)
     platform(s, access)
-    if (!['stop', 'restart'].includes(action) || !Array.isArray(targets) || targets.length < 1 || targets.length > 25) throw new VmError('Select between 1 and 25 virtual machines.')
+    if (!['stop', 'restart'].includes(action) || !Array.isArray(targets) || targets.length < 1) throw new VmError('Select at least one virtual machine.')
     const vms = [...new Set(targets.map(name))]
     if (vms.length !== targets.length) throw new VmError('The VM selection contains duplicate machines.')
     const r = await vmRequest(s, 'vms/actions', 'POST', signal, options, { action, vms }, true, 150000)
-    const body = object(r.value), results = list(body.results, 25).map(value => {
+    const body = object(r.value), results = list(body.results, vms.length).map(value => {
         const row = object(value)
         if (typeof row.ok !== 'boolean' || typeof row.status !== 'number' || !Number.isInteger(row.status)) throw new VmError('The batch VM action response is incomplete.', r.status, true)
         return { name: name(row.name), ok: row.ok, status: row.status, message: string(row.message, 2000) }
