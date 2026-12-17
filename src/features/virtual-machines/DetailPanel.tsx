@@ -78,14 +78,14 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, 
                 })} />)}</VmRow>
                 <PillButton label='Open console' disabled={!canManage || !!w.channel} onPress={() => w.openConsole(g)} />
                 <VmText>Failover entitlement: {vm.failover_premium === true ? 'Included' : vm.failover_premium === false ? 'Not included' : 'Unavailable'} · Enabled: {vm.failover_enabled === null ? 'Unavailable' : vm.failover_enabled ? 'Yes' : 'No'}</VmText>
-                <PillButton label={vm.failover_enabled ? 'Review disabling failover' : 'Review enabling failover'} disabled={!canManage || vm.failover_enabled === null || !vm.failover_enabled && vm.failover_premium !== true} onPress={() => w.request(g, 'host_features', target, 'Change failover setting?', `Set failover ${vm.failover_enabled ? 'off' : 'on'} for ${target}.`, async (op, grant) => {
+                <PillButton label={vm.failover_enabled ? 'Disable failover' : 'Enable failover'} disabled={!canManage || vm.failover_enabled === null || !vm.failover_enabled && vm.failover_premium !== true} onPress={() => w.request(g, 'host_features', target, 'Change failover setting?', `Set failover ${vm.failover_enabled ? 'off' : 'on'} for ${target}.`, async (op, grant) => {
                     await services.setFailoverEnabled(settings, grant.vm!, grant.management!, !vm.failover_enabled, op.signal); return 'Failover setting receipt received. Refresh host state.'
                 })} />
-                <PillButton label='Review failover switch' disabled={!canManage || vm.failover_enabled !== true || vm.failover_premium !== true || !vm.failover_host} onPress={() => w.request(g, 'failover', target, 'Switch failover host?', `Request a queued switch to current standby ${vm.failover_host}.`, async (op, grant) => {
+                <PillButton label='Switch failover host' disabled={!canManage || vm.failover_enabled !== true || vm.failover_premium !== true || !vm.failover_host} onPress={() => w.request(g, 'failover', target, 'Switch failover host?', `Request a queued switch to current standby ${vm.failover_host}.`, async (op, grant) => {
                     const receipt = await services.failover(settings, grant.vm!, grant.management!, op.token, op.signal)
                     return `${receipt.message} (202 accepted; not completion). Refresh current host state.`
                 })} />
-                {w.snapshot.products?.value.plans.map(plan => <PillButton key={plan.id} label={`Review ${plan.name} · ${plan.priceNok} ${plan.currency}/${plan.interval}`} disabled={!w.writable || !w.snapshot.products?.value.containers.some(row => row.name === target && row.failover_premium === false)} onPress={() => w.request(g, 'checkout', target, 'Open Stripe checkout?', `${plan.name} · ${plan.priceNok} ${plan.currency}/${plan.interval}. A checkout session will be created. Returning does not establish entitlement.`, async (op, grant) => {
+                {w.snapshot.products?.value.plans.map(plan => <PillButton key={plan.id} label={`${plan.name} · ${plan.priceNok} ${plan.currency}/${plan.interval}`} disabled={!w.writable || !w.snapshot.products?.value.containers.some(row => row.name === target && row.failover_premium === false)} onPress={() => w.request(g, 'checkout', target, 'Open Stripe checkout?', `${plan.name} · ${plan.priceNok} ${plan.currency}/${plan.interval}. A checkout session will be created. Returning does not establish entitlement.`, async (op, grant) => {
                     const receipt = await services.createCheckout(settings, target, grant.products!, op.signal)
                     if (!acceptsVmResult(w.ops, op, settings)) return 'Checkout receipt discarded after access changed.'
                     await onOpenCheckout(receipt.url)
@@ -101,35 +101,35 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, 
                 <VmText strong>Public services</VmText>
                 {!management ? <VmText>Services and management permission unavailable.</VmText> : management.services.length === 0 ? <VmText>No public services configured.</VmText> : management.services.map(service => <GlassCard key={service.id}>
                     <VmText strong>{service.name}</VmText><VmText>{service.type} · {service.port} · {service.hostname}</VmText>
-                    <PillButton label='Review removal' disabled={!canManage} tone='danger' onPress={() => w.request(g, 'service_remove', target, 'Remove public service?', `${service.hostname} will stop routing to port ${service.port}.`, async (op, grant) => {
+                    <PillButton label='Remove service' disabled={!canManage} tone='danger' onPress={() => w.request(g, 'service_remove', target, 'Remove public service?', `${service.hostname} will stop routing to port ${service.port}.`, async (op, grant) => {
                         await services.removePublicService(settings, grant.vm!, grant.management!, service.id, op.signal); return 'Public service removed. Refresh the current service list.'
                     })} />
                 </GlassCard>)}
                 <VmField label='Public service name' value={serviceName} enabled={canManage} onChange={value => edit(() => setServiceName(value))} max={41} />
                 <VmField label='Guest port (1–65535)' value={port} enabled={canManage} onChange={value => edit(() => setPort(value))} max={5} />
                 <VmRow>{(['http', 'tls', 'minecraft-java'] as const).map(type => <PillButton key={type} label={`${serviceType === type ? '✓ ' : ''}${type}`} small disabled={!canManage} onPress={() => edit(() => setServiceType(type))} />)}</VmRow>
-                <PillButton label='Review public service' disabled={!canManage || !serviceName || !port} onPress={() => w.request(g, 'service_add', target, 'Publish public service?', `${serviceName} · ${serviceType} → guest port ${port}. This exposes this service publicly.`, async (op, grant) => {
+                <PillButton label='Publish service' disabled={!canManage || !serviceName || !port} onPress={() => w.request(g, 'service_add', target, 'Publish public service?', `${serviceName} · ${serviceType} → guest port ${port}. This exposes this service publicly.`, async (op, grant) => {
                     const receipt = await services.addPublicService(settings, grant.vm!, grant.management!, { name: serviceName, type: serviceType, port: Number(port) }, op.signal)
                     return `Public service created: ${receipt.hostname}. Refresh current routes.`
                 })} />
             </GlassCard>}
             {tab === 'access' && <GlassCard>
                 <VmText strong>Access and credentials</VmText><VmText>Editors: {vm.access_users.join(', ') || 'None listed'}</VmText>
-                <PillButton label='Review SSH certificate synchronization' disabled={!w.writable || !!vm.deleted_at} onPress={() => w.request(g, 'ssh_sync', target, 'Synchronize SSH access?', 'This writes saved public SSH certificates to the guest. It is not a read-only connection lookup.', async (op, grant) => {
+                <PillButton label='Sync SSH keys' disabled={!w.writable || !!vm.deleted_at} onPress={() => w.request(g, 'ssh_sync', target, 'Synchronize SSH access?', 'This writes saved public SSH certificates to the guest. It is not a read-only connection lookup.', async (op, grant) => {
                     const receipt = await services.syncConnection(settings, grant.vm!, op.signal)
                     w.setConnection(op, `${receipt.sshCommand || `${receipt.username}@${receipt.vmIp}`} · ${receipt.certificateCount} certificates`)
                     return 'SSH synchronization receipt received.'
                 })} />
                 <VmField label='Current account password' value={password} secret enabled={w.writable && !vm.deleted_at} onChange={value => edit(() => setPassword(value))} max={1024} />
                 <VmText>Password access is checked separately by the server. Revealing it records an audit event and sends a security email.</VmText>
-                <PillButton label='Review password reveal' disabled={!w.writable || !password || !!vm.deleted_at} onPress={() => w.request(g, 'sudo', target, 'Reveal guest sudo password?', 'Your current password and credential eligibility will be checked. The result is cleared when leaving or refreshing this screen.', async (op, grant) => {
+                <PillButton label='Reveal password' disabled={!w.writable || !password || !!vm.deleted_at} onPress={() => w.request(g, 'sudo', target, 'Reveal guest sudo password?', 'Your current password and credential eligibility will be checked. The result is cleared when leaving or refreshing this screen.', async (op, grant) => {
                     const receipt = await services.revealSudoPassword(settings, grant.vm!, password, op.signal)
                     w.setSecret(op, receipt.password); return 'Password receipt verified. Clear it when finished.'
                 })} />
                 {vm.can_assign_organization === true && !vm.organization_id && <>
                     <VmText>Assign this VM to an organization</VmText>
                     {w.snapshot.organizations === null && <VmText>Organization membership unavailable.</VmText>}
-                    {w.snapshot.organizations?.filter(org => org.status === 'active' && ['owner', 'admin'].includes(org.role)).map(org => <PillButton key={org.id} label={`Review assignment to ${org.name}`} disabled={!w.writable} onPress={() => w.request(g, 'assign', target, 'Assign organization?', `Assign ${target} to ${org.name}. Its access scope changes.`, async (op, grant) => {
+                    {w.snapshot.organizations?.filter(org => org.status === 'active' && ['owner', 'admin'].includes(org.role)).map(org => <PillButton key={org.id} label={`Assign to ${org.name}`} disabled={!w.writable} onPress={() => w.request(g, 'assign', target, 'Assign organization?', `Assign ${target} to ${org.name}. Its access scope changes.`, async (op, grant) => {
                         const current = await services.organizations(settings, op.signal)
                         if (!w.ops.operationCurrent(op) || !current.some(row => row.id === org.id && row.status === 'active' && ['owner', 'admin'].includes(row.role))) throw new Error('Organization authority changed.')
                         const receipt = await services.assignOrganization(settings, grant.vm!, org.id, op.signal)
@@ -141,7 +141,7 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, 
                 <GlassCard>
                     <VmText strong>Delete VM {target}</VmText>
                     <VmText>The VM will be scheduled for deletion, and removed in 30 days. It can be restored from the website, desktop or app.</VmText>
-                    {vm.deleted_at ? <PillButton label='Review restoration' disabled={!canAdmin} onPress={() => w.request(g, 'restore', target, 'Restore VM record?', `Restore ${target} within its retention period. This does not guarantee the guest exists or is running.`, async (op, grant) => {
+                    {vm.deleted_at ? <PillButton label='Restore' disabled={!canAdmin} onPress={() => w.request(g, 'restore', target, 'Restore VM record?', `Restore ${target} within its retention period. This does not guarantee the guest exists or is running.`, async (op, grant) => {
                         const receipt = await services.changeDeletion(settings, grant.vm!, grant.platform!, 'restore', undefined, op.signal)
                         return `${receipt.message}${receipt.vm.deletion_restore?.instanceMissing ? ' Guest instance is missing; separate setup is required.' : ''}`
                     })} /> : <>

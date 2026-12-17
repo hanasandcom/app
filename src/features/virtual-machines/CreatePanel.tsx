@@ -74,7 +74,7 @@ export function CreatePanel({ workspace: w, settings, services, resume, memory }
             <PillButton label='Add gallery image' disabled={!active || (draft.website?.gallery?.length || 0) >= 8} onPress={() => { patch({ website: { title: '', tagline: '', sections: [], ...draft.website, gallery: [...(draft.website?.gallery || []), { url: '', alt: '', caption: '' }] } }); w.ops.context(g); w.publish() }} />
         </>}
         <VmField label='Describe a setup for AI planning' value={prompt} multiline enabled={!!active} onChange={value => edit(() => { setPrompt(value); setDraft(clearVmSuggestion); setPackages(''); setSummary(''); setSuggestedKey('') })} />
-        <PillButton label='Review AI setup request' disabled={!active || prompt.trim().length < 5} onPress={() => w.request(g, 'setup_plan', draft.name || 'new-vm', 'Generate setup plan?', 'This invokes the configured AI service. Review its services, packages, website and generated source before creation. It does not create a VM.', async op => {
+        <PillButton label='Generate setup plan' disabled={!active || prompt.trim().length < 5} onPress={() => w.request(g, 'setup_plan', draft.name || 'new-vm', 'Generate setup plan?', 'This invokes the configured AI service. Review its services, packages, website and generated source before creation. It does not create a VM.', async op => {
             const plan = await services.suggestSetup(settings, prompt, draft.os, op.signal)
             if (acceptsVmResult(w.ops, op, settings)) applyPlan(plan)
             return 'Setup plan received. Review all fields and generated files before creating the VM.'
@@ -90,7 +90,7 @@ export function CreatePanel({ workspace: w, settings, services, resume, memory }
             <PillButton label='Remove generated project' disabled={!active} onPress={() => { patch({ project_files: undefined }); w.ops.context(g); w.publish() }} />
         </>}
         {resume && <VmField label={`Type ${resume} to resume setup`} value={confirmation} enabled={!!active} onChange={value => edit(() => setConfirmation(value))} />}
-        <PillButton label={resume ? 'Review resumed setup' : 'Review VM creation'} disabled={!active} tone='accent' onPress={create} />
+        <PillButton label={resume ? 'Resume setup' : 'Create VM'} disabled={!active} tone='accent' onPress={create} />
     </View></GlassCard>
 }
 
