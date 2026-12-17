@@ -4,7 +4,7 @@ import { NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef
 import { BottomTabBar, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
-import { Alert, Animated, AppState, Platform, Pressable, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Alert, Animated, AppState, Platform, Pressable, StyleSheet, View } from 'react-native'
 import { Text } from './components/LocalizedText'
 import { BlurView } from 'expo-blur'
 import * as WebBrowser from 'expo-web-browser'
@@ -76,9 +76,10 @@ async function safeLoad<T>(loader: () => Promise<T>, fallback: T) {
 export default function App() {
     const navigation = useNavigationContainerRef<RootTabParamList>()
     const navigationHandoff = useRef(0)
-    // Render the login UI on the first React pass. SecureStore hydration and
-    // session verification continue in the background while the user signs in.
+    // Keep auth UI hidden until SecureStore hydration and cached-session
+    // verification finish, so a returning user never sees a false login prompt.
     const [settings, setSettings] = useState<AppSettings>(defaultSettings)
+    const [authBootstrapReady, setAuthBootstrapReady] = useState(false)
     const [bootstrapThemeMode, setBootstrapThemeMode] = useState<ThemeMode>('obsidian')
     const currentSettings = useRef(settings)
     currentSettings.current = settings
@@ -149,7 +150,10 @@ export default function App() {
                 if (AppState.currentState === 'active') startDesktopAgentCoverTraffic(hydratedSettings)
                 setSettings(hydratedSettings)
                 setAiMessages(nextAiMessages)
-            } catch { /* Keep the default sign-in screen usable if local hydration fails. */ }
+            } catch { /* Fall back to sign-in if local settings cannot be hydrated. */ }
+            finally {
+                if (active && sessionTransition.version === bootstrapSessionVersion) setAuthBootstrapReady(true)
+            }
         })()
         return () => { active = false }
     }, [])
@@ -479,6 +483,19 @@ export default function App() {
         const delta = (offsetY - previous) * (inverted ? -1 : 1)
         if (delta > 7) setTabBarCollapsed(true)
         else if (delta < -7 || (!inverted && offsetY <= 12)) setTabBarCollapsed(false)
+    }
+
+    if (!authBootstrapReady) {
+        return (
+            <AppRoot backgroundColor={shellPalette.background} language={settings.language}>
+                <StatusBar style={settings.themeMode === 'light' ? 'dark' : 'light'} />
+                <AppThemeProvider mode={settings.themeMode}>
+                    <View accessibilityRole='progressbar' accessibilityLabel='Loading your session' accessibilityLiveRegion='polite' style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: shellPalette.background }}>
+                        <ActivityIndicator size='large' color={shellPalette.accent} />
+                    </View>
+                </AppThemeProvider>
+            </AppRoot>
+        )
     }
 
     if (!settings.authToken || !settings.userId) {
