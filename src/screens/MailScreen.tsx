@@ -827,7 +827,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                     <View style={styles.helpModalCard}>
                         <View style={styles.helpModalHeader}><View style={styles.helpModalIcon}><Languages color={theme.accent} size={20} /></View><Pressable accessibilityRole='button' accessibilityLabel='Close translation information' onPress={() => setTranslationInfoOpen(false)} style={styles.previewControl}><X color={theme.text} size={20} /></Pressable></View>
                         <Text style={styles.helpModalTitle}>About translation</Text>
-                        <Text style={styles.helpModalBody}>Your email stays in your mailbox. When you tap Translate, the app sends the message text securely to Hanasand AI for this request, then shows the translation here. The mail service does not save a copy or add it to your chat history, and nothing is sent to the email’s recipients. Only a signed-in account with access to this mailbox can request a translation.</Text>
+                        <Text style={styles.helpModalBody}>The email is sent encrypted to an anonymous Hanasand AI chat for translation. The contents are not readable by anyone else than you, and never stored in history.</Text>
                         <PillButton label='Done' onPress={() => setTranslationInfoOpen(false)} />
                     </View>
                 </View>
