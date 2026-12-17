@@ -8,6 +8,7 @@ import { useIsFocused } from '@react-navigation/native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-worklets'
+import Svg, { Path } from 'react-native-svg'
 import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
 import type { AiChatMessage, AppSettings, DesktopAgentStatus } from '../types'
 import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
@@ -19,8 +20,8 @@ import { useAppTheme } from '../theme/context'
 import { appText } from '../lib/localization'
 
 const historyTranslations = {
-    nb: { 'Conversation history': 'Samtalehistorikk', 'What can I help you with?': 'Hva kan jeg hjelpe deg med?', Archived: 'Arkivert', Pinned: 'Festet', 'More actions': 'Flere handlinger', 'Rename conversation': 'Gi samtalen nytt navn', 'Conversation name': 'Samtalenavn', 'No archived conversations.': 'Ingen arkiverte samtaler.', 'No conversations yet.': 'Ingen samtaler ennå.', Unpin: 'Løsne', Pin: 'Fest', 'Mark as read': 'Marker som lest', 'Mark as unread': 'Marker som ulest' },
-    es: { 'Conversation history': 'Historial de conversaciones', 'What can I help you with?': '¿En qué puedo ayudarte?', Archived: 'Archivadas', Pinned: 'Fijada', 'More actions': 'Más acciones', 'Rename conversation': 'Cambiar nombre de la conversación', 'Conversation name': 'Nombre de la conversación', 'No archived conversations.': 'No hay conversaciones archivadas.', 'No conversations yet.': 'Aún no hay conversaciones.', Unpin: 'Desfijar', Pin: 'Fijar', 'Mark as read': 'Marcar como leída', 'Mark as unread': 'Marcar como no leída' },
+    nb: { 'Conversation history': 'Samtalehistorikk', 'What can I help you with?': 'Hva kan jeg hjelpe deg med?', 'Chat history': 'Samtalehistorikk', 'New chat': 'Ny chat', Archived: 'Arkivert', Pinned: 'Festet', 'More actions': 'Flere handlinger', 'Rename conversation': 'Gi samtalen nytt navn', 'Conversation name': 'Samtalenavn', 'No archived conversations.': 'Ingen arkiverte samtaler.', 'No conversations yet.': 'Ingen samtaler ennå.', Unpin: 'Løsne', Pin: 'Fest', 'Mark as read': 'Marker som lest', 'Mark as unread': 'Marker som ulest' },
+    es: { 'Conversation history': 'Historial de conversaciones', 'What can I help you with?': '¿En qué puedo ayudarte?', 'Chat history': 'Historial de chats', 'New chat': 'Nuevo chat', Archived: 'Archivadas', Pinned: 'Fijada', 'More actions': 'Más acciones', 'Rename conversation': 'Cambiar nombre de la conversación', 'Conversation name': 'Nombre de la conversación', 'No archived conversations.': 'No hay conversaciones archivadas.', 'No conversations yet.': 'Aún no hay conversaciones.', Unpin: 'Desfijar', Pin: 'Fijar', 'Mark as read': 'Marcar como leída', 'Mark as unread': 'Marcar como no leída' },
 } as const
 
 function historyText(value: string, language: AppSettings['language']) {
@@ -115,6 +116,7 @@ export function HomeScreen({
     const [historyActionsFor, setHistoryActionsFor] = useState<string | null>(null)
     const [renameConversationId, setRenameConversationId] = useState<string | null>(null)
     const [renameDraft, setRenameDraft] = useState('')
+    const [chatTips, setChatTips] = useState<{ userId: string; mode: 'fresh' | 'existing'; newChatSeen: boolean; historySeen: boolean } | null>(null)
     const [aiRootHeight, setAiRootHeight] = useState(0)
     const [promptHeight, setPromptHeight] = useState(48)
     const promptOffset = useRef(new Animated.Value(0)).current
@@ -142,6 +144,7 @@ export function HomeScreen({
     const pendingMessageSync = useRef(new Map<string, { conversationId: string; message: WorkspaceMessage }>())
     const messageSyncQueue = useRef<Promise<void>>(Promise.resolve())
     const workspaceAccountRef = useRef('')
+    const chatTipsUserRef = useRef('')
     const membershipRequestInFlight = useRef(false)
     const accountScope = aiAccountScope(settings)
     const currentAccountScope = useRef(accountScope)
@@ -165,6 +168,13 @@ export function HomeScreen({
     const isNewChat = latestMessages.length === 0
     const suggestions = newChatSuggestions(conversations, activeConversationId)
     const showNewChatWelcome = !workspaceLoading && !aiUnavailable && isNewChat
+    const hasExistingChats = conversations.some(item => item.messages.some(message => message.role === 'user'))
+    const activeChatTips = chatTips?.userId === settings.userId ? chatTips : null
+    const chatTip = !isFocused || !activeChatTips || !hasExistingChats
+        ? null
+        : activeChatTips.mode === 'existing'
+            ? !activeChatTips.historySeen ? 'history' : !activeChatTips.newChatSeen ? 'new-chat' : null
+            : !activeChatTips.newChatSeen ? 'new-chat' : !activeChatTips.historySeen ? 'history' : null
     const readOnly = activeConversation?.collaboration?.role === 'reviewer'
     const historySwipe = useMemo(() => Gesture.Pan()
         .activeOffsetX(20)
@@ -273,6 +283,30 @@ export function HomeScreen({
         return () => controller.abort()
     }, [accountScope, workspaceRevision])
 
+    useEffect(() => {
+        if (workspaceLoading || !settings.userId || chatTipsUserRef.current === settings.userId) return
+        const userId = settings.userId
+        chatTipsUserRef.current = userId
+        setChatTips(null)
+        const key = `hanasand-mobile/ai-tips/v1/${userId}`
+        void AsyncStorage.getItem(key).then(value => {
+            let next: { userId: string; mode: 'fresh' | 'existing'; newChatSeen: boolean; historySeen: boolean }
+            try {
+                const saved = value ? JSON.parse(value) : null
+                next = saved && (saved.mode === 'fresh' || saved.mode === 'existing')
+                    ? { userId, mode: saved.mode, newChatSeen: Boolean(saved.newChatSeen), historySeen: Boolean(saved.historySeen) }
+                    : { userId, mode: conversations.some(item => item.messages.some(message => message.role === 'user')) ? 'existing' : 'fresh', newChatSeen: false, historySeen: false }
+            } catch {
+                next = { userId, mode: conversations.some(item => item.messages.some(message => message.role === 'user')) ? 'existing' : 'fresh', newChatSeen: false, historySeen: false }
+            }
+            if (chatTipsUserRef.current !== userId) return
+            setChatTips(next)
+            if (!value) void AsyncStorage.setItem(key, JSON.stringify(next)).catch(() => {})
+        }).catch(() => {
+            if (chatTipsUserRef.current === userId) setChatTips({ userId, mode: 'fresh', newChatSeen: false, historySeen: false })
+        })
+    }, [conversations, settings.userId, workspaceLoading])
+
     function updatePortal(items: PromptPortalItem[]) { portalItemsRef.current = items; setPortalItems(items) }
     useEffect(() => {
         const controller = new AbortController()
@@ -344,7 +378,16 @@ export function HomeScreen({
         messageSyncQueue.current = next
         return next
     }
+    function markChatTipSeen(kind: 'new-chat' | 'history') {
+        const current = activeChatTips
+        if (!current) return
+        const next = kind === 'new-chat' ? { ...current, newChatSeen: true } : { ...current, historySeen: true }
+        setChatTips(next)
+        void AsyncStorage.setItem(`hanasand-mobile/ai-tips/v1/${current.userId}`, JSON.stringify(next)).catch(() => {})
+    }
+
     function startNewConversation() {
+        if (chatTip === 'new-chat') markChatTipSeen('new-chat')
         const existing = conversationsRef.current.find(item => !persistedConversationIds.current.has(item.id) && !item.messages.length)
         const conversation = existing || newConversation()
         if (!existing) updateConversations([conversation, ...conversationsRef.current])
@@ -611,7 +654,11 @@ export function HomeScreen({
 
     return (
         <>
-            <Screen title='Hanasand AI' subtitle='' scroll={false} showWorkspaceControls={!aiUnavailable} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={aiUnavailable ? null : <View style={{ flexDirection: 'row', gap: spacing.xs }}><Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => setHistoryVisible(value => !value)} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable></View>}>
+            <Screen title='Hanasand AI' subtitle='' scroll={false} showWorkspaceControls={!aiUnavailable} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={aiUnavailable ? null : <View style={{ position: 'relative', flexDirection: 'row', gap: spacing.xs }}>
+                <Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => { if (chatTip === 'history') markChatTipSeen('history'); setHistoryVisible(value => !value) }} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable>
+                <Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable>
+                {chatTip && <ChatOnboardingTip label={historyText(chatTip === 'history' ? 'Chat history' : 'New chat', settings.language)} color={theme.accent} onPress={() => markChatTipSeen(chatTip)} />}
+            </View>}>
                 <View style={styles.aiRoot} onLayout={event => setAiRootHeight(event.nativeEvent.layout.height)}>
                     {showNewChatWelcome && <View pointerEvents='box-none' style={{ position: 'absolute', zIndex: 2, left: spacing.sm, right: spacing.sm, bottom: Math.max(0, (aiRootHeight + promptHeight) / 2) + 14, alignItems: 'center', gap: spacing.sm }}>
                         <Text style={{ color: theme.text, textAlign: 'center', fontSize: 21, fontWeight: '700' }}>{historyText('What can I help you with?', settings.language)}</Text>
@@ -821,6 +868,17 @@ export function HomeScreen({
 function HistoryAction({ label, icon, onPress, theme, danger = false }: { label: string; icon: React.ReactNode; onPress: () => void; theme: ThemePalette; danger?: boolean }) {
     return <Pressable accessibilityRole='button' onPress={onPress} style={{ minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }}>
         {icon}<Text style={{ color: danger ? theme.danger : theme.text, fontSize: 12, fontWeight: '600' }}>{label}</Text>
+    </Pressable>
+}
+
+function ChatOnboardingTip({ label, color, onPress }: { label: string; color: string; onPress: () => void }) {
+    return <Pressable accessibilityRole='button' accessibilityLabel={`${label}. Tap to dismiss`} onPress={onPress} style={{ position: 'absolute', zIndex: 50, top: 43, right: -23, width: 128, alignItems: 'center', gap: 0 }}>
+        <Svg width={62} height={42} viewBox='0 0 62 42' accessibilityElementsHidden>
+            <Path d='M5 39 C1 31 8 25 18 29 C29 34 36 28 28 22 C18 15 24 7 37 6 C43 5 48 4 53 2 M44 4 L53 2 L51 11' fill='none' stroke={color} strokeWidth={2.4} strokeLinecap='round' strokeLinejoin='round' />
+        </Svg>
+        <View style={{ minHeight: 31, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: `${color}77`, backgroundColor: '#171717' }}>
+            <Text style={{ color, fontSize: 12, fontWeight: '700', textAlign: 'center' }}>{label}</Text>
+        </View>
     </Pressable>
 }
 

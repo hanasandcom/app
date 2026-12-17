@@ -427,7 +427,12 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                                             <VmResourcePills cpu={vm.limits_cpu} memory={vm.limits_memory} />
                                         </View>
                                         {scheduledForDeletion && <VmText>{deletionCountdown(vm.delete_after, deletionClock)}</VmText>}
-                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><VmText>{vm.organization_name || w.snapshot.organizations?.find(organization => organization.id === vm.organization_id)?.name || (vm.organization_id ? 'Organization' : 'Personal')} |</VmText><UserRound size={13} color={theme.textMuted} /><VmText>{vm.owner}</VmText></View>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                                            <VmText>{vm.organization_name || w.snapshot.organizations?.find(organization => organization.id === vm.organization_id)?.name || (vm.organization_id ? 'Organization' : 'Personal')}</VmText>
+                                            <View accessibilityElementsHidden style={{ width: 1, height: 12, borderRadius: 1, backgroundColor: theme.textMuted, opacity: 0.38 }} />
+                                            <UserRound size={13} color={theme.textMuted} />
+                                            <VmText>{vm.owner}</VmText>
+                                        </View>
                                     </Pressable>
                                     {selectionMode ? <Pressable accessibilityRole='button' accessibilityLabel={`${isSelected ? 'Deselect' : 'Select'} ${vm.name}`} accessibilityState={{ disabled: !canSelect, selected: isSelected }} disabled={!canSelect} onPress={() => setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', opacity: canSelect ? 1 : 0.35 }}>{isSelected ? <CheckCircle2 size={22} color={theme.accent} /> : <Circle size={22} color={theme.textMuted} />}</Pressable> : <View style={{ flexDirection: 'row', gap: 4 }}>
                                         {scheduledForDeletion ? <Pressable accessibilityRole='button' accessibilityLabel={`Restore ${vm.name}`} disabled={!canRestore} onPress={() => w.request(g, 'restore', vm.name, 'Restore VM record?', `Restore ${vm.name} within its retention period. This does not guarantee the guest exists or is running.`, async (op, grant) => {
