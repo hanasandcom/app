@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActionSheetIOS, Alert, BackHandler, Image, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { ActionSheetIOS, Alert, BackHandler, Image, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { Archive, ArrowDownToLine, ArrowLeft, ArrowRight, Bell, Check, ChevronDown, CircleHelp, Ellipsis, Flag, Forward, FolderInput, Languages, LockKeyhole, Mail, MailOpen, MoreHorizontal, Paperclip, Printer, Search, ShieldAlert, Smile, Star, Sun, Tag, Trash2, VolumeX, X } from 'lucide-react-native'
 import * as Sharing from 'expo-sharing'
@@ -100,6 +100,8 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const [moving, setMoving] = useState(false)
     const [moreOpen, setMoreOpen] = useState(false)
     const [senderDetailsOpen, setSenderDetailsOpen] = useState(false)
+    const [encryptionHelpOpen, setEncryptionHelpOpen] = useState(false)
+    const [translationInfoOpen, setTranslationInfoOpen] = useState(false)
     const [translationOpen, setTranslationOpen] = useState(true)
     const [attachmentsCollapsed, setAttachmentsCollapsed] = useState(false)
     const [attachmentPreviews, setAttachmentPreviews] = useState<Record<string, string>>({})
@@ -619,7 +621,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                     setSearchOpen(value => !value)
                 }} style={styles.headerIconButton}><Search color={theme.text} size={18} /></Pressable>
                 <Pressable accessibilityRole='button' accessibilityLabel='Create message' onPress={() => compose('new')} disabled={!overview || loading || busy || !overview.canSend} style={({ pressed }) => [styles.createButton, pressed && { opacity: 0.82 }]}><Text style={styles.createLabel}>Create</Text></Pressable>
-            </View> : undefined} overlay={view === 'message' && selectedMessage ? <View pointerEvents='box-none' style={styles.readerDockOverlay}>
+            </View> : undefined} showWorkspaceControls={view !== 'message'} overlay={view === 'message' && selectedMessage ? <View pointerEvents='box-none' style={styles.readerDockOverlay}>
                 {!!selectedMessage.attachments.length && <View style={styles.readerAttachmentDock}>
                     <View style={styles.attachmentControls}>
                         <Pressable accessibilityRole='button' onPress={() => void saveAttachments(selectingAttachments ? selectedMessage.attachments.filter(item => attachmentSelection.includes(item.blobId)) : selectedMessage.attachments)} disabled={busy || selectingAttachments && !attachmentSelection.length} style={styles.attachmentControl}><ArrowDownToLine color={theme.textMuted} size={16} /><Text style={styles.attachmentControlLabel}>Save</Text></Pressable>
@@ -726,15 +728,6 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                 </>}
                 {view === 'message' && !selectedMessage && <GlassCard><Text style={styles.muted}>{loading ? 'Loading message…' : 'Message unavailable.'}</Text></GlassCard>}
                 {view === 'message' && selectedMessage && <>
-                    {moreOpen && <GlassCard style={styles.moreActionsCard}>
-                        {([
-                            ['Move to', FolderInput], ['Label', Tag], ['Mark as unimportant', Flag], ['Snooze', Bell], ['Add to reminders', CircleHelp],
-                            ['Ignore', VolumeX], [lightMessage ? 'View in dark theme' : 'View in light theme', Sun], ['Print', Printer], [autoFit ? 'Undo auto-fit' : 'Auto-fit', Languages],
-                            ['Report spam', ShieldAlert], ['Report illegal content', ShieldAlert],
-                        ] as const).map(([label, Icon], index) => <Pressable key={label} accessibilityRole='button' onPress={() => moreAction(label)} style={[styles.readerMenuRow, index === 5 || index === 9 ? styles.readerMenuDivider : undefined]}>
-                            <Icon color={label.startsWith('Report') ? theme.danger : theme.textMuted} size={19} /><Text style={[styles.readerMenuLabel, label.startsWith('Report') && { color: theme.danger }]}>{label}</Text>
-                        </Pressable>)}
-                    </GlassCard>}
                     <View style={styles.subjectBlock}>
                         <View style={styles.subjectHeader}><Text selectable style={styles.readerSubject}>{selectedMessage.subject || '(No subject)'}</Text><Pressable accessibilityRole='button' accessibilityLabel={selectedMessage.isFlagged ? 'Remove favorite' : 'Add favorite'} onPress={() => void toggleFlag(selectedMessage)} style={styles.favoriteButton}><Star color={selectedMessage.isFlagged ? theme.accent : theme.textMuted} fill={selectedMessage.isFlagged ? theme.accent : 'transparent'} size={23} /></Pressable></View>
                         {!!selectedFolder?.name && <Text style={styles.folderChip}>{selectedFolder.name}</Text>}
@@ -747,22 +740,15 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                             <Pressable accessibilityRole='button' accessibilityLabel='Forward' onPress={() => compose('forward')} disabled={busy || !overview?.canSend} style={styles.smallIconButton}><Forward color={theme.textMuted} size={19} /></Pressable>
                             <Pressable accessibilityRole='button' accessibilityLabel='More sender actions' onPress={() => setSenderMoreOpen(value => !value)} style={styles.smallIconButton}><Ellipsis color={theme.textMuted} size={19} /></Pressable>
                         </View>
-                        {senderMoreOpen && <View style={styles.senderMenu}>{([
-                            ['Reply', ArrowLeft, () => { setSenderMoreOpen(false); compose('reply') }],
-                            ['Forward', Forward, () => { setSenderMoreOpen(false); compose('forward') }],
-                            ['Print', Printer, () => { setSenderMoreOpen(false); void printMessage().catch(cause => Alert.alert('Unable to print message', errorMessage(cause))) }],
-                            ['Block sender', VolumeX, () => { setSenderMoreOpen(false); void action('ignore') }],
-                            ['Report spam', ShieldAlert, () => { setSenderMoreOpen(false); void action('junk') }],
-                        ] as Array<[string, typeof ArrowLeft, () => void]>).map(([label, Icon, onPress]) => <Pressable key={label} accessibilityRole='button' onPress={onPress} style={styles.senderMenuOption}><Icon color={theme.textMuted} size={17} /><Text style={styles.readerMenuLabel}>{label}</Text></Pressable>)}</View>}
                         <Pressable accessibilityRole='button' accessibilityState={{ expanded: senderDetailsOpen }} onPress={() => setSenderDetailsOpen(value => !value)} style={styles.recipientsToggle}>
-                            <Text numberOfLines={1} style={styles.caption}>To {recipients(selectedMessage.to)}{selectedMessage.cc.length ? `, Cc ${recipients(selectedMessage.cc)}` : ''}</Text><ChevronDown color={theme.textSoft} size={16} style={senderDetailsOpen ? { transform: [{ rotate: '180deg' }] } : undefined} />
+                            <Text numberOfLines={1} style={[styles.caption, styles.recipientSummary]}>To {recipients(selectedMessage.to)}{selectedMessage.cc.length ? `, Cc ${recipients(selectedMessage.cc)}` : ''}</Text><ChevronDown color={theme.textSoft} size={16} style={senderDetailsOpen ? { transform: [{ rotate: '180deg' }] } : undefined} />
                         </Pressable>
                         {senderDetailsOpen && <View style={styles.senderDetails}>
                             {[['From', recipients(selectedMessage.from)], ['Reply to', selectedMessage.replyTo.length ? recipients(selectedMessage.replyTo) : recipients(selectedMessage.from)], ['To', recipients(selectedMessage.to)], ...(selectedMessage.cc.length ? [['Cc', recipients(selectedMessage.cc)]] : []), ['Date', new Date(selectedMessage.receivedAt).toLocaleString()]].map(([label, value]) => <View key={label} style={styles.detailRow}><Text style={styles.detailLabel}>{label}</Text><Text selectable style={styles.detailValue}>{value}</Text></View>)}
-                            <View style={styles.encryptionRow}><LockKeyhole color={selectedMessage.transportSecurity.status === 'encrypted' ? theme.success : theme.textMuted} size={17} /><View style={{ flex: 1 }}><Text style={styles.detailValue}>{selectedMessage.transportSecurity.status === 'encrypted' ? [selectedMessage.transportSecurity.protocol || 'TLS', selectedMessage.transportSecurity.cipher].filter(Boolean).join(' · ') : 'Transport encryption details not reported'}</Text><Pressable accessibilityRole='link' onPress={() => void Linking.openURL('https://hanasand.com/help/email-encryption')}><Text style={styles.helpLink}>Find out more</Text></Pressable></View></View>
+                            <View style={styles.encryptionRow}><LockKeyhole color={selectedMessage.transportSecurity.status === 'encrypted' ? theme.success : theme.textMuted} size={17} /><View style={{ flex: 1 }}><Text style={styles.detailValue}>{selectedMessage.transportSecurity.status === 'encrypted' ? [selectedMessage.transportSecurity.protocol || 'TLS', selectedMessage.transportSecurity.cipher].filter(Boolean).join(' · ') : 'Transport encryption details not reported'}</Text><Pressable accessibilityRole='button' onPress={() => setEncryptionHelpOpen(true)}><Text style={styles.helpLink}>Find out more</Text></Pressable></View></View>
                         </View>}
                         {quickReactionsOpen && <View style={styles.reactionRow}>{['👍', '❤️', '😂', '😮', '🙏'].map(emoji => <Pressable key={emoji} accessibilityRole='button' accessibilityLabel={`React ${emoji}`} accessibilityState={{ selected: reactions.mine.includes(emoji) }} onPress={() => void toggleReaction(emoji)} style={[styles.reactionButton, reactions.mine.includes(emoji) && styles.reactionSelected]}><Text style={styles.reactionEmoji}>{emoji}</Text>{!!reactions.counts[emoji] && <Text style={styles.reactionCount}>{reactions.counts[emoji]}</Text>}</Pressable>)}</View>}
-                        {translationOpen && <View style={styles.translationCard}><Languages color={theme.textMuted} size={18} /><Pressable accessibilityRole='button' disabled={translationLoading} onPress={() => void translateMessage()} style={{ flex: 1 }}><Text style={styles.translationLabel}>{translationLoading ? 'Translating…' : translatedBody ? 'Translated' : `Translate to ${settings.language === 'nb' ? 'Norwegian' : settings.language === 'es' ? 'Spanish' : 'English'}`}</Text></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Never translate this message' onPress={() => void neverTranslateSender()}><Text style={styles.translationNever}>Never</Text></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Close translation prompt' onPress={() => setTranslationOpen(false)} style={styles.closeTranslation}><X color={theme.textMuted} size={19} /></Pressable></View>}
+                        {translationOpen && <View style={styles.translationCard}><Languages color={theme.textMuted} size={18} /><Pressable accessibilityRole='button' disabled={translationLoading} onPress={() => void translateMessage()} style={styles.translationAction}><Text style={styles.translationLabel}>{translationLoading ? 'Translating…' : translatedBody ? 'Translated' : `Translate to ${settings.language === 'nb' ? 'Norwegian' : settings.language === 'es' ? 'Spanish' : 'English'}`}</Text></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Translation information' onPress={() => setTranslationInfoOpen(true)} style={styles.translationInfo}><CircleHelp color={theme.textMuted} size={16} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Never translate this message' onPress={() => void neverTranslateSender()}><Text style={styles.translationNever}>Never</Text></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Close translation prompt' onPress={() => setTranslationOpen(false)} style={styles.closeTranslation}><X color={theme.textMuted} size={19} /></Pressable></View>}
                         <View style={[styles.bodyCard, lightMessage && styles.lightBodyCard]}>
                             {selectedMessage.htmlBody ? <WebView
                                 source={{ html: safeMailHtml(selectedMessage.htmlBody, lightMessage ? '#171719' : theme.text, autoFit) }}
@@ -802,6 +788,50 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                     </View>
                 </View>
             </Modal>
+            <Modal visible={moreOpen || senderMoreOpen} transparent animationType='fade' onRequestClose={() => { setMoreOpen(false); setSenderMoreOpen(false) }}>
+                <View style={styles.menuOverlayRoot}>
+                    <Pressable accessibilityRole='button' accessibilityLabel='Dismiss actions menu' onPress={() => { setMoreOpen(false); setSenderMoreOpen(false) }} style={StyleSheet.absoluteFillObject} />
+                    {moreOpen && <View style={[styles.floatingMenu, styles.floatingTopMenu]}>
+                        <ScrollView showsVerticalScrollIndicator={false}>
+                            {([
+                                ['Move to', FolderInput], ['Label', Tag], ['Mark as unimportant', Flag], ['Snooze', Bell], ['Add to reminders', CircleHelp],
+                                ['Ignore', VolumeX], [lightMessage ? 'View in dark theme' : 'View in light theme', Sun], ['Print', Printer], [autoFit ? 'Undo auto-fit' : 'Auto-fit', Languages],
+                                ['Report spam', ShieldAlert], ['Report illegal content', ShieldAlert],
+                            ] as const).map(([label, Icon], index) => <Pressable key={label} accessibilityRole='button' onPress={() => moreAction(label)} style={[styles.readerMenuRow, index === 5 || index === 9 ? styles.readerMenuDivider : undefined]}>
+                                <Icon color={label.startsWith('Report') ? theme.danger : theme.textMuted} size={19} /><Text style={[styles.readerMenuLabel, label.startsWith('Report') && { color: theme.danger }]}>{label}</Text>
+                            </Pressable>)}
+                        </ScrollView>
+                    </View>}
+                    {senderMoreOpen && <View style={[styles.floatingMenu, styles.floatingSenderMenu]}>{([
+                        ['Reply', ArrowLeft, () => { setSenderMoreOpen(false); compose('reply') }],
+                        ['Forward', Forward, () => { setSenderMoreOpen(false); compose('forward') }],
+                        ['Print', Printer, () => { setSenderMoreOpen(false); void printMessage().catch(cause => Alert.alert('Unable to print message', errorMessage(cause))) }],
+                        ['Block sender', VolumeX, () => { setSenderMoreOpen(false); void action('ignore') }],
+                        ['Report spam', ShieldAlert, () => { setSenderMoreOpen(false); void action('junk') }],
+                    ] as Array<[string, typeof ArrowLeft, () => void]>).map(([label, Icon, onPress]) => <Pressable key={label} accessibilityRole='button' onPress={onPress} style={styles.senderMenuOption}><Icon color={theme.textMuted} size={17} /><Text style={styles.readerMenuLabel}>{label}</Text></Pressable>)}</View>}
+                </View>
+            </Modal>
+            <Modal visible={encryptionHelpOpen} animationType='fade' transparent presentationStyle='overFullScreen' onRequestClose={() => setEncryptionHelpOpen(false)}>
+                <View style={styles.helpModalBackdrop}>
+                    <View style={styles.helpModalCard}>
+                        <View style={styles.helpModalHeader}><View style={styles.helpModalIcon}><LockKeyhole color={theme.success} size={20} /></View><Pressable accessibilityRole='button' accessibilityLabel='Close encryption information' onPress={() => setEncryptionHelpOpen(false)} style={styles.previewControl}><X color={theme.text} size={20} /></Pressable></View>
+                        <Text style={styles.helpModalTitle}>Email transport encryption</Text>
+                        <Text style={styles.helpModalBody}>Transport Layer Security (TLS) protects an email while it travels between mail servers that support encryption. It does not encrypt message contents end to end; the sender’s and recipient’s mail providers may still access the message.</Text>
+                        <Text style={styles.helpModalBody}>{selectedMessage?.transportSecurity.status === 'encrypted' ? `This message reports ${selectedMessage.transportSecurity.protocol || 'TLS'} transport encryption${selectedMessage.transportSecurity.cipher ? ` with ${selectedMessage.transportSecurity.cipher}` : ''}.` : 'The mail service did not report encryption details for this message.'}</Text>
+                        <PillButton label='Done' onPress={() => setEncryptionHelpOpen(false)} />
+                    </View>
+                </View>
+            </Modal>
+            <Modal visible={translationInfoOpen} animationType='fade' transparent presentationStyle='overFullScreen' onRequestClose={() => setTranslationInfoOpen(false)}>
+                <View style={styles.helpModalBackdrop}>
+                    <View style={styles.helpModalCard}>
+                        <View style={styles.helpModalHeader}><View style={styles.helpModalIcon}><Languages color={theme.accent} size={20} /></View><Pressable accessibilityRole='button' accessibilityLabel='Close translation information' onPress={() => setTranslationInfoOpen(false)} style={styles.previewControl}><X color={theme.text} size={20} /></Pressable></View>
+                        <Text style={styles.helpModalTitle}>About translation</Text>
+                        <Text style={styles.helpModalBody}>Your email stays in your mailbox. When you tap Translate, the app sends the message text securely to Hanasand AI for this request, then shows the translation here. The mail service does not save a copy or add it to your chat history, and nothing is sent to the email’s recipients. Only a signed-in account with access to this mailbox can request a translation.</Text>
+                        <PillButton label='Done' onPress={() => setTranslationInfoOpen(false)} />
+                    </View>
+                </View>
+            </Modal>
         </>
     )
 }
@@ -834,6 +864,7 @@ function createStyles(theme: ThemePalette) {
         senderMenuOption: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8 },
         smallIconButton: { width: 32, height: 34, alignItems: 'center', justifyContent: 'center' },
         recipientsToggle: { minHeight: 30, flexDirection: 'row', alignItems: 'center', gap: 7, paddingLeft: 48, paddingRight: 4 },
+        recipientSummary: { flex: 1, minWidth: 0 },
         senderDetails: { gap: 13, padding: 12, borderRadius: 15, backgroundColor: theme.surfaceStrong },
         detailRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
         detailLabel: { width: 68, color: theme.textSoft, fontSize: 12 },
@@ -849,7 +880,9 @@ function createStyles(theme: ThemePalette) {
         reminderCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
         completeReminder: { width: 36, height: 36, borderRadius: 18, backgroundColor: theme.surfaceStrong, alignItems: 'center', justifyContent: 'center' },
         translationCard: { minHeight: 49, flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 12, backgroundColor: theme.surfaceStrong, paddingHorizontal: 10 },
-        translationLabel: { color: theme.text, fontSize: 12, flex: 1 },
+        translationAction: { flex: 1, minHeight: 48, justifyContent: 'center' },
+        translationLabel: { color: theme.text, fontSize: 12 },
+        translationInfo: { width: 26, height: 38, alignItems: 'center', justifyContent: 'center' },
         translationNever: { color: theme.accent, fontSize: 12, fontWeight: '600', paddingHorizontal: 4 },
         closeTranslation: { width: 28, height: 36, alignItems: 'center', justifyContent: 'center' },
         bodyCard: { backgroundColor: theme.backgroundRaised, borderRadius: 12, padding: 12, minHeight: 90 },
@@ -879,6 +912,16 @@ function createStyles(theme: ThemePalette) {
         previewFileFallback: { alignItems: 'center', justifyContent: 'center', gap: spacing.md },
         previewNavigation: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 24 },
         previewCount: { color: theme.textMuted, fontSize: 13, minWidth: 74, textAlign: 'center' },
+        menuOverlayRoot: { flex: 1 },
+        floatingMenu: { position: 'absolute', right: spacing.lg, width: 264, maxHeight: '70%', borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised, paddingHorizontal: 10, paddingVertical: 6, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 6 }, elevation: 14 },
+        floatingTopMenu: { top: 96 },
+        floatingSenderMenu: { top: 300 },
+        helpModalBackdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg, backgroundColor: 'rgba(0,0,0,0.62)' },
+        helpModalCard: { width: '100%', maxWidth: 480, gap: spacing.md, borderRadius: 24, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised, padding: spacing.lg },
+        helpModalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+        helpModalIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surfaceStrong },
+        helpModalTitle: { color: theme.text, fontSize: 19, fontWeight: '700' },
+        helpModalBody: { color: theme.textMuted, fontSize: 14, lineHeight: 21 },
         moveHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
         moveTitle: { color: theme.text, fontWeight: '700', fontSize: 15 },
         labelForm: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md },
