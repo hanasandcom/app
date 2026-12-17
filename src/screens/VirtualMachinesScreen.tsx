@@ -79,7 +79,8 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     const deletedCount = rows?.filter(vm => !!(vm.deleted_at || vm.delete_after)).length || 0
     const deletionLabel = `${deletedCount} scheduled for deletion`
     const deletionLabelWidth = Math.max(104, deletionLabel.length * 6.6)
-    const deletionBadgeWidth = deletionBadgeProgress.interpolate({ inputRange: [0, 1], outputRange: [38, deletionLabelWidth + 44] })
+    const deletionBadgeIconSlotWidth = 52
+    const deletionBadgeWidth = deletionBadgeProgress.interpolate({ inputRange: [0, 1], outputRange: [deletionBadgeIconSlotWidth, deletionLabelWidth + deletionBadgeIconSlotWidth + 10] })
     const deletionLabelOpacity = deletionBadgeProgress
     const deletionLabelAnimatedWidth = deletionBadgeProgress.interpolate({ inputRange: [0, 1], outputRange: [0, deletionLabelWidth] })
     const updateDeletionBadgeVisibility = () => {
@@ -365,8 +366,9 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                     </View>
                     <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
                         {deletedCount > 0 && <Animated.View style={{ width: deletionBadgeWidth, height: 38, overflow: 'hidden', borderRadius: 14, backgroundColor: deletedSurface, borderWidth: 1, borderColor: deletedBorder }}>
-                            <Pressable accessibilityRole='button' accessibilityLabel={showDeleted ? `Hide ${deletionLabel}` : `Show ${deletionLabel}`} accessibilityState={{ selected: showDeleted, expanded: deletionBadgeExpanded }} onPress={() => { const next = !showDeleted; setShowDeleted(next); setDeletionBadgeExpanded(next); setLimit(30) }} style={{ width: '100%', height: '100%', paddingHorizontal: deletionBadgeProgress.interpolate({ inputRange: [0, 1], outputRange: [0, 10] }) as unknown as number, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 }}>
-                                <Animated.Text numberOfLines={1} style={{ width: deletionLabelAnimatedWidth, opacity: deletionLabelOpacity, overflow: 'hidden', color: theme.danger, fontSize: 13, fontWeight: '600' }}>{deletionLabel}</Animated.Text><Trash2 size={16} color={theme.danger} />
+                            <Pressable accessibilityRole='button' accessibilityLabel={showDeleted ? `Hide ${deletionLabel}` : `Show ${deletionLabel}`} accessibilityState={{ selected: showDeleted, expanded: deletionBadgeExpanded }} onPress={() => { const next = !showDeleted; setShowDeleted(next); setDeletionBadgeExpanded(next); setLimit(30) }} style={{ width: '100%', height: '100%', position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
+                                <Animated.Text numberOfLines={1} style={{ position: 'absolute', left: 10, width: deletionLabelAnimatedWidth, opacity: deletionLabelOpacity, overflow: 'hidden', color: theme.danger, fontSize: 13, fontWeight: '600' }}>{deletionLabel}</Animated.Text>
+                                <View style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: deletionBadgeIconSlotWidth, alignItems: 'center', justifyContent: 'center' }}><Trash2 size={16} color={theme.danger} /></View>
                             </Pressable>
                         </Animated.View>}
                         <DropdownMenu title='Actions' label='' icon={<MoreHorizontal size={20} color={theme.text} />} iconOnly items={[
