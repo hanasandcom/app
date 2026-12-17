@@ -553,7 +553,7 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
         }} scrollEventThrottle={100} refreshControl={<RefreshControl refreshing={false} onRefresh={() => { void load(false); void loadAlbums() }} tintColor={theme.text} colors={[theme.accent]} />}
         {...pinchResponder.panHandlers}
         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7}
-        contentContainerStyle={{ paddingTop: insets.bottom + 92 + spacing.lg, paddingBottom: spacing.sm, rowGap: 0 }}
+        contentContainerStyle={{ paddingTop: insets.bottom + 92 + spacing.lg, paddingBottom: spacing.sm, rowGap: 2 }}
         renderItem={({ item }) => item.loading
             ? <View style={{ flexDirection: 'row', gap: 2 }}>{Array.from({ length: columns }, (_, index) => <View key={`${item.key}:${index}`} style={{ width: (screenWidth - 2 * (columns - 1)) / columns, aspectRatio: 1, overflow: 'hidden', backgroundColor: '#191919' }}><GalleryPhotoSkeleton /></View>)}</View>
             : item.month
