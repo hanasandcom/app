@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActionSheetIOS, Alert, BackHandler, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { ActionSheetIOS, Alert, BackHandler, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { Archive, ArrowDownToLine, ArrowLeft, ArrowRight, Bell, Check, ChevronDown, CircleHelp, Ellipsis, Flag, Forward, FolderInput, Languages, LockKeyhole, Mail, MailOpen, MoreHorizontal, Paperclip, Printer, Search, ShieldAlert, Smile, Star, Sun, Tag, Trash2, VolumeX, X } from 'lucide-react-native'
 import * as Sharing from 'expo-sharing'
@@ -102,6 +102,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const [senderDetailsOpen, setSenderDetailsOpen] = useState(false)
     const [translationOpen, setTranslationOpen] = useState(true)
     const [attachmentsCollapsed, setAttachmentsCollapsed] = useState(false)
+    const [attachmentPreviews, setAttachmentPreviews] = useState<Record<string, string>>({})
     const [attachmentSelection, setAttachmentSelection] = useState<string[]>([])
     const [selectingAttachments, setSelectingAttachments] = useState(false)
     const [quickReactionsOpen, setQuickReactionsOpen] = useState(false)
@@ -143,6 +144,24 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     }, [settings.userId, settings.impersonationToken])
 
     useEffect(() => { void refresh() }, [scope.mailboxUser, scope.mailboxId, activeQuery, settings.authToken, settings.userId, settings.impersonationToken])
+
+    useEffect(() => {
+        if (view !== 'message' || !selectedMessage || !overview) {
+            setAttachmentPreviews({})
+            return
+        }
+        let active = true
+        setAttachmentPreviews({})
+        const images = selectedMessage.attachments.filter(item => item.type.toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(item.name))
+        void Promise.all(images.map(async item => {
+            try { return [item.blobId, await saveMailAttachment(settings, overview.mailboxUser, item)] as const }
+            catch { return null }
+        })).then(rows => {
+            if (!active) return
+            setAttachmentPreviews(Object.fromEntries(rows.filter((row): row is readonly [string, string] => row !== null)))
+        })
+        return () => { active = false }
+    }, [overview?.mailboxUser, selectedMessage?.id, settings.apiBaseUrl, settings.authToken, settings.userId, view])
 
     useEffect(() => {
         if (!error || view !== 'list' || !authenticated || busy) return
@@ -557,7 +576,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const field = (name: keyof Omit<MailDraft, 'mailboxUser' | 'attachments'>, placeholder: string, multiline = false) => <VoiceTextInput accessibilityLabel={placeholder} value={draft[name]} onChangeText={value => { setComposer(current => editMailComposer(current, { [name]: value })) }} editable={!busy} placeholder={placeholder} placeholderTextColor={theme.textSoft} autoCapitalize={['to', 'cc', 'bcc'].includes(name) ? 'none' : 'sentences'} autoCorrect={!['to', 'cc', 'bcc'].includes(name)} multiline={multiline} style={[styles.input, multiline && { minHeight: 240, paddingTop: 14, textAlignVertical: 'top' }]} />
 
     return (
-        <Screen key={view} appearance='quiet' compactHeader={view === 'list' || view === 'reminders'} contentStyle={view === 'list' || view === 'reminders' ? { gap: spacing.sm } : view === 'message' ? { gap: spacing.sm, paddingBottom: spacing.xl } : undefined} title={view === 'compose' ? 'New message' : view === 'message' ? '' : view === 'reminders' ? 'Reminders' : (selectedFolder?.name || 'Inbox')} subtitle={view === 'list' ? overview?.mailboxAddress : undefined} left={view === 'message' || view === 'reminders' ? <Pressable accessibilityRole='button' accessibilityLabel='Back' onPress={closeView} disabled={busy} style={styles.readerBack}><ArrowLeft color={theme.text} size={22} /></Pressable> : view === 'compose' ? <PillButton label='Back' small onPress={closeView} disabled={busy} /> : undefined} right={view === 'message' && selectedMessage ? <View style={styles.readerToolbar}>
+        <Screen key={view} appearance='quiet' compactHeader={view === 'list' || view === 'reminders'} contentStyle={view === 'list' || view === 'reminders' ? { gap: spacing.sm } : view === 'message' ? { gap: spacing.sm, paddingBottom: selectedMessage?.attachments.length ? 255 : 165 } : undefined} title={view === 'compose' ? 'New message' : view === 'message' ? '' : view === 'reminders' ? 'Reminders' : (selectedFolder?.name || 'Inbox')} subtitle={view === 'list' ? overview?.mailboxAddress : undefined} left={view === 'message' || view === 'reminders' ? <Pressable accessibilityRole='button' accessibilityLabel='Back' onPress={closeView} disabled={busy} style={styles.readerBack}><ArrowLeft color={theme.text} size={22} /></Pressable> : view === 'compose' ? <PillButton label='Back' small onPress={closeView} disabled={busy} /> : undefined} right={view === 'message' && selectedMessage ? <View style={styles.readerToolbar}>
             <Pressable accessibilityRole='button' accessibilityLabel='Archive' onPress={() => void action('archive')} disabled={busy} style={styles.readerToolbarButton}><Archive color={theme.text} size={19} /></Pressable>
             <Pressable accessibilityRole='button' accessibilityLabel='Delete' onPress={() => void action('trash')} disabled={busy} style={styles.readerToolbarButton}><Trash2 color={theme.text} size={19} /></Pressable>
             <Pressable accessibilityRole='button' accessibilityLabel={selectedMessage.isRead ? 'Mark unread' : 'Mark read'} onPress={() => void action(selectedMessage.isRead ? 'unread' : 'read')} disabled={busy} style={styles.readerToolbarButton}>{selectedMessage.isRead ? <MailOpen color={theme.text} size={19} /> : <Mail color={theme.text} size={19} />}</Pressable>
@@ -569,6 +588,28 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                 setSearchOpen(value => !value)
             }} style={styles.headerIconButton}><Search color={theme.text} size={18} /></Pressable>
             <Pressable accessibilityRole='button' accessibilityLabel='Create message' onPress={() => compose('new')} disabled={!overview || loading || busy || !overview.canSend} style={({ pressed }) => [styles.createButton, pressed && { opacity: 0.82 }]}><Text style={styles.createLabel}>Create</Text></Pressable>
+        </View> : undefined} overlay={view === 'message' && selectedMessage ? <View pointerEvents='box-none' style={styles.readerDockOverlay}>
+            {!!selectedMessage.attachments.length && <View style={styles.readerAttachmentDock}>
+                <View style={styles.attachmentControls}>
+                    <Pressable accessibilityRole='button' onPress={() => void saveAttachments(selectingAttachments ? selectedMessage.attachments.filter(item => attachmentSelection.includes(item.blobId)) : selectedMessage.attachments)} disabled={busy || selectingAttachments && !attachmentSelection.length} style={styles.attachmentControl}><ArrowDownToLine color={theme.textMuted} size={16} /><Text style={styles.attachmentControlLabel}>Save</Text></Pressable>
+                    <Pressable accessibilityRole='button' onPress={() => { setSelectingAttachments(value => !value); setAttachmentSelection([]) }} style={styles.attachmentControl}><Text style={styles.attachmentControlLabel}>{selectingAttachments ? 'Done' : 'Select'}</Text></Pressable>
+                    <Pressable accessibilityRole='button' accessibilityLabel={attachmentsCollapsed ? 'Show attachments' : 'Hide attachments'} onPress={() => setAttachmentsCollapsed(value => !value)} style={styles.collapseAttachments}><ChevronDown color={theme.textMuted} size={18} style={attachmentsCollapsed ? { transform: [{ rotate: '180deg' }] } : undefined} /></Pressable>
+                </View>
+                {!attachmentsCollapsed && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.attachmentStrip}>{selectedMessage.attachments.map(item => {
+                    const selected = attachmentSelection.includes(item.blobId)
+                    const isImage = item.type.toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(item.name)
+                    const preview = attachmentPreviews[item.blobId]
+                    return <Pressable key={item.blobId} accessibilityRole='button' accessibilityLabel={`${isImage ? 'Preview' : 'Open'} attachment ${item.name}`} accessibilityState={{ selected }} onPress={() => selectingAttachments ? setAttachmentSelection(value => selected ? value.filter(id => id !== item.blobId) : [...value, item.blobId]) : void attachment(item)} style={[styles.attachmentTile, selected && styles.attachmentTileSelected]}>
+                        {isImage && preview ? <Image source={{ uri: preview }} resizeMode='cover' style={styles.attachmentThumbnail} /> : <Paperclip color={theme.textMuted} size={19} />}
+                        <Text numberOfLines={1} style={styles.attachmentTileName}>{item.name}</Text><Text style={styles.caption}>{Math.ceil(item.size / 1024)} KB</Text>
+                    </Pressable>
+                })}</ScrollView>}
+            </View>}
+            <View style={styles.bottomReplyActions}>
+                <PillButton label='Reply' icon={<ArrowLeft color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('reply')} />
+                <PillButton label='Forward' icon={<ArrowRight color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('forward')} />
+                <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' onPress={() => setQuickReactionsOpen(value => !value)} style={styles.bottomEmojiButton}><Smile color={theme.text} size={20} /></Pressable>
+            </View>
         </View> : undefined} refreshing={pullRefreshing} onRefresh={view === 'list' ? () => { if (!busy && !busyRef.current) void refresh(undefined, true) } : undefined}>
             {!!error && (view !== 'list' || messages.length > 0) && <InlineNotice message={error} />}
             {!!overview?.notice && <InlineNotice message={overview.notice} />}
@@ -709,24 +750,6 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                     {!!translatedBody && <View style={styles.bodyCard}><Text selectable style={styles.bodyText}>{translatedBody}</Text></View>}
                 </GlassCard>
                 {labelPanelOpen && <GlassCard><View style={styles.moveHeader}><Text style={styles.moveTitle}>Label</Text><Pressable accessibilityRole='button' onPress={() => setLabelPanelOpen(false)}><X color={theme.textMuted} size={19} /></Pressable></View><View style={styles.labelForm}><VoiceTextInput accessibilityLabel='Label name' value={labelName} onChangeText={setLabelName} placeholder='Label name' placeholderTextColor={theme.textSoft} style={[styles.input, { flex: 1 }]} /><PillButton label='Add' small disabled={!labelName.trim() || busy} onPress={() => void action('label', undefined, { labelName: labelName.trim() })} /></View></GlassCard>}
-                {!!selectedMessage.attachments.length && <View style={styles.attachmentsSection}>
-                    <View style={styles.attachmentControls}>
-                        <Pressable accessibilityRole='button' onPress={() => void saveAttachments(selectingAttachments ? selectedMessage.attachments.filter(item => attachmentSelection.includes(item.blobId)) : selectedMessage.attachments)} disabled={busy || selectingAttachments && !attachmentSelection.length} style={styles.attachmentControl}><ArrowDownToLine color={theme.textMuted} size={16} /><Text style={styles.attachmentControlLabel}>Save</Text></Pressable>
-                        <Pressable accessibilityRole='button' onPress={() => { setSelectingAttachments(value => !value); setAttachmentSelection([]) }} style={styles.attachmentControl}><Text style={styles.attachmentControlLabel}>{selectingAttachments ? 'Done' : 'Select'}</Text></Pressable>
-                        <Pressable accessibilityRole='button' accessibilityLabel={attachmentsCollapsed ? 'Show attachments' : 'Hide attachments'} onPress={() => setAttachmentsCollapsed(value => !value)} style={styles.collapseAttachments}><ChevronDown color={theme.textMuted} size={18} style={attachmentsCollapsed ? { transform: [{ rotate: '180deg' }] } : undefined} /></Pressable>
-                    </View>
-                    {!attachmentsCollapsed && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.attachmentStrip}>{selectedMessage.attachments.map(item => {
-                        const selected = attachmentSelection.includes(item.blobId)
-                        return <Pressable key={item.blobId} accessibilityRole='button' accessibilityState={{ selected }} onPress={() => selectingAttachments ? setAttachmentSelection(value => selected ? value.filter(id => id !== item.blobId) : [...value, item.blobId]) : void attachment(item)} style={[styles.attachmentTile, selected && styles.attachmentTileSelected]}>
-                            <Paperclip color={theme.textMuted} size={19} /><Text numberOfLines={2} style={styles.attachmentTileName}>{item.name}</Text><Text style={styles.caption}>{Math.ceil(item.size / 1024)} KB</Text>
-                        </Pressable>
-                    })}</ScrollView>}
-                </View>}
-                <View style={styles.bottomReplyActions}>
-                    <PillButton label='Reply' icon={<ArrowLeft color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('reply')} />
-                    <PillButton label='Forward' icon={<ArrowRight color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('forward')} />
-                    <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' onPress={() => setQuickReactionsOpen(value => !value)} style={styles.bottomEmojiButton}><Smile color={theme.text} size={20} /></Pressable>
-                </View>
                 {moving && <GlassCard><View style={styles.moveHeader}><Text style={styles.moveTitle}>Move to</Text><Pressable accessibilityRole='button' onPress={() => setMoving(false)}><X color={theme.textMuted} size={19} /></Pressable></View><View style={styles.stack}>{overview?.mailboxes.filter(box => box.id !== overview.selectedMailboxId).map(box => <PillButton label={box.name} small key={box.id} disabled={busy} onPress={() => void action('move', box.id)} />)}</View></GlassCard>}
             </>}
         </Screen>
@@ -783,13 +806,15 @@ function createStyles(theme: ThemePalette) {
         lightBodyCard: { backgroundColor: '#f3f3f4' },
         bodyText: { color: theme.text, fontSize: 16, lineHeight: 24 },
         lightBodyText: { color: '#171719' },
-        attachmentsSection: { gap: 7 },
+        readerDockOverlay: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: 96, gap: 8, zIndex: 5 },
+        readerAttachmentDock: { borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised, paddingHorizontal: 9, paddingTop: 5, paddingBottom: 8, gap: 3 },
         attachmentControls: { flexDirection: 'row', alignItems: 'center', minHeight: 38, gap: 18, paddingHorizontal: 5 },
         attachmentControl: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36 },
         attachmentControlLabel: { color: theme.textMuted, fontSize: 12, fontWeight: '600' },
         collapseAttachments: { marginLeft: 'auto', width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
         attachmentStrip: { gap: 9, paddingBottom: 3 },
-        attachmentTile: { width: 134, minHeight: 96, borderRadius: 15, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.surface, padding: 10, gap: 5 },
+        attachmentTile: { width: 142, minHeight: 110, borderRadius: 13, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.surface, padding: 7, gap: 3, overflow: 'hidden' },
+        attachmentThumbnail: { width: '100%', height: 72, borderRadius: 8, backgroundColor: theme.surfaceStrong },
         attachmentTileSelected: { borderColor: theme.accent, backgroundColor: theme.surfaceStrong },
         attachmentTileName: { color: theme.text, fontSize: 12, fontWeight: '500' },
         bottomReplyActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
