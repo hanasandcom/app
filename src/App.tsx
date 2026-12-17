@@ -2,15 +2,15 @@ import { caseWebsitePath, monitoringCaseInWorkspace, monitoredActorsWebsitePath,
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef } from '@react-navigation/native'
 import { BottomTabBar, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
-import { GestureHandlerRootView } from 'react-native-gesture-handler'
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
-import { ActivityIndicator, Alert, Animated, AppState, Platform, Pressable, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Alert, Animated, AppState, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native'
 import { Text } from './components/LocalizedText'
 import { BlurView } from 'expo-blur'
 import * as WebBrowser from 'expo-web-browser'
 import { StatusBar } from 'expo-status-bar'
 import * as SystemUI from 'expo-system-ui'
-import { AlarmClockCheck, Bot, Brain, Compass, Images, Mail, Menu, ScanLine, Server, StickyNote, UserRound } from 'lucide-react-native'
+import { AlarmClockCheck, Bot, Brain, Compass, Images, Mail, Menu, Mic, ScanLine, Server, Sparkles, StickyNote, UserRound } from 'lucide-react-native'
 import type { AiChatMessage, AppSettings, RootTabParamList } from './types'
 import { SettingsDrawer } from './components/SettingsDrawer'
 import { VoiceInputProvider } from './components/VoiceTextInput'
@@ -44,6 +44,9 @@ import { appText, AppLanguageProvider, type AppLanguage } from './lib/localizati
 import { PendingDeletionError, refreshHanasandSession, startDesktopAgentCoverTraffic, stopDesktopAgentCoverTraffic, stopMobileImpersonation } from './lib/api'
 import { classifyRefreshFailure, sameSettingsSession, SessionTransition } from './lib/session'
 import { caseId as monitoringCaseId } from './features/cases/model'
+import { runOnJS } from 'react-native-worklets'
+
+const AnimatedBlurView = Animated.createAnimatedComponent(BlurView)
 
 const Tab = createBottomTabNavigator<RootTabParamList>()
 const primaryTabRoutes: Array<keyof RootTabParamList> = ['Intelligence', 'Images', 'Mail', 'VirtualMachines', 'Home', 'Explore']
@@ -103,6 +106,32 @@ export default function App() {
     const [organizationRevision, setOrganizationRevision] = useState(0)
     const [organizationRefreshing, setOrganizationRefreshing] = useState(false)
     const [pendingDeletion, setPendingDeletion] = useState<PendingDeletionDetails | null>(null)
+    const [activeRouteName, setActiveRouteName] = useState('')
+    const [genericPressMounted, setGenericPressMounted] = useState(false)
+    const [genericPressOpen, setGenericPressOpen] = useState(false)
+    const [genericPressDraft, setGenericPressDraft] = useState('')
+    const genericPressDim = useRef(new Animated.Value(0)).current
+    const genericPressBlur = useRef(new Animated.Value(0)).current
+    const genericPressScale = useRef(new Animated.Value(0.97)).current
+    const dismissGenericPress = useCallback(() => { setGenericPressOpen(false); setGenericPressDraft('') }, [])
+    const openGenericPress = useCallback(() => { setGenericPressMounted(true); setGenericPressOpen(true); setGenericPressDraft('') }, [])
+    const genericPressGesture = Gesture.LongPress()
+        .enabled(authBootstrapReady && !!settings.authToken && activeRouteName !== 'Mail' && activeRouteName !== 'Images' && !settingsOpen && !workspaceOpen && !genericPressOpen)
+        .minDuration(600)
+        .maxDistance(12)
+        .runOnJS(true)
+        .onEnd((_event, success) => { if (success) runOnJS(openGenericPress)() })
+
+    useEffect(() => {
+        if (!genericPressMounted) return
+        const show = genericPressOpen
+        const timing = show ? 220 : 180
+        Animated.parallel([
+            Animated.timing(genericPressDim, { toValue: show ? 1 : 0, duration: timing, useNativeDriver: true }),
+            Animated.timing(genericPressBlur, { toValue: show ? 1 : 0, duration: timing, useNativeDriver: false }),
+            Animated.timing(genericPressScale, { toValue: show ? 1 : 0.97, duration: timing, useNativeDriver: true }),
+        ]).start(({ finished }) => { if (finished && !show) setGenericPressMounted(false) })
+    }, [genericPressBlur, genericPressDim, genericPressMounted, genericPressOpen, genericPressScale])
 
     useEffect(() => {
         let active = true
@@ -547,179 +576,196 @@ export default function App() {
             <StatusBar style={settings.themeMode === 'light' ? 'dark' : 'light'} />
             <AppThemeProvider mode={settings.themeMode}>
                 <SettingsDrawerProvider openSettings={() => setSettingsOpen(true)} openWorkspace={() => setWorkspaceOpen(true)} workspaceName={activeOrganization?.name || 'Personal'} onContentScroll={reportContentScroll} onRefreshStateChange={reportRefreshState}>
-                    <NavigationContainer
-                        ref={navigation}
-                        onStateChange={() => { previousScrollOffset.current = null; setTabBarCollapsed(false) }}
-                        linking={{
-                            prefixes: ['hanasand://'],
-                            config: {
-                                screens: {
-                                    Home: 'home',
-                                    Profile: 'profile',
-                                    Mail: 'mail',
-                                    Intelligence: 'intelligence',
-                                    Scan: 'scan',
-                                    Notes: 'notes',
-                                    Images: 'images',
-                                    VirtualMachines: 'vms',
-                                    Explore: 'explore',
-                                    Organizations: 'organizations',
-                                    Watchlists: 'watchlists',
-                                    Automations: 'automations',
-                                },
-                            },
-                        }}
-                        theme={{
-                            ...(settings.themeMode === 'light' ? DefaultTheme : DarkTheme),
-                            colors: {
-                                ...(settings.themeMode === 'light' ? DefaultTheme.colors : DarkTheme.colors),
-                                background: activePalette.background,
-                                card: activePalette.backgroundAlt,
-                                text: activePalette.text,
-                                border: activePalette.surfaceBorder,
-                                primary: activePalette.accent,
-                            },
-                        }}
-                    >
-                        <Tab.Navigator
-                            initialRouteName='Intelligence'
-                            tabBar={props => {
-                                const barOpacity = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [1, 0] })
-                                const bubbleOpacity = tabBarMotion.interpolate({ inputRange: [0, 0.7, 1], outputRange: [0, 0, 1] })
-                                const barTranslateY = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [0, 54] })
-                                const bubbleScale = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [0.65, 1] })
-                                const bubbleTranslateY = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [18, 0] })
-                                return (
-                                    <View pointerEvents='box-none' style={StyleSheet.absoluteFill}>
-                                        <Animated.View pointerEvents={tabBarCollapsed ? 'none' : 'auto'} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, opacity: barOpacity, transform: [{ translateY: barTranslateY }, { scale: tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [1, 0.94] }) }] }}>
-                                            <BottomTabBar {...props} />
-                                        </Animated.View>
-                                        <Animated.View pointerEvents={tabBarCollapsed ? 'auto' : 'none'} style={{ position: 'absolute', left: 14, bottom: Platform.OS === 'ios' ? 20 : 18, opacity: bubbleOpacity, transform: [{ translateY: bubbleTranslateY }, { scale: bubbleScale }] }}>
-                                            <Pressable accessibilityRole='button' accessibilityLabel='Show navigation' onPress={() => setTabBarCollapsed(false)} style={{ width: 54, height: 54, borderRadius: 27, overflow: 'hidden', borderWidth: 1, borderColor: activePalette.surfaceBorder }}>
-                                                <BlurView intensity={82} tint={settings.themeMode === 'light' ? 'light' : 'dark'} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: settings.themeMode === 'light' ? 'rgba(246,246,242,0.72)' : 'rgba(18,18,17,0.68)' }}>
-                                                    <Menu color={activePalette.text} size={21} strokeWidth={2.1} />
-                                                </BlurView>
-                                            </Pressable>
-                                        </Animated.View>
+                    <GestureDetector gesture={genericPressGesture}>
+                        <View style={{ flex: 1 }}>
+                            <NavigationContainer
+                                ref={navigation}
+                                onReady={() => setActiveRouteName(navigation.getCurrentRoute()?.name || '')}
+                                onStateChange={() => { previousScrollOffset.current = null; setTabBarCollapsed(false); setActiveRouteName(navigation.getCurrentRoute()?.name || '') }}
+                                linking={{
+                                    prefixes: ['hanasand://'],
+                                    config: {
+                                        screens: {
+                                            Home: 'home',
+                                            Profile: 'profile',
+                                            Mail: 'mail',
+                                            Intelligence: 'intelligence',
+                                            Scan: 'scan',
+                                            Notes: 'notes',
+                                            Images: 'images',
+                                            VirtualMachines: 'vms',
+                                            Explore: 'explore',
+                                            Organizations: 'organizations',
+                                            Watchlists: 'watchlists',
+                                            Automations: 'automations',
+                                        },
+                                    },
+                                }}
+                                theme={{
+                                    ...(settings.themeMode === 'light' ? DefaultTheme : DarkTheme),
+                                    colors: {
+                                        ...(settings.themeMode === 'light' ? DefaultTheme.colors : DarkTheme.colors),
+                                        background: activePalette.background,
+                                        card: activePalette.backgroundAlt,
+                                        text: activePalette.text,
+                                        border: activePalette.surfaceBorder,
+                                        primary: activePalette.accent,
+                                    },
+                                }}
+                            >
+                                <Tab.Navigator
+                                    initialRouteName='Intelligence'
+                                    tabBar={props => {
+                                        const barOpacity = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [1, 0] })
+                                        const bubbleOpacity = tabBarMotion.interpolate({ inputRange: [0, 0.7, 1], outputRange: [0, 0, 1] })
+                                        const barTranslateY = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [0, 54] })
+                                        const bubbleScale = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [0.65, 1] })
+                                        const bubbleTranslateY = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [18, 0] })
+                                        return (
+                                            <View pointerEvents='box-none' style={StyleSheet.absoluteFill}>
+                                                <Animated.View pointerEvents={tabBarCollapsed ? 'none' : 'auto'} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, opacity: barOpacity, transform: [{ translateY: barTranslateY }, { scale: tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [1, 0.94] }) }] }}>
+                                                    <BottomTabBar {...props} />
+                                                </Animated.View>
+                                                <Animated.View pointerEvents={tabBarCollapsed ? 'auto' : 'none'} style={{ position: 'absolute', left: 14, bottom: Platform.OS === 'ios' ? 20 : 18, opacity: bubbleOpacity, transform: [{ translateY: bubbleTranslateY }, { scale: bubbleScale }] }}>
+                                                    <Pressable accessibilityRole='button' accessibilityLabel='Show navigation' onPress={() => setTabBarCollapsed(false)} style={{ width: 54, height: 54, borderRadius: 27, overflow: 'hidden', borderWidth: 1, borderColor: activePalette.surfaceBorder }}>
+                                                        <BlurView intensity={82} tint={settings.themeMode === 'light' ? 'light' : 'dark'} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: settings.themeMode === 'light' ? 'rgba(246,246,242,0.72)' : 'rgba(18,18,17,0.68)' }}>
+                                                            <Menu color={activePalette.text} size={21} strokeWidth={2.1} />
+                                                        </BlurView>
+                                                    </Pressable>
+                                                </Animated.View>
+                                            </View>
+                                        )
+                                    }}
+                                    screenOptions={({ route }) => ({
+                                        headerShown: false,
+                                        tabBarShowLabel: true,
+                                        tabBarLabel: appText(route.name === 'VirtualMachines' ? 'Infra' : route.name === 'Explore' ? 'Menu' : route.name === 'Home' ? 'AI' : route.name === 'Intelligence' ? 'Intel' : route.name, settings.language),
+                                        tabBarAccessibilityLabel: route.name === 'VirtualMachines' ? 'Infra' : undefined,
+                                        tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
+                                        tabBarStyle: {
+                                            position: 'absolute',
+                                            bottom: Platform.OS === 'ios' ? 24 : 20,
+                                            width: '90%',
+                                            alignSelf: 'center',
+                                            start: '5%',
+                                            end: '5%',
+                                            left: '5%',
+                                            right: '5%',
+                                            height: Platform.OS === 'ios' ? 66 : 62,
+                                            paddingBottom: Platform.OS === 'ios' ? 7 : 5,
+                                            paddingTop: 5,
+                                            borderRadius: 30,
+                                            backgroundColor: settings.themeMode === 'light' ? 'rgba(246,246,242,0.82)' : 'rgba(18,18,17,0.86)',
+                                            borderWidth: 1,
+                                            borderColor: activePalette.surfaceBorder,
+                                            borderTopWidth: 1.2,
+                                        },
+                                        tabBarBackground: () => <BlurView intensity={72} tint={settings.themeMode === 'light' ? 'light' : 'dark'} style={[StyleSheet.absoluteFill, { borderRadius: 30, overflow: 'hidden' }]} />,
+                                        tabBarActiveTintColor: activePalette.text,
+                                        tabBarInactiveTintColor: activePalette.textSoft,
+                                        tabBarItemStyle: {
+                                            borderRadius: 18,
+                                            marginHorizontal: 0,
+                                            ...(!primaryTabRoutes.includes(route.name) ? { display: 'none' as const } : {}),
+                                        },
+                                        tabBarIcon: ({ color }) => {
+                                            const Icon = tabIcons[route.name as keyof typeof tabIcons] || Compass
+                                            return <Icon color={color} size={19} strokeWidth={2.1} />
+                                        },
+                                        sceneStyle: { backgroundColor: activePalette.background },
+                                    })}
+                                >
+                                    <Tab.Screen name='Intelligence'>
+                                        {() => <ThreatSearchScreen settings={settings} />}
+                                    </Tab.Screen>
+                                    <Tab.Screen name='Images'>{() => <ImagesScreen settings={settings} onRefreshSession={refreshImagesSession} />}</Tab.Screen>
+                                    <Tab.Screen name='Mail'>
+                                        {() => <MailScreen settings={settings} />}
+                                    </Tab.Screen>
+                                    <Tab.Screen name='VirtualMachines'>
+                                        {() => <VirtualMachinesScreen settings={settings} onOpenCheckout={openVmCheckout} />}
+                                    </Tab.Screen>
+                                    <Tab.Screen name='Home'>
+                                        {() => <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages} />}
+                                    </Tab.Screen>
+                                    <Tab.Screen name='Profile'>
+                                        {({ route }) => <ProfileScreen settings={settings} initialSection={route.params?.section} onLogout={clearSession} onDeleted={clearSession} />}
+                                    </Tab.Screen>
+                                    <Tab.Screen name='Scan' component={ScannerScreen} />
+                                    <Tab.Screen name='Notes'>
+                                        {() => <NotesScreen settings={settings} />}
+                                    </Tab.Screen>
+                                    <Tab.Screen name='Automations'>
+                                        {({ route }) => <AutomationsScreen key={JSON.stringify([route.params?.automationId, route.params?.handoffId])} settings={settings} section={route.params?.section} initialAutomationId={route.params?.automationId} />}
+                                    </Tab.Screen>
+                                    <Tab.Screen name='Explore'>
+                                        {() => <ExploreScreen settings={settings} access={navigationAccess} onOpen={openPage} onOpenSettings={() => setSettingsOpen(true)} />}
+                                    </Tab.Screen>
+                                    <Tab.Screen name='Organizations'>
+                                        {({ route }) => <OrganizationsScreen initialSection={route.params?.section} settings={settings} selectedOrganizationId={activeOrganization?.id} onSelectOrganization={id => void selectWorkspace(id)} onOpenPrivacy={id => void openOrganizationPrivacy(id)} />}
+                                    </Tab.Screen>
+                                    <Tab.Screen name='Watchlists'>
+                                        {() => <WatchlistsScreen settings={settings} />}
+                                    </Tab.Screen>
+                                    <Tab.Screen name='WorkspacePage'>
+                                        {({ route }) => <WorkspacePageScreen key={`${route.params.path}:${settings.selectedOrganizationId}`} settings={settings} path={route.params.path} title={route.params.title} />}
+                                    </Tab.Screen>
+                                    <Tab.Screen name='Tools'>
+                                        {({ route }) => <NativeToolsScreen key={JSON.stringify([route.params.tool, route.params.caseId, route.params.handoffId])} settings={settings} tool={route.params.tool} initialQuery={route.params.query} initialCaseId={route.params.caseId} onManageSshKeys={() => navigation.navigate('Profile', { section: 'SSH keys' })}
+                                            onSelectOrganization={id => void openOrganizationWorkspace(id)}
+                                            onConfigureDelivery={() => navigation.navigate('Tools', { tool: 'integrations' })}
+                                            onOpenCase={openCase}
+                                            onViewAiLogs={name => openWebsite(name ? `/logs?service=${encodeURIComponent(name)}` : '/logs')}
+                                            onOpenVms={openVms}
+                                            onOpenHealthCheck={openHealthCheck}
+                                            onOpenVmCheckout={openVmCheckout}
+                                            onOpenIntelligenceCases={() => openWebsite('/cases')}
+                                            onOpenActor={name => navigation.navigate('Tools', { tool: 'threat-search', query: name })}
+                                            onOpenMonitoredActors={openMonitoredActors}
+                                            onOpenApiJson={() => navigation.navigate('Tools', { tool: 'openapi-json' })}
+                                            onOpenGuide={() => openWebsite('/developers')} />}
+                                    </Tab.Screen>
+                                </Tab.Navigator>
+                                {!!(settings.impersonatingUserId || settings.impersonationToken) && (
+                                    <View style={{ position: 'absolute', left: 14, right: 14, bottom: Platform.OS === 'ios' ? 100 : 86, borderRadius: 18, borderWidth: 1, borderColor: activePalette.surfaceBorder, backgroundColor: activePalette.backgroundAlt, paddingHorizontal: 14, paddingVertical: 10 }}>
+                                        <Pressable disabled={returnPending} accessibilityState={{ busy: returnPending }} onPress={() => void returnToOwnView()} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                                            <Text style={{ color: activePalette.text, fontWeight: '700', flex: 1 }} numberOfLines={2}>Impersonating {settings.impersonatingUserName || settings.impersonatingUserId || 'another account'}</Text>
+                                            <Text style={{ color: activePalette.accent, fontWeight: '800' }}>{returnPending ? 'Returning…' : 'Return to own view'}</Text>
+                                        </Pressable>
                                     </View>
-                                )
-                            }}
-                            screenOptions={({ route }) => ({
-                                headerShown: false,
-                                tabBarShowLabel: true,
-                                tabBarLabel: appText(route.name === 'VirtualMachines' ? 'Infra' : route.name === 'Explore' ? 'Menu' : route.name === 'Home' ? 'AI' : route.name === 'Intelligence' ? 'Intel' : route.name, settings.language),
-                                tabBarAccessibilityLabel: route.name === 'VirtualMachines' ? 'Infra' : undefined,
-                                tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
-                                tabBarStyle: {
-                                    position: 'absolute',
-                                    bottom: Platform.OS === 'ios' ? 24 : 20,
-                                    width: '90%',
-                                    alignSelf: 'center',
-                                    start: '5%',
-                                    end: '5%',
-                                    left: '5%',
-                                    right: '5%',
-                                    height: Platform.OS === 'ios' ? 66 : 62,
-                                    paddingBottom: Platform.OS === 'ios' ? 7 : 5,
-                                    paddingTop: 5,
-                                    borderRadius: 30,
-                                    backgroundColor: settings.themeMode === 'light' ? 'rgba(246,246,242,0.82)' : 'rgba(18,18,17,0.86)',
-                                    borderWidth: 1,
-                                    borderColor: activePalette.surfaceBorder,
-                                    borderTopWidth: 1.2,
-                                },
-                                tabBarBackground: () => <BlurView intensity={72} tint={settings.themeMode === 'light' ? 'light' : 'dark'} style={[StyleSheet.absoluteFill, { borderRadius: 30, overflow: 'hidden' }]} />,
-                                tabBarActiveTintColor: activePalette.text,
-                                tabBarInactiveTintColor: activePalette.textSoft,
-                                tabBarItemStyle: {
-                                    borderRadius: 18,
-                                    marginHorizontal: 0,
-                                    ...(!primaryTabRoutes.includes(route.name) ? { display: 'none' as const } : {}),
-                                },
-                                tabBarIcon: ({ color }) => {
-                                    const Icon = tabIcons[route.name as keyof typeof tabIcons] || Compass
-                                    return <Icon color={color} size={19} strokeWidth={2.1} />
-                                },
-                                sceneStyle: { backgroundColor: activePalette.background },
-                            })}
-                        >
-                            <Tab.Screen name='Intelligence'>
-                                {() => <ThreatSearchScreen settings={settings} />}
-                            </Tab.Screen>
-                            <Tab.Screen name='Images'>{() => <ImagesScreen settings={settings} onRefreshSession={refreshImagesSession} />}</Tab.Screen>
-                            <Tab.Screen name='Mail'>
-                                {() => <MailScreen settings={settings} />}
-                            </Tab.Screen>
-                            <Tab.Screen name='VirtualMachines'>
-                                {() => <VirtualMachinesScreen settings={settings} onOpenCheckout={openVmCheckout} />}
-                            </Tab.Screen>
-                            <Tab.Screen name='Home'>
-                                {() => <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages} />}
-                            </Tab.Screen>
-                            <Tab.Screen name='Profile'>
-                                {({ route }) => <ProfileScreen settings={settings} initialSection={route.params?.section} onLogout={clearSession} onDeleted={clearSession} />}
-                            </Tab.Screen>
-                            <Tab.Screen name='Scan' component={ScannerScreen} />
-                            <Tab.Screen name='Notes'>
-                                {() => <NotesScreen settings={settings} />}
-                            </Tab.Screen>
-                            <Tab.Screen name='Automations'>
-                                {({ route }) => <AutomationsScreen key={JSON.stringify([route.params?.automationId, route.params?.handoffId])} settings={settings} section={route.params?.section} initialAutomationId={route.params?.automationId} />}
-                            </Tab.Screen>
-                            <Tab.Screen name='Explore'>
-                                {() => <ExploreScreen settings={settings} access={navigationAccess} onOpen={openPage} onOpenSettings={() => setSettingsOpen(true)} />}
-                            </Tab.Screen>
-                            <Tab.Screen name='Organizations'>
-                                {({ route }) => <OrganizationsScreen initialSection={route.params?.section} settings={settings} selectedOrganizationId={activeOrganization?.id} onSelectOrganization={id => void selectWorkspace(id)} onOpenPrivacy={id => void openOrganizationPrivacy(id)} />}
-                            </Tab.Screen>
-                            <Tab.Screen name='Watchlists'>
-                                {() => <WatchlistsScreen settings={settings} />}
-                            </Tab.Screen>
-                            <Tab.Screen name='WorkspacePage'>
-                                {({ route }) => <WorkspacePageScreen key={`${route.params.path}:${settings.selectedOrganizationId}`} settings={settings} path={route.params.path} title={route.params.title} />}
-                            </Tab.Screen>
-                            <Tab.Screen name='Tools'>
-                                {({ route }) => <NativeToolsScreen key={JSON.stringify([route.params.tool, route.params.caseId, route.params.handoffId])} settings={settings} tool={route.params.tool} initialQuery={route.params.query} initialCaseId={route.params.caseId} onManageSshKeys={() => navigation.navigate('Profile', { section: 'SSH keys' })}
-                                    onSelectOrganization={id => void openOrganizationWorkspace(id)}
-                                    onConfigureDelivery={() => navigation.navigate('Tools', { tool: 'integrations' })}
-                                    onOpenCase={openCase}
-                                    onViewAiLogs={name => openWebsite(name ? `/logs?service=${encodeURIComponent(name)}` : '/logs')}
-                                    onOpenVms={openVms}
-                                    onOpenHealthCheck={openHealthCheck}
-                                    onOpenVmCheckout={openVmCheckout}
-                                    onOpenIntelligenceCases={() => openWebsite('/cases')}
-                                    onOpenActor={name => navigation.navigate('Tools', { tool: 'threat-search', query: name })}
-                                    onOpenMonitoredActors={openMonitoredActors}
-                                    onOpenApiJson={() => navigation.navigate('Tools', { tool: 'openapi-json' })}
-                                    onOpenGuide={() => openWebsite('/developers')} />}
-                            </Tab.Screen>
-                        </Tab.Navigator>
-                        {!!(settings.impersonatingUserId || settings.impersonationToken) && (
-                            <View style={{ position: 'absolute', left: 14, right: 14, bottom: Platform.OS === 'ios' ? 100 : 86, borderRadius: 18, borderWidth: 1, borderColor: activePalette.surfaceBorder, backgroundColor: activePalette.backgroundAlt, paddingHorizontal: 14, paddingVertical: 10 }}>
-                                <Pressable disabled={returnPending} accessibilityState={{ busy: returnPending }} onPress={() => void returnToOwnView()} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                                    <Text style={{ color: activePalette.text, fontWeight: '700', flex: 1 }} numberOfLines={2}>Impersonating {settings.impersonatingUserName || settings.impersonatingUserId || 'another account'}</Text>
-                                    <Text style={{ color: activePalette.accent, fontWeight: '800' }}>{returnPending ? 'Returning…' : 'Return to own view'}</Text>
-                                </Pressable>
-                            </View>
-                        )}
-                    </NavigationContainer>
-                    <WorkspacePicker open={workspaceOpen} organizations={organizations} selectedId={settings.selectedOrganizationId || 'personal'} error={organizationError} refreshing={organizationRefreshing} onClose={() => setWorkspaceOpen(false)} onSelect={id => void selectWorkspace(id)} onRefresh={() => setOrganizationRevision(value => value + 1)} onManage={() => { setWorkspaceOpen(false); navigation.navigate('Organizations', { section: 'Overview' }) }} />
-                    <SettingsDrawer
-                        key={JSON.stringify([sessionIntentVersion, settings.apiBaseUrl, settings.siteBaseUrl, settings.userId, settings.authToken, settings.impersonationToken, settings.impersonatingUserId])}
-                        open={settingsOpen}
-                        settings={settings}
-                        onClose={() => setSettingsOpen(false)}
-                        onSave={handleSaveSettings}
-                        onThemeChange={handleThemeChange}
-                        onOpenAccount={section => {
-                            setSettingsOpen(false)
-                            navigation.navigate('Profile', { section })
-                        }}
-                        onLogout={async () => {
-                            const result = await logOutCurrentAccountSession(settings, clearSession)
-                            if (!result.serverRevoked) Alert.alert('Signed out on this device', 'Server sign-out could not be confirmed. Your server session may still be active. Sign in again to review Sessions.')
-                        }}
-                    />
+                                )}
+                            </NavigationContainer>
+                            <WorkspacePicker open={workspaceOpen} organizations={organizations} selectedId={settings.selectedOrganizationId || 'personal'} error={organizationError} refreshing={organizationRefreshing} onClose={() => setWorkspaceOpen(false)} onSelect={id => void selectWorkspace(id)} onRefresh={() => setOrganizationRevision(value => value + 1)} onManage={() => { setWorkspaceOpen(false); navigation.navigate('Organizations', { section: 'Overview' }) }} />
+                            <SettingsDrawer
+                                key={JSON.stringify([sessionIntentVersion, settings.apiBaseUrl, settings.siteBaseUrl, settings.userId, settings.authToken, settings.impersonationToken, settings.impersonatingUserId])}
+                                open={settingsOpen}
+                                settings={settings}
+                                onClose={() => setSettingsOpen(false)}
+                                onSave={handleSaveSettings}
+                                onThemeChange={handleThemeChange}
+                                onOpenAccount={section => {
+                                    setSettingsOpen(false)
+                                    navigation.navigate('Profile', { section })
+                                }}
+                                onLogout={async () => {
+                                    const result = await logOutCurrentAccountSession(settings, clearSession)
+                                    if (!result.serverRevoked) Alert.alert('Signed out on this device', 'Server sign-out could not be confirmed. Your server session may still be active. Sign in again to review Sessions.')
+                                }}
+                            />
+                            {genericPressMounted && <View pointerEvents={genericPressOpen ? 'auto' : 'none'} style={StyleSheet.absoluteFill}>
+                                <AnimatedBlurView intensity={genericPressBlur.interpolate({ inputRange: [0, 1], outputRange: [0, 42] })} tint={settings.themeMode === 'light' ? 'light' : 'dark'} style={StyleSheet.absoluteFill} />
+                                <Animated.View pointerEvents='none' style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: genericPressDim.interpolate({ inputRange: [0, 1], outputRange: [0, settings.themeMode === 'light' ? 0.3 : 0.48] }) }]} />
+                                <Pressable accessibilityRole='button' accessibilityLabel='Dismiss quick input' onPress={dismissGenericPress} style={StyleSheet.absoluteFill} />
+                                <Animated.View pointerEvents='box-none' style={{ position: 'absolute', left: 18, right: 18, top: 0, bottom: 0, justifyContent: 'center', transform: [{ scale: genericPressScale }] }}>
+                                    <View style={{ minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, borderRadius: 20, borderWidth: 1, borderColor: activePalette.surfaceBorder, backgroundColor: activePalette.surface, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 14 }}>
+                                        <Sparkles size={18} color={activePalette.textMuted} />
+                                        <TextInput accessibilityLabel='Quick input' placeholder='Ask Hanasand GPT…' placeholderTextColor={activePalette.textSoft} value={genericPressDraft} onChangeText={setGenericPressDraft} returnKeyType='done' style={{ flex: 1, color: activePalette.text, fontSize: 16, paddingVertical: 14 }} />
+                                        <Mic size={18} color={activePalette.textMuted} />
+                                    </View>
+                                </Animated.View>
+                            </View>}
+                        </View>
+                    </GestureDetector>
                 </SettingsDrawerProvider>
             </AppThemeProvider>
         </AppRoot>

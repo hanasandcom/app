@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, Clock, FileText, Globe, KeyRound, LayoutDashboard, Settings } from 'lucide-react-native'
-import { View } from 'react-native'
+import { Clock, Globe, KeyRound, LayoutDashboard, Pause, Play, RotateCw, Settings } from 'lucide-react-native'
+import { Pressable, ScrollView, View } from 'react-native'
 import { GlassCard, InlineNotice, PillButton } from '../../components/ui'
 import { TerminalSurface } from '../terminal/TerminalSurface'
 import type { AppSettings } from '../../types'
@@ -17,24 +17,27 @@ import { useAppLanguage } from '../../lib/localization'
 import { formatVmTimestamp } from './format-time'
 import { VmResourcePills } from './ResourcePills'
 import { useAppTheme } from '../../theme/context'
-export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, onMetricsActiveChange, onBindMetricsLoadMore }: {
+export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, onMetricsActiveChange, onBindMetricsLoadMore, metricsShortcut }: {
     workspace: VmWorkspace; settings: AppSettings; services: VmServices; onOpenCheckout: (url: string) => void | Promise<void>
-    onMetricsActiveChange?: (active: boolean) => void; onBindMetricsLoadMore?: (loadMore: (() => void) | null) => void
+    onMetricsActiveChange?: (active: boolean) => void; onBindMetricsLoadMore?: (loadMore: (() => void) | null) => void; metricsShortcut: number
 }) {
     const language = useAppLanguage()
     const theme = useAppTheme()
     const editorMemory = useRef<VmEditorMemory>({}).current
-    const [tab, setTab] = useState<'overview' | 'details' | 'metrics' | 'services' | 'access' | 'setup'>('overview')
+    const [tab, setTab] = useState<'overview' | 'metrics' | 'services' | 'access' | 'setup'>('overview')
     const [serviceName, setServiceName] = useState(''), [port, setPort] = useState(''), [serviceType, setServiceType] = useState<'http' | 'tls' | 'minecraft-java'>('http')
     const [password, setPassword] = useState(''), [confirmation, setConfirmation] = useState('')
     const g = w.ops.generation, vm = w.snapshot.vm?.value, management = w.snapshot.management?.value
     const canManage = w.writable && management?.canManage === true && !vm?.deleted_at
     const canAdmin = w.writable && w.snapshot.platform?.value.canEdit === true
+    const running = /running|frozen/i.test(vm?.status || '')
+    const stopped = /stopped/i.test(vm?.status || '')
     useEffect(() => w.ops.onClearPrivate(() => setPassword('')), [w.ops])
     useEffect(() => {
         onMetricsActiveChange?.(tab === 'metrics')
         return () => onMetricsActiveChange?.(false)
     }, [tab, onMetricsActiveChange])
+    useEffect(() => { if (metricsShortcut > 0) setTab('metrics') }, [metricsShortcut])
     const edit = (run: () => void) => { if (w.writable && w.ops.edit(g)) run() }
     if (!vm) return <GlassCard><VmText>{w.ops.reading ? `Loading ${w.selected}…` : 'Selected VM details are unavailable. Refresh current access to view this machine.'}</VmText></GlassCard>
     const target = vm.name
@@ -47,23 +50,33 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, 
         <GlassCard>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                    <View accessibilityLabel={vm.status || 'Status unavailable'} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: /running|frozen/i.test(vm.status || '') ? '#72bd7d' : /stopped/i.test(vm.status || '') ? '#dc626b' : '#d5ad42' }} />
+                    <View accessibilityLabel={vm.status || 'Status unavailable'} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: running ? theme.success : stopped ? theme.danger : theme.warning }} />
                     <VmText strong>{target}</VmText>
                     <VmResourcePills cpu={vm.limits_cpu} memory={vm.limits_memory} />
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Clock size={14} color={theme.textMuted} /><VmText>{formatVmTimestamp(vm.status_checked_at, language, 'relative')}</VmText></View>
             </View>
             <VmText>{vm.organization_name || vm.organization_id || 'Personal'}</VmText>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {(running ? ['stop', 'restart'] as const : stopped ? ['start'] as const : [] as const).map(action => <Pressable key={action} accessibilityRole='button' accessibilityLabel={`${action === 'restart' ? 'Restart' : action === 'start' ? 'Start' : 'Stop'} ${target}`} disabled={!canManage || w.ops.writing} onPress={() => w.request(g, 'power', target, `${action === 'restart' ? 'Restart' : action === 'start' ? 'Start' : 'Stop'} ${target}?`, 'This sends one host power request. Review current state afterward; acceptance does not establish completion.', async (op, grant) => {
+                    const receipt = await services.power(settings, grant.vm!, grant.management!, action, op.signal)
+                    return `Power request returned HTTP ${receipt.status}. Refresh to observe host state.`
+                })} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: theme.backgroundRaised, opacity: !canManage || w.ops.writing ? 0.45 : 1 }}>
+                    {action === 'start' ? <Play size={18} color={theme.success} /> : action === 'stop' ? <Pause size={18} color={theme.danger} /> : <RotateCw size={18} color={theme.warning} />}
+                </Pressable>)}
+            </View>
             {vm.deleted_at && <InlineNotice message={`Scheduled for deletion ${vm.delete_after || '(date unavailable)'}. Restore retains the record; it may not recreate a missing guest. ${vm.deletion_error || ''}`} />}
             {vm.deletion_restore?.instanceMissing === true && <InlineNotice message='The restored record has no guest instance. Resume setup explicitly if eligible.' />}
-            <VmRow>{([
-                ['overview', 'Overview', <LayoutDashboard size={14} color={theme.textMuted} />],
-                ['details', 'Details', <FileText size={14} color={theme.textMuted} />],
-                ['metrics', 'Metrics', <Activity size={14} color={theme.textMuted} />],
-                ['services', 'Services', <Globe size={14} color={theme.textMuted} />],
-                ['access', 'Access', <KeyRound size={14} color={theme.textMuted} />],
-                ['setup', 'Management', <Settings size={14} color={theme.textMuted} />],
-            ] as const).map(([value, label, icon]) => <PillButton key={value} icon={icon} label={tab === value ? `✓ ${label}` : label} small disabled={w.ops.writing || w.ops.reading} onPress={() => { if (w.ops.context(g)) { setTab(value); w.publish() } }} />)}</VmRow>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: 'row', gap: 6 }}>
+                {([
+                    ['overview', 'Overview', <LayoutDashboard size={13} color={tab === 'overview' ? theme.text : theme.textMuted} />],
+                    ['services', 'Services', <Globe size={13} color={tab === 'services' ? theme.text : theme.textMuted} />],
+                    ['access', 'Access', <KeyRound size={13} color={tab === 'access' ? theme.text : theme.textMuted} />],
+                    ['setup', 'Management', <Settings size={13} color={tab === 'setup' ? theme.text : theme.textMuted} />],
+                ] as const).map(([value, label, icon]) => <Pressable key={value} accessibilityRole='tab' accessibilityState={{ selected: tab === value }} disabled={w.ops.writing || w.ops.reading} onPress={() => { if (w.ops.context(g)) { setTab(value); w.publish() } }} style={{ minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, borderRadius: 12, borderWidth: 1, borderColor: tab === value ? theme.surfaceBorder : theme.surfaceBorderSoft, backgroundColor: tab === value ? theme.surface : 'transparent', opacity: w.ops.writing || w.ops.reading ? 0.55 : 1 }}>
+                    {icon}<VmText strong={tab === value}>{label}</VmText>
+                </Pressable>)}
+            </ScrollView>
         </GlassCard>
         <View key={`detail-controls:${g}:${target}`} style={{ gap: 12 }}>
             {tab === 'overview' && <GlassCard>
@@ -72,10 +85,6 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, 
                 <VmValue label='CPU limit' value={vm.limits_cpu} /><VmValue label='Memory limit' value={vm.limits_memory} />
                 <VmValue label='IPv4' value={vm.device_eth0_ipv4_address} /><VmValue label='Image' value={vm.config_image_description} />
                 <VmValue label='Last checked' value={vm.last_checked} />
-                <VmRow>{(['start', 'stop', 'restart'] as const).map(action => <PillButton key={action} label={action === 'restart' ? 'Refresh' : action === 'start' ? 'Start' : 'Stop'} disabled={!canManage} onPress={() => w.request(g, 'power', target, `${action} ${target}?`, 'This sends one host power request. Review current state afterward; acceptance does not establish completion.', async (op, grant) => {
-                    const receipt = await services.power(settings, grant.vm!, grant.management!, action, op.signal)
-                    return `Power request returned HTTP ${receipt.status}. Refresh to observe host state.`
-                })} />)}</VmRow>
                 <PillButton label='Open console' disabled={!canManage || !!w.channel} onPress={() => w.openConsole(g)} />
                 <VmText>Failover: {vm.failover_premium === true ? 'Included' : vm.failover_premium === false ? 'Not included' : 'Unavailable'} · Enabled: {vm.failover_enabled === null ? 'Unavailable' : vm.failover_enabled ? 'Yes' : 'No'}</VmText>
                 <PillButton label={vm.failover_enabled ? 'Disable failover' : 'Enable failover'} disabled={!canManage || vm.failover_enabled === null || !vm.failover_enabled && vm.failover_premium !== true} onPress={() => w.request(g, 'host_features', target, 'Change failover setting?', `Set failover ${vm.failover_enabled ? 'off' : 'on'} for ${target}.`, async (op, grant) => {
@@ -93,10 +102,11 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, 
                 })} />)}
                 {!w.snapshot.products && <VmText>{w.snapshot.productsPending ? 'Loading failover pricing…' : 'Product prices and checkout eligibility are unavailable.'}</VmText>}
             </GlassCard>}
-            {tab === 'details' && <GlassCard>
+            {tab === 'metrics' && <MetricsPanel metrics={w.snapshot.metrics} current={() => w.ops.idle(g)} onBindLoadMore={onBindMetricsLoadMore} language={language} />}
+            {tab === 'overview' && <GlassCard>
+                <VmText strong>Details</VmText>
                 <StoredDetailsPanel details={w.snapshot.details} current={() => w.ops.idle(g)} />
             </GlassCard>}
-            {tab === 'metrics' && <MetricsPanel metrics={w.snapshot.metrics} current={() => w.ops.idle(g)} onBindLoadMore={onBindMetricsLoadMore} language={language} />}
             {tab === 'services' && <GlassCard>
                 <VmText strong>Public services</VmText>
                 {!management ? <VmText>Services and management permission unavailable.</VmText> : management.services.length === 0 ? <VmText>No public services configured.</VmText> : management.services.map(service => <GlassCard key={service.id}>
