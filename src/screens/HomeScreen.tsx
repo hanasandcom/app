@@ -59,6 +59,7 @@ function newChatSuggestions(conversations: AiConversation[], activeId: string) {
 }
 
 const AnimatedSvgRect = Animated.createAnimatedComponent(Rect)
+const AnimatedSvgPath = Animated.createAnimatedComponent(Path)
 
 function ThinkingIndicator({ color }: { color: string }) {
     const position = useRef(new Animated.Value(0)).current
@@ -888,9 +889,16 @@ function HistoryAction({ label, icon, onPress, theme, danger = false }: { label:
 }
 
 function ChatOnboardingTip({ label, onPress }: { label: string; onPress: () => void }) {
+    const drawProgress = useRef(new Animated.Value(260)).current
+    useEffect(() => {
+        drawProgress.setValue(260)
+        const animation = Animated.timing(drawProgress, { toValue: 0, duration: 1500, easing: Easing.out(Easing.cubic), useNativeDriver: false })
+        animation.start()
+        return () => animation.stop()
+    }, [drawProgress])
     return <Pressable accessibilityRole='button' accessibilityLabel={`${label}. Tap to dismiss`} onPress={onPress} style={{ position: 'absolute', zIndex: 50, top: 43, right: -23, width: 128, alignItems: 'center' }}>
         <Svg width={116} height={92} viewBox='0 0 130 104' accessibilityElementsHidden>
-            <Path d='M8 100 C34 100 57 82 60 59 C62 45 45 42 44 29 C43 18 52 10 64 10 C78 10 86 21 81 34 C77 45 64 49 60 59 C68 52 78 44 89 33 C100 22 110 12 122 6 M108 8 L122 6 L119 21' fill='none' stroke='#FFFFFF' strokeWidth={2.7} strokeLinecap='round' strokeLinejoin='round' />
+            <AnimatedSvgPath d='M8 100 C34 100 57 82 60 59 C62 45 45 42 44 29 C43 18 52 10 64 10 C78 10 86 21 81 34 C77 45 64 49 60 59 C68 52 78 44 89 33 C100 22 110 12 122 6 M108 8 L122 6 L119 21' fill='none' stroke='#FFFFFF' strokeWidth={2.7} strokeLinecap='round' strokeLinejoin='round' strokeDasharray='260' strokeDashoffset={drawProgress} />
         </Svg>
         <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '700', textAlign: 'center', marginTop: -1 }}>{label}</Text>
     </Pressable>
