@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient'
 import { VoiceTextInput } from './VoiceTextInput'
 import { createContext, type ReactNode, type Ref, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View, type KeyboardTypeOptions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
+import { Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View, type KeyboardTypeOptions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import { Text } from './LocalizedText'
 import { AlertCircle, CheckCircle2, ChevronDown, Info, X } from 'lucide-react-native'
 import Svg, { Circle, Line, Path } from 'react-native-svg'
@@ -53,6 +53,7 @@ export function Screen({
     contentStyle,
     scrollViewRef,
     onScroll,
+    onViewportLayout,
     refreshing = false,
     onRefresh,
     appearance = 'quiet',
@@ -69,6 +70,7 @@ export function Screen({
     contentStyle?: object
     scrollViewRef?: Ref<ScrollView>
     onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void
+    onViewportLayout?: (event: LayoutChangeEvent) => void
     refreshing?: boolean
     onRefresh?: () => void
     appearance?: 'ambient' | 'quiet'
@@ -88,6 +90,7 @@ export function Screen({
     const body = scroll
         ? <ScrollView
             ref={scrollViewRef}
+            onLayout={onViewportLayout}
             onScroll={event => {
                 if (userScrollActive.current) settingsDrawer?.onContentScroll?.(event.nativeEvent.contentOffset.y)
                 onScroll?.(event)
@@ -183,6 +186,7 @@ export function SectionTitle({ eyebrow, title, body }: { eyebrow?: string; title
 export function PillButton({
     label,
     onPress,
+    icon,
     tone = 'default',
     small = false,
     disabled = false,
@@ -190,6 +194,7 @@ export function PillButton({
 }: {
     label: string
     onPress: () => void
+    icon?: ReactNode
     tone?: 'default' | 'accent' | 'danger'
     small?: boolean
     disabled?: boolean
@@ -213,7 +218,8 @@ export function PillButton({
                 pressed && !disabled && { opacity: 0.84, transform: [{ scale: 0.98 }] },
             ]}
         >
-            <Text numberOfLines={singleLine ? 1 : undefined} style={[styles.buttonLabel, tone === 'accent' && { color: theme.accent }, tone === 'danger' && { color: theme.danger }]}>{label}</Text>
+            {icon ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}><View>{icon}</View><Text numberOfLines={singleLine ? 1 : undefined} style={[styles.buttonLabel, tone === 'accent' && { color: theme.accent }, tone === 'danger' && { color: theme.danger }]}>{label}</Text></View>
+                : <Text numberOfLines={singleLine ? 1 : undefined} style={[styles.buttonLabel, tone === 'accent' && { color: theme.accent }, tone === 'danger' && { color: theme.danger }]}>{label}</Text>}
         </Pressable>
     )
 }

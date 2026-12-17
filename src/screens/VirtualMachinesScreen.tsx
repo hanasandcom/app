@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ArrowLeft, CheckCircle2, Circle, Cpu, MemoryStick, MoreHorizontal, Pause, Play, Plus, RotateCw, Search, Terminal, Trash2, RotateCcw, UserRound, X } from 'lucide-react-native'
+import { ArrowLeft, CheckCircle2, Circle, MoreHorizontal, Pause, Play, Plus, RotateCw, Search, Terminal, Trash2, RotateCcw, UserRound, X } from 'lucide-react-native'
 import { ActivityIndicator, Animated, Modal, Pressable, ScrollView, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
@@ -14,12 +14,13 @@ import { DetailPanel } from '../features/virtual-machines/DetailPanel'
 import { defaultVmFilter, filterVms } from '../features/virtual-machines/inventory'
 import { VmField } from '../features/virtual-machines/Field'
 import { VmRow, VmText } from '../features/virtual-machines/ui'
+import { VmResourcePills } from '../features/virtual-machines/ResourcePills'
 import { InfrastructureHosts } from './InfrastructureHosts'
 import { TerminalSurface } from '../features/terminal/TerminalSurface'
 export type VirtualMachinesScreenProps = { settings: AppSettings; onOpenCheckout: (url: string) => void | Promise<void>; services?: VmServices }
 type PowerAction = 'start' | 'stop' | 'restart'
 type PowerProgress = { target: string; action: PowerAction; lines: string[] }
-type PowerConfirmation = { targets: string[]; action: PowerAction }
+type PowerConfirmation = { targets: string[]; action: PowerAction; bulk?: boolean }
 type VmToastState = { id: number; message: string }
 function deletionCountdown(deleteAfter: string | null, now: number) {
     const date = deleteAfter ? new Date(deleteAfter) : null
@@ -38,27 +39,6 @@ function deletionCountdown(deleteAfter: string | null, now: number) {
     const year = date.getFullYear() === new Date(now).getFullYear() ? '' : `.${String(date.getFullYear()).slice(-2)}`
     return `Will be deleted ${day}.${month}${year}`
 }
-function resourceTierColor(amount: number, resource: 'cpu' | 'memory') {
-    const tiers = resource === 'cpu'
-        ? ['#42ae62', '#4594e8', '#c5a927', '#dc7d2c', '#cf4b54', '#975acb']
-        : ['#78d28e', '#77b8f3', '#ead66b', '#f3ae6c', '#e88389', '#bf98e9']
-    if (amount <= 3) return tiers[0]
-    if (amount <= 7) return tiers[1]
-    if (amount <= 15) return tiers[2]
-    if (amount <= 32) return tiers[3]
-    if (amount <= 63) return tiers[4]
-    return tiers[5]
-}
-function memoryGiB(value: string | null | undefined) {
-    const amount = Number.parseFloat(value || '')
-    if (!Number.isFinite(amount)) return 0
-    const unit = (value || '').replace(/[\d.\s]/g, '').toLowerCase()
-    if (unit.startsWith('t')) return amount * 1024
-    if (unit.startsWith('m')) return amount / 1024
-    if (unit.startsWith('k')) return amount / (1024 * 1024)
-    if (unit.startsWith('b') && !unit.startsWith('g')) return amount / (1024 ** 3)
-    return amount
-}
 export function VirtualMachinesScreen(props: VirtualMachinesScreenProps) { return <VmWorkspaceScreen key={vmScope(props.settings)} {...props} /> }
 function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: VirtualMachinesScreenProps) {
     const theme = useAppTheme()
@@ -66,6 +46,10 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     const w = useVmWorkspace(settings, services)
     const scrollViewRef = useRef<ScrollView>(null)
     const workspaceRef = useRef(w); workspaceRef.current = w
+    const metricsLoadMoreRef = useRef<(() => void) | null>(null)
+    const metricsActiveRef = useRef(false)
+    const bindMetricsLoadMore = useCallback((loadMore: (() => void) | null) => { metricsLoadMoreRef.current = loadMore }, [])
+    const setMetricsActive = useCallback((active: boolean) => { metricsActiveRef.current = active }, [])
     const [mode, setMode] = useState<'inventory' | 'create' | 'details'>('inventory'), [filter, setFilter] = useState(defaultVmFilter), [limit, setLimit] = useState(30), [showMoreFilters, setShowMoreFilters] = useState(false), [searchOpen, setSearchOpen] = useState(false), [globalSearch, setGlobalSearch] = useState(''), [consoleTarget, setConsoleTarget] = useState('')
     const [showDeleted, setShowDeleted] = useState(false)
     const [pullRefreshing, setPullRefreshing] = useState(false)
@@ -79,20 +63,60 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     const [actionError, setActionError] = useState('')
     const [toast, setToast] = useState<VmToastState | null>(null)
     const [deletionClock, setDeletionClock] = useState(() => Date.now())
+    const [deletionBadgeExpanded, setDeletionBadgeExpanded] = useState(true)
     const deletedSurface = theme.isLight ? '#f3e0e0' : 'rgba(150,55,60,0.22)'
     const deletedBorder = theme.isLight ? '#d8aaaa' : 'rgba(210,100,105,0.42)'
     const toastSequence = useRef(0)
     const toastDelay = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    const deletionBadgeY = useRef<number | null>(null)
+    const deletionBadgeViewport = useRef({ y: 0, height: 0 })
+    const deletionBadgeSeen = useRef(false)
+    const deletionBadgeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    const showDeletedRef = useRef(showDeleted); showDeletedRef.current = showDeleted
+    const deletionBadgeProgress = useRef(new Animated.Value(1)).current
     const g = w.ops.generation, rows = w.snapshot.inventory?.value
     const hasScheduledDeletion = !!rows?.some(vm => !!(vm.deleted_at || vm.delete_after))
+    const deletedCount = rows?.filter(vm => !!(vm.deleted_at || vm.delete_after)).length || 0
+    const deletionLabel = `${deletedCount} scheduled for deletion`
+    const deletionLabelWidth = Math.max(104, deletionLabel.length * 6.6)
+    const deletionBadgeWidth = deletionBadgeProgress.interpolate({ inputRange: [0, 1], outputRange: [38, deletionLabelWidth + 44] })
+    const deletionLabelOpacity = deletionBadgeProgress
+    const deletionLabelAnimatedWidth = deletionBadgeProgress.interpolate({ inputRange: [0, 1], outputRange: [0, deletionLabelWidth] })
+    const updateDeletionBadgeVisibility = () => {
+        const y = deletionBadgeY.current
+        const { y: scrollY, height } = deletionBadgeViewport.current
+        if (y === null || height <= 0 || deletionBadgeSeen.current) return
+        if (y + 38 < scrollY || y > scrollY + height) return
+        deletionBadgeSeen.current = true
+        clearTimeout(deletionBadgeTimer.current)
+        deletionBadgeTimer.current = setTimeout(() => {
+            if (!showDeletedRef.current) setDeletionBadgeExpanded(false)
+        }, 3000)
+    }
     useEffect(() => {
         if (!hasScheduledDeletion) return
         const timer = setInterval(() => setDeletionClock(Date.now()), 1000)
         return () => clearInterval(timer)
     }, [hasScheduledDeletion])
+    useEffect(() => {
+        Animated.timing(deletionBadgeProgress, { toValue: deletionBadgeExpanded ? 1 : 0, duration: 240, useNativeDriver: false }).start()
+    }, [deletionBadgeExpanded, deletionBadgeProgress])
+    useEffect(() => () => clearTimeout(deletionBadgeTimer.current), [])
+    useEffect(() => {
+        if (mode !== 'details' || !w.selected || !w.visible) return
+        const controller = new AbortController()
+        const checkStatus = async () => {
+            try {
+                const latest = await services.loadVm(settings, w.selected, controller.signal)
+                if (!controller.signal.aborted) workspaceRef.current.updateVmStatus(w.selected, latest.value.status || 'Status unavailable', latest.value.status_checked_at)
+            } catch { /* Keep the cached status visible if a quiet background check fails. */ }
+        }
+        void checkStatus()
+        const timer = setInterval(() => void checkStatus(), 5000)
+        return () => { clearInterval(timer); controller.abort() }
+    }, [mode, w.selected, w.visible, services, settings])
     const needle = globalSearch.trim().toLocaleLowerCase()
     const filtered = rows ? filterVms(rows, { ...filter, lifecycle: showDeleted ? 'all' : 'active' }).filter(vm => !needle || Object.values(vm).some(value => String(value || '').toLocaleLowerCase().includes(needle))).sort((a, b) => Number(!!(b.deleted_at || b.delete_after)) - Number(!!(a.deleted_at || a.delete_after)) || a.name.localeCompare(b.name)) : []
-    const deletedCount = rows?.filter(vm => !!(vm.deleted_at || vm.delete_after)).length || 0
     const selectedRows = (rows || []).filter(vm => selectedVms.includes(vm.name) && !(vm.deleted_at || vm.delete_after))
     const startTargets = selectedRows.filter(vm => vm.status?.toLowerCase() === 'stopped').map(vm => vm.name)
     const stopTargets = selectedRows.filter(vm => vm.status?.toLowerCase() === 'running').map(vm => vm.name)
@@ -112,8 +136,25 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     useEffect(() => () => clearTimeout(toastDelay.current), [])
     const requestPower = (target: string, action: PowerAction) => setPowerConfirmation({ targets: [target], action })
     const requestBulkPower = (targets: string[], action: PowerAction) => {
-        if (targets.length) setPowerConfirmation({ targets, action })
+        if (targets.length) setPowerConfirmation({ targets, action, bulk: true })
     }
+    const runBulkPower = useCallback((targets: string[], action: 'stop' | 'restart') => {
+        const workspace = workspaceRef.current
+        if (!workspace.writable || workspace.snapshot.platform?.value.canEdit !== true || !targets.length) return
+        setActionError('')
+        workspace.request(workspace.ops.generation, 'stop_all', 'selected-batch', '', '', async (op, grant) => {
+            const receipt = await services.batchPower(settings, targets, grant.platform!, action, op.signal)
+            const checkedAt = new Date().toISOString()
+            for (const result of receipt.results) {
+                if (result.ok) workspaceRef.current.updateVmStatus(result.name, action === 'stop' ? 'stopped' : 'running', checkedAt)
+            }
+            if (receipt.failed) {
+                const failures = receipt.results.filter(result => !result.ok).map(result => `VM ${result.name}: ${result.message}`).join(' ')
+                return `${receipt.succeeded} ${action === 'stop' ? 'stopped' : 'restarted'}; ${receipt.failed} failed. ${failures}`
+            }
+            return `${receipt.succeeded} VMs ${action === 'stop' ? 'stopped' : 'restarted'}.`
+        }, false, false)
+    }, [services, settings])
     const runPowerAction = useCallback((target: string, action: PowerAction) => {
         const workspace = workspaceRef.current
         if (!workspace.writable || workspace.snapshot.platform?.value.canEdit !== true) {
@@ -132,9 +173,10 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     }, [services, settings, showToastAfterDelay])
     const confirmPower = () => {
         if (!powerConfirmation) return
-        const { targets, action } = powerConfirmation
+        const { targets, action, bulk } = powerConfirmation
         setPowerConfirmation(null)
-        if (targets.length > 1) setBulkQueue({ targets, action })
+        if (bulk && action !== 'start') runBulkPower(targets, action)
+        else if (targets.length > 1) setBulkQueue({ targets, action })
         else if (targets[0]) runPowerAction(targets[0], action)
     }
     useEffect(() => {
@@ -270,11 +312,18 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     const createVm = () => { if (w.ops.context(g)) { setMode('create'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() } }
     const backToInventory = () => { if (w.ops.context(g)) { setMode('inventory'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }); w.publish() } }
     return <>
-    <Screen scrollViewRef={scrollViewRef} overlay={toast ? <VmToast key={toast.id} toast={toast} onDone={dismissToast} /> : undefined} onScroll={event => {
+    <Screen scrollViewRef={scrollViewRef} overlay={toast ? <VmToast key={toast.id} toast={toast} onDone={dismissToast} /> : undefined} onViewportLayout={event => {
+        deletionBadgeViewport.current.height = event.nativeEvent.layout.height
+        updateDeletionBadgeVisibility()
+    }} onScroll={event => {
         const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
+        deletionBadgeViewport.current.y = contentOffset.y
+        deletionBadgeViewport.current.height = layoutMeasurement.height
+        updateDeletionBadgeVisibility()
         if (mode === 'inventory' && contentOffset.y + layoutMeasurement.height >= contentSize.height - 240 && limit < filtered.length) {
             input(() => setLimit(current => Math.min(filtered.length, current + 30)))
         }
+        if (mode === 'details' && metricsActiveRef.current && contentOffset.y + layoutMeasurement.height >= contentSize.height - 220) metricsLoadMoreRef.current?.()
     }} title='Virtual machines' left={mode === 'details' ? <Pressable accessibilityRole='button' accessibilityLabel='Back to inventory' onPress={backToInventory} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><ArrowLeft size={18} color={theme.text} /></Pressable> : undefined} right={<View style={{ flexDirection: 'row', gap: 4 }}><Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close infrastructure search and filters' : 'Search infrastructure'} accessibilityState={{ expanded: searchOpen }} onPress={() => { setSearchOpen(value => !value); if (searchOpen) { setGlobalSearch(''); setShowMoreFilters(false) } }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search size={18} color={theme.text} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Create VM' accessibilityState={{ disabled: !w.writable }} disabled={!w.writable} onPress={createVm} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface, opacity: w.writable ? 1 : 0.5 }}><Plus size={18} color={theme.text} /></Pressable></View>} refreshing={pullRefreshing} onRefresh={() => {
         if (w.ops.writing || pullRefreshing) return
         setPullRefreshing(true)
@@ -307,25 +356,26 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                 <PillButton label='Acknowledge reviewed current state' disabled={!w.ops.canAcknowledge} onPress={() => { const token = w.ops.unknown?.token; if (token && w.ops.acknowledge(g, token)) w.publish() }} />
             </GlassCard>}
             {mode === 'inventory' && <InfrastructureHosts settings={settings} search={globalSearch} status={filter.status} />}
-            {mode === 'details' && !!w.selected && <DetailPanel key={w.selected} workspace={w} settings={settings} services={services} onOpenCheckout={onOpenCheckout} />}
+            {mode === 'details' && !!w.selected && <DetailPanel key={w.selected} workspace={w} settings={settings} services={services} onOpenCheckout={onOpenCheckout} onMetricsActiveChange={setMetricsActive} onBindMetricsLoadMore={bindMetricsLoadMore} />}
             {mode === 'inventory' && <>
-                <View style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View onLayout={event => { deletionBadgeY.current = event.nativeEvent.layout.y; updateDeletionBadgeVisibility() }} style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
                         <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>VMs</Text>
-                        {selectionMode && <Text style={{ color: theme.textMuted, fontSize: 13 }}>{selectedVms.length} selected</Text>}
+                        {selectionMode && <><Text style={{ color: theme.textMuted, fontSize: 13 }}>{selectedVms.length} selected</Text><Pressable accessibilityRole='button' accessibilityLabel='Exit selection mode' onPress={() => { setSelectionMode(false); setSelectedVms([]) }} style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}><X size={16} color={theme.textMuted} /></Pressable></>}
                     </View>
                     <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                        {deletedCount > 0 && <Pressable accessibilityRole='button' accessibilityLabel={showDeleted ? 'Hide VMs scheduled for deletion' : 'Show VMs scheduled for deletion'} accessibilityState={{ selected: showDeleted }} onPress={() => { setShowDeleted(value => !value); setLimit(30) }} style={{ minHeight: 38, paddingHorizontal: 12, borderRadius: 14, backgroundColor: deletedSurface, borderWidth: 1, borderColor: deletedBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 }}>
-                            <Text style={{ color: theme.danger, fontSize: 13, fontWeight: '600' }}>{deletedCount} scheduled for deletion</Text><Trash2 size={16} color={theme.danger} />
-                        </Pressable>}
+                        {deletedCount > 0 && <Animated.View style={{ width: deletionBadgeWidth, height: 38, overflow: 'hidden', borderRadius: 14, backgroundColor: deletedSurface, borderWidth: 1, borderColor: deletedBorder }}>
+                            <Pressable accessibilityRole='button' accessibilityLabel={showDeleted ? `Hide ${deletionLabel}` : `Show ${deletionLabel}`} accessibilityState={{ selected: showDeleted, expanded: deletionBadgeExpanded }} onPress={() => { const next = !showDeleted; setShowDeleted(next); setDeletionBadgeExpanded(next); setLimit(30) }} style={{ width: '100%', height: '100%', paddingHorizontal: deletionBadgeProgress.interpolate({ inputRange: [0, 1], outputRange: [0, 10] }) as unknown as number, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 }}>
+                                <Animated.Text numberOfLines={1} style={{ width: deletionLabelAnimatedWidth, opacity: deletionLabelOpacity, overflow: 'hidden', color: theme.danger, fontSize: 13, fontWeight: '600' }}>{deletionLabel}</Animated.Text><Trash2 size={16} color={theme.danger} />
+                            </Pressable>
+                        </Animated.View>}
                         <DropdownMenu title='Actions' label='' icon={<MoreHorizontal size={20} color={theme.text} />} iconOnly items={[
-                            { label: selectionMode ? 'Done selecting' : 'Select', selected: selectionMode, onPress: () => { setSelectionMode(value => !value); setSelectedVms([]) } },
+                            ...(!selectionMode ? [{ label: 'Select', onPress: () => { setSelectionMode(true); setSelectedVms([]) } }] : []),
                             ...(selectionMode ? [
                                 { label: 'Select all filtered VMs', onPress: () => setSelectedVms(filtered.filter(vm => !(vm.deleted_at || vm.delete_after)).map(vm => vm.name)) },
                                 { label: 'Start selected', disabled: !w.writable || !startTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(startTargets, 'start') },
                                 { label: 'Stop selected', destructive: true, disabled: !w.writable || !stopTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(stopTargets, 'stop') },
                                 { label: 'Restart selected', disabled: !w.writable || !restartTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(restartTargets, 'restart') },
-                                { label: 'Clear selection', disabled: !selectedVms.length, onPress: () => setSelectedVms([]) },
                             ] : []),
                             { label: 'Stop all', destructive: true, disabled: !w.writable || w.snapshot.platform?.value.canEdit !== true, onPress: stopAll },
                         ]} />
@@ -339,8 +389,6 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                         const running = status === 'running'
                         const transitioning = /starting|stopping|restarting|deleting|transition|pending/.test(status || '')
                         const statusColor = running ? theme.success : stopped ? theme.danger : transitioning ? theme.warning : theme.textSoft
-                        const cpuColor = resourceTierColor(Number.parseFloat(vm.limits_cpu || ''), 'cpu')
-                        const memoryColor = resourceTierColor(memoryGiB(vm.limits_memory), 'memory')
                         const scheduledForDeletion = !!(vm.deleted_at || vm.delete_after)
                         const canSelect = !scheduledForDeletion
                         const isSelected = selectedVms.includes(vm.name)
@@ -363,8 +411,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                                 }} style={({ pressed }) => ({ flex: 1, gap: 3, opacity: !w.visible || w.ops.writing || !w.snapshot.reads.inventory ? 0.55 : pressed ? 0.76 : 1 })}>
                                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
                                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><View accessibilityLabel={vm.status || 'Status unavailable'} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusColor }} /><VmText strong>{vm.name}</VmText></View>
-                                        <View accessibilityLabel={`${vm.limits_cpu || 'Unknown'} CPU`} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8, backgroundColor: `${cpuColor}20`, borderWidth: 1, borderColor: `${cpuColor}55` }}><Cpu size={12} color={cpuColor} /><Text style={{ color: cpuColor, fontSize: 11 }}>{vm.limits_cpu || '?'}</Text></View>
-                                        <View accessibilityLabel={`${vm.limits_memory || 'Unknown'} memory`} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8, backgroundColor: `${memoryColor}20`, borderWidth: 1, borderColor: `${memoryColor}55` }}><MemoryStick size={12} color={memoryColor} /><Text style={{ color: memoryColor, fontSize: 11 }}>{vm.limits_memory || '—'}</Text></View>
+                                        <VmResourcePills cpu={vm.limits_cpu} memory={vm.limits_memory} />
                                     </View>
                                     {scheduledForDeletion && <VmText>{deletionCountdown(vm.delete_after, deletionClock)}</VmText>}
                                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><VmText>{vm.organization_name || vm.organization_id || 'Personal'} |</VmText><UserRound size={13} color={theme.textMuted} /><VmText>{vm.owner}</VmText></View>

@@ -76,6 +76,23 @@ export async function power(s: AppSettings, vm: Scoped<Vm>, permission: Scoped<V
     // The host returns arbitrary JSON. HTTP acceptance is not a fabricated success/completion envelope.
     return { status: r.status, payload: r.value as Json }
 }
+export async function batchPower(s: AppSettings, targets: string[], access: Scoped<PlatformAccess>, action: 'stop' | 'restart', signal: AbortSignal, options?: VmRequestOptions) {
+    requireOwn(s)
+    platform(s, access)
+    if (!['stop', 'restart'].includes(action) || !Array.isArray(targets) || targets.length < 1 || targets.length > 25) throw new VmError('Select between 1 and 25 virtual machines.')
+    const vms = [...new Set(targets.map(name))]
+    if (vms.length !== targets.length) throw new VmError('The VM selection contains duplicate machines.')
+    const r = await vmRequest(s, 'vms/actions', 'POST', signal, options, { action, vms }, true, 150000)
+    const body = object(r.value), results = list(body.results, 25).map(value => {
+        const row = object(value)
+        if (typeof row.ok !== 'boolean' || typeof row.status !== 'number' || !Number.isInteger(row.status)) throw new VmError('The batch VM action response is incomplete.', r.status, true)
+        return { name: name(row.name), ok: row.ok, status: row.status, message: string(row.message, 2000) }
+    })
+    if (results.length !== vms.length || new Set(results.map(result => result.name.toLowerCase())).size !== vms.length || vms.some(target => !results.some(result => result.name.toLowerCase() === target.toLowerCase()))) {
+        throw new VmError('The batch VM action response did not match the selected machines.', r.status, true)
+    }
+    return { action, results, succeeded: results.filter(result => result.ok).length, failed: results.filter(result => !result.ok).length }
+}
 export async function assignOrganization(s: AppSettings, vm: Scoped<Vm>, organizationId: string, signal: AbortSignal, options?: VmRequestOptions) {
     const value = active(s, vm)
     if (value.can_assign_organization !== true || value.organization_id) throw new VmError('This VM is not eligible for organization assignment.')

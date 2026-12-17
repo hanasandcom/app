@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Activity, Clock, FileText, Globe, KeyRound, LayoutDashboard, Settings } from 'lucide-react-native'
 import { View } from 'react-native'
 import { GlassCard, InlineNotice, PillButton } from '../../components/ui'
 import { TerminalSurface } from '../terminal/TerminalSurface'
@@ -12,9 +13,16 @@ import { VmField } from './Field'
 import { VmRow, VmText, VmValue } from './ui'
 import { MetricsPanel } from './MetricsPanel'
 import { CreatePanel } from './CreatePanel'
-export function DetailPanel({ workspace: w, settings, services, onOpenCheckout }: {
+import { useAppLanguage } from '../../lib/localization'
+import { formatVmTimestamp } from './format-time'
+import { VmResourcePills } from './ResourcePills'
+import { useAppTheme } from '../../theme/context'
+export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, onMetricsActiveChange, onBindMetricsLoadMore }: {
     workspace: VmWorkspace; settings: AppSettings; services: VmServices; onOpenCheckout: (url: string) => void | Promise<void>
+    onMetricsActiveChange?: (active: boolean) => void; onBindMetricsLoadMore?: (loadMore: (() => void) | null) => void
 }) {
+    const language = useAppLanguage()
+    const theme = useAppTheme()
     const editorMemory = useRef<VmEditorMemory>({}).current
     const [tab, setTab] = useState<'overview' | 'details' | 'metrics' | 'services' | 'access' | 'setup'>('overview')
     const [serviceName, setServiceName] = useState(''), [port, setPort] = useState(''), [serviceType, setServiceType] = useState<'http' | 'tls' | 'minecraft-java'>('http')
@@ -23,6 +31,10 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout }
     const canManage = w.writable && management?.canManage === true && !vm?.deleted_at
     const canAdmin = w.writable && w.snapshot.platform?.value.canEdit === true
     useEffect(() => w.ops.onClearPrivate(() => setPassword('')), [w.ops])
+    useEffect(() => {
+        onMetricsActiveChange?.(tab === 'metrics')
+        return () => onMetricsActiveChange?.(false)
+    }, [tab, onMetricsActiveChange])
     const edit = (run: () => void) => { if (w.writable && w.ops.edit(g)) run() }
     if (!vm) return <GlassCard><VmText>{w.ops.reading ? `Loading ${w.selected}…` : 'Selected VM details are unavailable. Refresh current access to view this machine.'}</VmText></GlassCard>
     const target = vm.name
@@ -33,13 +45,25 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout }
             <PillButton label='Close console' onPress={w.dismissPrivate} />
         </GlassCard>}
         <GlassCard>
-            <VmText strong>{target}</VmText>
-            <VmText>{vm.status || 'Status unavailable'} · {vm.organization_name || vm.organization_id || 'Personal'}</VmText>
-            <VmValue label='Status checked' value={vm.status_checked_at} />
-            {vm.status_reason && <VmText>{vm.status_reason}</VmText>}
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                    <View accessibilityLabel={vm.status || 'Status unavailable'} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: /running|frozen/i.test(vm.status || '') ? '#72bd7d' : /stopped/i.test(vm.status || '') ? '#dc626b' : '#d5ad42' }} />
+                    <VmText strong>{target}</VmText>
+                    <VmResourcePills cpu={vm.limits_cpu} memory={vm.limits_memory} />
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Clock size={14} color={theme.textMuted} /><VmText>{formatVmTimestamp(vm.status_checked_at, language, 'relative')}</VmText></View>
+            </View>
+            <VmText>{vm.organization_name || vm.organization_id || 'Personal'}</VmText>
             {vm.deleted_at && <InlineNotice message={`Scheduled for deletion ${vm.delete_after || '(date unavailable)'}. Restore retains the record; it may not recreate a missing guest. ${vm.deletion_error || ''}`} />}
             {vm.deletion_restore?.instanceMissing === true && <InlineNotice message='The restored record has no guest instance. Resume setup explicitly if eligible.' />}
-            <VmRow>{(['overview', 'details', 'metrics', 'services', 'access', 'setup'] as const).map(value => <PillButton key={value} label={`${tab === value ? '✓ ' : ''}${value}`} small disabled={w.ops.writing || w.ops.reading} onPress={() => { if (w.ops.context(g)) { setTab(value); w.publish() } }} />)}</VmRow>
+            <VmRow>{([
+                ['overview', 'Overview', <LayoutDashboard size={14} color={theme.textMuted} />],
+                ['details', 'Details', <FileText size={14} color={theme.textMuted} />],
+                ['metrics', 'Metrics', <Activity size={14} color={theme.textMuted} />],
+                ['services', 'Services', <Globe size={14} color={theme.textMuted} />],
+                ['access', 'Access', <KeyRound size={14} color={theme.textMuted} />],
+                ['setup', 'Management', <Settings size={14} color={theme.textMuted} />],
+            ] as const).map(([value, label, icon]) => <PillButton key={value} icon={icon} label={tab === value ? `✓ ${label}` : label} small disabled={w.ops.writing || w.ops.reading} onPress={() => { if (w.ops.context(g)) { setTab(value); w.publish() } }} />)}</VmRow>
         </GlassCard>
         <View key={`detail-controls:${g}:${target}`} style={{ gap: 12 }}>
             {tab === 'overview' && <GlassCard>
@@ -71,11 +95,8 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout }
             </GlassCard>}
             {tab === 'details' && <GlassCard>
                 <StoredDetailsPanel details={w.snapshot.details} current={() => w.ops.idle(g)} />
-                <PillButton label='Review collecting current host details' disabled={!w.writable || !!vm.deleted_at} onPress={() => w.request(g, 'collect', target, 'Collect and save host details?', 'This explicitly contacts the host and persists fresh hardware, image and network details.', async (op, grant) => {
-                    await services.collectDetails(settings, grant.vm!, op.signal); return 'Host detail collection receipt received. Refresh stored details.'
-                })} />
             </GlassCard>}
-            {tab === 'metrics' && <MetricsPanel metrics={w.snapshot.metrics} current={() => w.ops.idle(g)} />}
+            {tab === 'metrics' && <MetricsPanel metrics={w.snapshot.metrics} current={() => w.ops.idle(g)} onBindLoadMore={onBindMetricsLoadMore} language={language} />}
             {tab === 'services' && <GlassCard>
                 <VmText strong>Public services</VmText>
                 {!management ? <VmText>Services and management permission unavailable.</VmText> : management.services.length === 0 ? <VmText>No public services configured.</VmText> : management.services.map(service => <GlassCard key={service.id}>
@@ -118,14 +139,14 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout }
             </GlassCard>}
             {tab === 'setup' && <>
                 <GlassCard>
-                    <VmText strong>Retention and deletion</VmText>
-                    <VmText>Deleting quarantines the VM and retains it for 30 days. Restoration may leave a missing guest instance; inspect the returned record.</VmText>
+                    <VmText strong>Delete VM {target}</VmText>
+                    <VmText>The VM will be scheduled for deletion, and removed in 30 days. It can be restored from the website, desktop or app.</VmText>
                     {vm.deleted_at ? <PillButton label='Review restoration' disabled={!canAdmin} onPress={() => w.request(g, 'restore', target, 'Restore VM record?', `Restore ${target} within its retention period. This does not guarantee the guest exists or is running.`, async (op, grant) => {
                         const receipt = await services.changeDeletion(settings, grant.vm!, grant.platform!, 'restore', undefined, op.signal)
                         return `${receipt.message}${receipt.vm.deletion_restore?.instanceMissing ? ' Guest instance is missing; separate setup is required.' : ''}`
                     })} /> : <>
-                        <VmField label={`Type ${target} to schedule deletion`} value={confirmation} enabled={canAdmin} onChange={value => edit(() => setConfirmation(value))} />
-                        <PillButton label='Review scheduled deletion' disabled={!canAdmin || confirmation !== target} tone='danger' onPress={() => w.request(g, 'delete', target, 'Schedule VM deletion?', `${target} will be stopped and quarantined, then deleted after retention.`, async (op, grant) => {
+                        <VmField label={`Type ${target} to delete.`} value={confirmation} enabled={canAdmin} onChange={value => edit(() => setConfirmation(value))} />
+                        <PillButton label='Delete' disabled={!canAdmin || confirmation !== target} tone='danger' onPress={() => w.request(g, 'delete', target, 'Schedule VM deletion?', `${target} will be stopped and quarantined, then deleted after retention.`, async (op, grant) => {
                             const receipt = await services.changeDeletion(settings, grant.vm!, grant.platform!, 'delete', confirmation, op.signal); return receipt.message
                         })} />
                     </>}
