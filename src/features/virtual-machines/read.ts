@@ -77,7 +77,7 @@ export async function readVmWorkspace(settings: AppSettings, read: VmRead, servi
         }
         publish()
     }
-    const hasTarget = !!read.target && read.kind !== 'stop_all' && read.kind !== 'setup_plan'
+    const hasTarget = !!read.target && read.kind !== 'stop_all' && read.kind !== 'batch_power' && read.kind !== 'setup_plan'
     const reuseWorkspace = hasTarget && canReuseWorkspaceReads(settings, previous, read.target)
     if (reuseWorkspace && previous) {
         result.inventory = previous.inventory

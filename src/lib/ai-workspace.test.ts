@@ -11,6 +11,7 @@ const settings = { siteBaseUrl: 'https://example.test', apiBaseUrl: 'https://api
 const item = (id: string, createdAt: string, state: 'queued' | 'running' | 'done' | 'error' = 'queued', conversationId = 'conversation-1') => ({ id, createdAt, status: state, conversationId, threadId: `chatgpt-${conversationId}`, prompt: `Prompt ${id}`, priority: 'next' as const, result: state === 'done' ? `Result ${id}` : undefined })
 let socketMode = 'complete'
 class FakeSocket {
+    onopen: (() => void) | null = null
     onclose: (() => void) | null = null
     onerror: (() => void) | null = null
     onmessage: ((event: { data: string }) => void) | null = null
@@ -21,11 +22,18 @@ class FakeSocket {
         queueMicrotask(() => {
             if (socketMode === 'hold') return
             if (socketMode === 'unavailable') this.onerror?.()
-            else this.onmessage?.({ data: JSON.stringify({ type: 'snapshot', clients: [{ name: 'Model' }] }) })
+            else {
+                this.onopen?.()
+                this.onmessage?.({ data: JSON.stringify({ type: 'snapshot', clients: [{ name: 'Model' }] }) })
+            }
         })
     }
     send(raw: string) {
         const request = JSON.parse(raw)
+        if (request.type === 'auth') {
+            queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) }))
+            return
+        }
         FakeSocket.sent.push(request)
         queueMicrotask(() => {
             if (socketMode === 'after-submit-error') { this.onclose?.(); return }
@@ -164,10 +172,11 @@ describe('shared mobile AI workspace', () => {
         expect(FakeSocket.sent).toHaveLength(1)
         expect(calls).toHaveLength(0)
     })
-    it('uses HTTP fallback only when the live request could not be sent', async () => {
-        socketMode = 'unavailable'; payload = { message: 'HTTP answer', status: 'completed' }
-        expect((await api.runHanasandPrompt(settings, 'thread', 'Prompt', [], () => {}, new AbortController().signal)).message).toBe('HTTP answer')
-        expect(calls[0].url).toBe('https://example.test/api/backend/tools/ai')
+    it('does not submit a prompt through another endpoint when the live socket is unavailable', async () => {
+        socketMode = 'unavailable'
+        await expect(api.runHanasandPrompt(settings, 'thread', 'Prompt', [], () => {}, new AbortController().signal)).rejects.toThrow('connection failed')
+        expect(FakeSocket.sent).toHaveLength(0)
+        expect(calls).toHaveLength(0)
     })
     it('cancels the live listener without submitting a fallback request', async () => {
         socketMode = 'hold'

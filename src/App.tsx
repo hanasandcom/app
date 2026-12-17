@@ -117,10 +117,10 @@ export default function App() {
     const openGenericPress = useCallback(() => { setGenericPressMounted(true); setGenericPressOpen(true); setGenericPressDraft('') }, [])
     const genericPressGesture = Gesture.LongPress()
         .enabled(authBootstrapReady && !!settings.authToken && activeRouteName !== 'Mail' && activeRouteName !== 'Images' && !settingsOpen && !workspaceOpen && !genericPressOpen)
-        .minDuration(600)
+        .minDuration(200)
         .maxDistance(12)
         .runOnJS(true)
-        .onEnd((_event, success) => { if (success) runOnJS(openGenericPress)() })
+        .onStart(() => runOnJS(openGenericPress)())
 
     useEffect(() => {
         if (!genericPressMounted) return
@@ -154,6 +154,7 @@ export default function App() {
                         hydratedSettings = {
                             ...nextSettings,
                             authToken: session.token,
+                            authTokenExpiresAt: session.expiresAt,
                             userId: session.id,
                         }
                         await saveSettings(hydratedSettings)
@@ -385,13 +386,14 @@ export default function App() {
         setAiMessages(next)
     }
 
-    async function handleAuthenticated(session: { id: string; token: string }) {
+    async function handleAuthenticated(session: { id: string; token: string; expiresAt?: string }) {
         const intent = sessionTransition.begin(sessionIntentVersion, settings, currentSettings.current)
         if (intent === null) throw new Error('Your session changed. Sign in again.')
         setSessionIntentVersion(sessionTransition.version)
         const next = {
             ...currentSettings.current!,
             authToken: session.token,
+            authTokenExpiresAt: session.expiresAt,
             userId: session.id,
             impersonationToken: '',
             impersonatingUserId: '',
@@ -411,7 +413,7 @@ export default function App() {
         if (!current?.authToken || !current.userId) throw new Error('Sign in again to load your image library.')
         const session = await refreshHanasandSession(current)
         await handleAuthenticated(session)
-        return { ...current, authToken: session.token, userId: session.id }
+        return { ...current, authToken: session.token, authTokenExpiresAt: session.expiresAt, userId: session.id }
     }
 
     async function clearSession(deletion: PendingDeletionDetails | null = null) {
@@ -686,7 +688,7 @@ export default function App() {
                                         {() => <VirtualMachinesScreen settings={settings} onOpenCheckout={openVmCheckout} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Home'>
-                                        {() => <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages} />}
+                                        {() => <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages} onRefreshSession={refreshImagesSession} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Profile'>
                                         {({ route }) => <ProfileScreen settings={settings} initialSection={route.params?.section} onLogout={clearSession} onDeleted={clearSession} />}

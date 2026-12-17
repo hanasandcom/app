@@ -2,7 +2,7 @@
 import type { AppSettings } from '../../types'
 import { name } from './model'
 import { ownAccount, vmScope, vmUrl } from './transport'
-export const operationKinds = ['create', 'reprovision', 'power', 'failover', 'ssh_sync', 'collect', 'sudo', 'delete', 'restore', 'checkout', 'stop_all', 'service_add', 'service_remove', 'assign', 'host_features', 'setup_plan', 'console'] as const
+export const operationKinds = ['create', 'reprovision', 'power', 'batch_power', 'failover', 'ssh_sync', 'collect', 'sudo', 'delete', 'restore', 'checkout', 'stop_all', 'service_add', 'service_remove', 'assign', 'host_features', 'setup_plan', 'console'] as const
 export type VmOperationKind = typeof operationKinds[number]
 export type VmIntent = { token: string; kind: VmOperationKind; target: string }
 export function vmIntentScope(s: AppSettings) {
@@ -26,6 +26,7 @@ const registry = new VmIntents()
 export type VmReadSet = { inventory: boolean; target: boolean; management: boolean; platform: boolean; products: boolean; details: boolean; services: boolean }
 export function requiredVmReads(kind: VmOperationKind | undefined, reads: VmReadSet) {
     if (!reads.inventory) return false
+    if (kind === 'batch_power') return true // The batch endpoint authorizes each selected VM.
     if (kind === 'setup_plan') return true
     if (!kind || kind === 'create' || kind === 'reprovision') return reads.target
     if (kind === 'stop_all') return reads.platform

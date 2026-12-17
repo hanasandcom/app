@@ -76,9 +76,8 @@ export async function power(s: AppSettings, vm: Scoped<Vm>, permission: Scoped<V
     // The host returns arbitrary JSON. HTTP acceptance is not a fabricated success/completion envelope.
     return { status: r.status, payload: r.value as Json }
 }
-export async function batchPower(s: AppSettings, targets: string[], access: Scoped<PlatformAccess>, action: 'stop' | 'restart', signal: AbortSignal, options?: VmRequestOptions) {
+export async function batchPower(s: AppSettings, targets: string[], action: 'stop' | 'restart', signal: AbortSignal, options?: VmRequestOptions) {
     requireOwn(s)
-    platform(s, access)
     if (!['stop', 'restart'].includes(action) || !Array.isArray(targets) || targets.length < 1) throw new VmError('Select at least one virtual machine.')
     const vms = [...new Set(targets.map(name))]
     if (vms.length !== targets.length) throw new VmError('The VM selection contains duplicate machines.')

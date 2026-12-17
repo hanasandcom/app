@@ -16,7 +16,7 @@ export async function freshVmOperation(settings: AppSettings, services: VmServic
             if (!canCreateVm(settings, memberships)) throw new VmError('Current active organization owner or admin access is required.', 403)
         }
     }
-    const vm = ['create', 'setup_plan', 'stop_all'].includes(op.kind) ? null : await read(() => services.loadVm(settings, op.target, op.signal))
+    const vm = ['create', 'setup_plan', 'stop_all', 'batch_power'].includes(op.kind) ? null : await read(() => services.loadVm(settings, op.target, op.signal))
     if (vm?.value.deleted_at && !['restore', 'delete'].includes(op.kind)) throw new VmError('Restore this VM before managing it.', 409)
     const platform = ['delete', 'restore', 'stop_all', 'reprovision'].includes(op.kind) ? await read(() => services.loadPlatformAccess(settings, op.signal)) : null
     if (['delete', 'restore', 'stop_all'].includes(op.kind) && platform?.value.canEdit !== true) throw new VmError('Current Hanasand editing access is required.', 403)

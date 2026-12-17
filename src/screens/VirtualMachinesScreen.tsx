@@ -125,10 +125,10 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     }, [mode, w.selected, w.visible, services, settings])
     const needle = globalSearch.trim().toLocaleLowerCase()
     const filtered = rows ? filterVms(rows, { ...filter, lifecycle: showDeleted ? 'all' : 'active' }).filter(vm => !needle || Object.values(vm).some(value => String(value || '').toLocaleLowerCase().includes(needle))).sort((a, b) => Number(!!(b.deleted_at || b.delete_after)) - Number(!!(a.deleted_at || a.delete_after)) || a.name.localeCompare(b.name)) : []
-    const selectedRows = (rows || []).filter(vm => selectedVms.includes(vm.name) && !(vm.deleted_at || vm.delete_after))
-    const startTargets = selectedRows.filter(vm => vm.status?.toLowerCase() === 'stopped').map(vm => vm.name)
-    const stopTargets = selectedRows.filter(vm => vm.status?.toLowerCase() === 'running').map(vm => vm.name)
-    const restartTargets = stopTargets
+    // Keep the bulk controls available for every selected active VM. Inventory
+    // status can be stale while refreshing; the API is authoritative and can
+    // report per-VM failures if a requested action is not valid for its state.
+    const selectedTargets = (rows || []).filter(vm => selectedVms.includes(vm.name) && !(vm.deleted_at || vm.delete_after)).map(vm => vm.name)
     const input = (change: () => void) => { if (w.ops.idle(g)) change() }
     const stopAll = () => w.request(g, 'stop_all', 'all-vms', 'Schedule all VM shutdowns?', 'This queues shutdowns for all VMs in 20 minutes. It is a global action, not limited by this list or workspace filter.', async (op, grant) => {
         const receipt = await services.stopAll(settings, grant.platform!, op.signal)
@@ -148,10 +148,10 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     }
     const runBulkPower = useCallback((targets: string[], action: 'stop' | 'restart') => {
         const workspace = workspaceRef.current
-        if (!workspace.writable || workspace.snapshot.platform?.value.canEdit !== true || !targets.length) return
+        if (!workspace.writable || !targets.length) return
         setActionError('')
-        workspace.request(workspace.ops.generation, 'stop_all', 'selected-batch', '', '', async (op, grant) => {
-            const receipt = await services.batchPower(settings, targets, grant.platform!, action, op.signal)
+        workspace.request(workspace.ops.generation, 'batch_power', 'selected-batch', '', '', async op => {
+            const receipt = await services.batchPower(settings, targets, action, op.signal)
             const checkedAt = new Date().toISOString()
             for (const result of receipt.results) {
                 if (result.ok) workspaceRef.current.updateVmStatus(result.name, action === 'stop' ? 'stopped' : 'running', checkedAt)
@@ -387,9 +387,9 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                                 ...(!selectionMode ? [{ label: 'Select', onPress: () => { setSelectionMode(true); setSelectedVms([]) } }] : []),
                                 ...(selectionMode ? [
                                     { label: 'Select all filtered VMs', onPress: () => setSelectedVms(filtered.filter(vm => !(vm.deleted_at || vm.delete_after)).map(vm => vm.name)) },
-                                    { label: 'Start selected', disabled: !w.writable || !startTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(startTargets, 'start') },
-                                    { label: 'Stop selected', destructive: true, disabled: !w.writable || !stopTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(stopTargets, 'stop') },
-                                    { label: 'Restart selected', disabled: !w.writable || !restartTargets.length || w.snapshot.platform?.value.canEdit !== true, onPress: () => requestBulkPower(restartTargets, 'restart') },
+                                    { label: 'Start selected', disabled: !w.writable || !selectedTargets.length, onPress: () => requestBulkPower(selectedTargets, 'start') },
+                                    { label: 'Stop selected', destructive: true, disabled: !w.writable || !selectedTargets.length, onPress: () => requestBulkPower(selectedTargets, 'stop') },
+                                    { label: 'Restart selected', disabled: !w.writable || !selectedTargets.length, onPress: () => requestBulkPower(selectedTargets, 'restart') },
                                 ] : []),
                                 { label: 'Stop all', destructive: true, disabled: !w.writable || w.snapshot.platform?.value.canEdit !== true, onPress: stopAll },
                             ]} />
@@ -436,7 +436,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                                         </View>
                                     </Pressable>
                                     {selectionMode ? <Pressable accessibilityRole='button' accessibilityLabel={`${isSelected ? 'Deselect' : 'Select'} ${vm.name}`} accessibilityState={{ disabled: !canSelect, selected: isSelected }} disabled={!canSelect} onPress={() => setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', opacity: canSelect ? 1 : 0.35 }}>{isSelected ? <CheckCircle2 size={22} color={theme.accent} /> : <Circle size={22} color={theme.textMuted} />}</Pressable> : <View style={{ flexDirection: 'row', gap: 4 }}>
-                                        {scheduledForDeletion ? <Pressable accessibilityRole='button' accessibilityLabel={`Restore ${vm.name}`} disabled={!canRestore} onPress={() => w.request(g, 'restore', vm.name, 'Restore VM record?', `Restore ${vm.name} within its retention period. This does not guarantee the guest exists or is running.`, async (op, grant) => {
+                                        {scheduledForDeletion ? <Pressable accessibilityRole='button' accessibilityLabel={`Restore ${vm.name}`} disabled={!canRestore} onPress={() => w.request(g, 'restore', vm.name, `Restore ${vm.name}`, `VM ${vm.name} will be restored and started immediately.`, async (op, grant) => {
                                             const receipt = await services.changeDeletion(settings, grant.vm!, grant.platform!, 'restore', undefined, op.signal)
                                             return `${receipt.message}${receipt.vm.deletion_restore?.instanceMissing ? ' Guest instance is missing; separate setup is required.' : ''}`
                                         })} style={actionStyle(!canRestore, true)}><RotateCcw size={18} color={theme.danger} /></Pressable> : <>

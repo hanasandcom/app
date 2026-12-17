@@ -1,14 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text, TextInput } from '../components/LocalizedText'
-import { LinearGradient } from 'expo-linear-gradient'
 import { randomUUID } from 'expo-crypto'
 import { useIsFocused } from '@react-navigation/native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-worklets'
-import Svg, { Path } from 'react-native-svg'
+import Svg, { Defs, LinearGradient as SvgLinearGradient, Mask, Path, Rect, Stop, Text as SvgText } from 'react-native-svg'
 import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
 import type { AiChatMessage, AppSettings, DesktopAgentStatus } from '../types'
 import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
@@ -17,7 +16,7 @@ import { MarkdownView } from '../components/MarkdownView'
 import { createAiConversation, deleteAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, patchAiConversation, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem } from '../lib/ai-workspace'
 import { spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
-import { appText } from '../lib/localization'
+import { appText, useAppLanguage } from '../lib/localization'
 
 const historyTranslations = {
     nb: { 'Conversation history': 'Samtalehistorikk', 'What can I help you with?': 'Hva kan jeg hjelpe deg med?', 'Chat history': 'Samtalehistorikk', 'New chat': 'Ny chat', Archived: 'Arkivert', Pinned: 'Festet', 'More actions': 'Flere handlinger', 'Rename conversation': 'Gi samtalen nytt navn', 'Conversation name': 'Samtalenavn', 'No archived conversations.': 'Ingen arkiverte samtaler.', 'No conversations yet.': 'Ingen samtaler ennå.', Unpin: 'Løsne', Pin: 'Fest', 'Mark as read': 'Marker som lest', 'Mark as unread': 'Marker som ulest' },
@@ -59,41 +58,58 @@ function newChatSuggestions(conversations: AiConversation[], activeId: string) {
     }).slice(0, 3).map(item => item.text)
 }
 
+const AnimatedSvgRect = Animated.createAnimatedComponent(Rect)
+
 function ThinkingIndicator({ color }: { color: string }) {
     const position = useRef(new Animated.Value(0)).current
+    const maskId = `thinking-${useId().replace(/:/g, '')}`
+    const language = useAppLanguage()
+    const label = appText('Thinking...', language)
     const [width, setWidth] = useState(0)
     useEffect(() => {
         const animation = Animated.loop(Animated.sequence([
-            Animated.timing(position, { toValue: 1, duration: 1170, easing: Easing.linear, useNativeDriver: true }),
-            Animated.timing(position, { toValue: 0, duration: 0, useNativeDriver: true }),
+            Animated.timing(position, { toValue: 1, duration: 1170, easing: Easing.linear, useNativeDriver: false }),
+            Animated.timing(position, { toValue: 0, duration: 0, useNativeDriver: false }),
         ]))
         animation.start()
         return () => animation.stop()
     }, [position])
-    const sweepWidth = Math.max(36, Math.min(58, width * 0.36))
+    const sweepWidth = Math.max(40, Math.min(58, width * 0.4))
     const translateX = position.interpolate({ inputRange: [0, 1], outputRange: [-sweepWidth, width] })
-    return <View onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 22, overflow: 'hidden' }}>
+    return <View onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 22 }}>
         <Sparkles size={14} color={color} strokeWidth={1.8} />
-        <Text style={{ color, fontSize: 13, lineHeight: 19 }}>Thinking...</Text>
-        <Animated.View pointerEvents='none' style={{ position: 'absolute', left: 0, top: -3, width: sweepWidth, height: 28, opacity: 0.72, transform: [{ translateX }] }}>
-            <LinearGradient
-                colors={['rgba(255,255,255,0)', 'rgba(0,0,0,0.52)', 'rgba(255,255,255,0)']}
-                locations={[0, 0.5, 1]}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                style={{ flex: 1 }}
-            />
-        </Animated.View>
+        <Text style={{ color, fontSize: 13, lineHeight: 19 }}>{label}</Text>
+        {width > 0 && <Svg pointerEvents='none' width={width} height={22} style={{ position: 'absolute', left: 0, top: 0 }}>
+            <Defs>
+                <Mask id={maskId} x='0' y='0' width={width} height='22' maskUnits='userSpaceOnUse'>
+                    <Rect x='0' y='0' width={width} height='22' fill='#000' />
+                    <Path d='M7 2.1 8.45 6.55 12.9 8 8.45 9.45 7 13.9 5.55 9.45 1.1 8 5.55 6.55Z M13.2 1.5 13.8 3.2 15.5 3.8 13.8 4.4 13.2 6.1 12.6 4.4 10.9 3.8 12.6 3.2Z' fill='none' stroke='#fff' strokeWidth='1.5' strokeLinejoin='round' />
+                    <SvgText x='20' y='16' fill='#fff' fontSize='13' fontFamily='System'>{label}</SvgText>
+                </Mask>
+                <SvgLinearGradient id={`${maskId}-gradient`} x1='0' y1='0' x2='1' y2='0'>
+                    <Stop offset='0' stopColor='#fff' stopOpacity='0' />
+                    <Stop offset='0.3' stopColor='#fff' stopOpacity='0.02' />
+                    <Stop offset='0.42' stopColor='#fff' stopOpacity='0.1' />
+                    <Stop offset='0.5' stopColor='#fff' stopOpacity='0.24' />
+                    <Stop offset='0.58' stopColor='#fff' stopOpacity='0.1' />
+                    <Stop offset='0.7' stopColor='#fff' stopOpacity='0.02' />
+                    <Stop offset='1' stopColor='#fff' stopOpacity='0' />
+                </SvgLinearGradient>
+            </Defs>
+            <AnimatedSvgRect x={translateX} y='0' width={sweepWidth} height='22' fill={`url(#${maskId}-gradient)`} mask={`url(#${maskId})`} />
+        </Svg>}
     </View>
 }
 
 export function HomeScreen({
     settings,
     onSaveAiMessages,
+    onRefreshSession,
 }: {
     settings: AppSettings
     aiMessages: AiChatMessage[]
     onSaveAiMessages: (messages: AiChatMessage[]) => Promise<void>
+    onRefreshSession: () => Promise<AppSettings>
 }) {
     const theme = useAppTheme()
     const reportBottomBarScroll = useBottomBarScrollReporter()
@@ -636,7 +652,7 @@ export function HomeScreen({
                 if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content, pending: true } : item), false)
             }, controller.signal, toolUses => {
                 if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolUses, pending: true } : item), false)
-            })
+            }, onRefreshSession)
             if (!controller.signal.aborted) await saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolUses: reply.toolUses, fileSummaries: reply.fileSummaries } : item))
         } catch (cause) {
             const content = controller.signal.aborted ? 'The live response connection ended on this device. Refresh the conversation before sending again.' : cause instanceof Error ? cause.message : 'The AI request failed.'

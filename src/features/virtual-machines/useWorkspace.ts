@@ -118,7 +118,7 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
                     const result = await run(op, grant)
                     if (ops.finish(op, true) && kind !== 'console') {
                         setMessage(result)
-                        void refresh(ops.generation, false, op.target)
+                        void refresh(ops.generation, false, op.kind === 'batch_power' ? '' : op.target)
                     }
                 } catch (cause) {
                     // Only a verified non-dispatch/rejection may clear an intent; transport uncertainty stays scoped across remounts.
@@ -133,7 +133,7 @@ export function useVmWorkspace(settings: AppSettings, services: VmServices) {
                                     ? cause instanceof Error ? cause.message : 'The VM console could not be opened. Try again.'
                                     : 'The operation outcome is unknown. Refresh current state before trying again.'
                         setError(failure)
-                        void refresh(ops.generation, false, op.target).finally(() => setError(failure))
+                        void refresh(ops.generation, false, op.kind === 'batch_power' ? '' : op.target).finally(() => setError(failure))
                     }
                 } finally { publish() }
             })()

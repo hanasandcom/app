@@ -255,25 +255,32 @@ export async function runHanasandPrompt(
     onDelta: (content: string) => void,
     signal: AbortSignal,
     onToolUpdate?: (tools: AiRunDetails['toolUses']) => void,
+    refreshSession?: () => Promise<AppSettings>,
 ): Promise<AiRunDetails> {
-    const httpsSocketUrl = endpoint(settings.apiBaseUrl, 'client/ws/gpt')
-    const socketUrl = httpsSocketUrl.replace(/^https:/, 'wss:')
-    try {
-        if (!settings.userId || !settings.authToken) throw new Error('Sign in to use Hanasand AI.')
-        const proof = await createDeviceProof(settings.authToken, 'GET', httpsSocketUrl)
+    const authRefreshWindowMs = 30_000
+    let activeSettings = settings
+    const expiresAt = Date.parse(settings.authTokenExpiresAt || '')
+    if (refreshSession && Number.isFinite(expiresAt) && expiresAt <= Date.now() + authRefreshWindowMs) {
+        activeSettings = await refreshSession()
+    }
+    const toolUses: NonNullable<AiRunDetails['toolUses']> = []
+    const connectAndRun = async (sessionSettings: AppSettings) => {
+        const httpsSocketUrl = endpoint(sessionSettings.apiBaseUrl, 'client/ws/gpt')
+        const socketUrl = httpsSocketUrl.replace(/^https:/, 'wss:')
+        if (!sessionSettings.userId || !sessionSettings.authToken) throw new Error('Sign in to use Hanasand AI.')
+        const proof = await createDeviceProof(sessionSettings.authToken, 'GET', httpsSocketUrl)
         if (signal.aborted) throw Object.assign(new Error('Stopped listening for this response.'), { name: 'AbortError' })
         const NativeSocket = WebSocket as unknown as new (url: string, protocols?: string[], options?: { headers: Record<string, string> }) => WebSocket
         const headers: Record<string, string> = {
-            Authorization: `Bearer ${settings.authToken}`,
-            id: settings.userId,
+            Authorization: `Bearer ${sessionSettings.authToken}`,
+            id: sessionSettings.userId,
             dpop: proof.proof,
             'x-device-proof-url': proof.url,
             'x-device-proof-method': 'GET',
             'x-device-public-jwk': JSON.stringify(await getDevicePublicJwk()),
-            ...(settings.impersonationToken ? { 'x-impersonation-token': settings.impersonationToken } : {}),
+            ...(sessionSettings.impersonationToken ? { 'x-impersonation-token': sessionSettings.impersonationToken } : {}),
         }
-        const toolUses: NonNullable<AiRunDetails['toolUses']> = []
-        const message = await new Promise<string>((resolve, reject) => {
+        return await new Promise<string>((resolve, reject) => {
             let sent = false
             let content = ''
             let settled = false
@@ -298,20 +305,22 @@ export async function runHanasandPrompt(
                 clearTimeout(timeout)
                 timeout = setTimeout(() => finish(new Error('The live model has not finished this turn. Refresh the conversation before sending again.')), 12 * 60_000)
             }
-            let timeout = setTimeout(() => finish(new Error('The live model connection is unavailable.')), 15000)
+            let timeout = setTimeout(() => finish(Object.assign(new Error('The live model connection is unavailable.'), { authRecovery: true })), 15000)
             signal.addEventListener('abort', abort, { once: true })
             if (signal.aborted) { abort(); return }
             socket.onopen = () => {
-                socket.send(JSON.stringify({ type: 'auth', id: settings.userId, token: settings.authToken, dpop: proof.proof }))
+                clearTimeout(timeout)
+                timeout = setTimeout(() => finish(Object.assign(new Error('AI authentication timed out.'), { authRecovery: true })), 7000)
+                socket.send(JSON.stringify({ type: 'auth', id: sessionSettings.userId, token: sessionSettings.authToken, dpop: proof.proof }))
             }
             socket.onerror = () => finish(new Error('The live model connection failed.'))
-            socket.onclose = () => finish(new Error('The live model connection closed before the answer finished.'))
+            socket.onclose = () => finish(Object.assign(new Error('The live model connection closed before the answer finished.'), { authRecovery: !authenticated }))
             socket.onmessage = event => {
                 if (settled) return
                 try {
                     const body = JSON.parse(String(event.data))
-                    if (body.type === 'auth_error') { finish(new Error(String(body.error || 'Sign in to use Hanasand AI.'))); return }
-                    if (body.type === 'auth_ok') { authenticated = true; submitWhenReady(); return }
+                    if (body.type === 'auth_error') { finish(Object.assign(new Error(String(body.error || 'Sign in to use Hanasand AI.')), { authRecovery: true })); return }
+                    if (body.type === 'auth_ok') { clearTimeout(timeout); authenticated = true; submitWhenReady(); return }
                     if (body.type === 'snapshot' && !sent) {
                         snapshotClients = Array.isArray(body.clients) ? body.clients : []
                         submitWhenReady()
@@ -338,15 +347,15 @@ export async function runHanasandPrompt(
                 } catch { finish(new Error('The live model returned an invalid response.')) }
             }
         })
-        if (!message.trim()) throw Object.assign(new Error('The model returned an empty response. Please try again.'), { submitted: true })
-        return { message, ...(toolUses.length ? { toolUses } : {}) }
-    } catch (error) {
-        if (signal.aborted || (error as { submitted?: boolean }).submitted) throw error
-        const body = await request<AiRunDetails & { status?: string }>(settings, endpoint(settings.siteBaseUrl, 'api/backend/tools/ai'), {
-            method: 'POST', body: JSON.stringify({ prompt, context: JSON.stringify(context) }), signal,
-        }, 120000)
-        if (body.status === 'connecting') throw new Error(body.message || 'No model is connected. Try again shortly.', { cause: error })
-        if (!body.message) throw new Error('The model returned no answer.', { cause: error })
-        return { ...body, message: visibleAiResponse(body.message) }
     }
+    let message: string
+    try {
+        message = await connectAndRun(activeSettings)
+    } catch (error) {
+        if (signal.aborted || (error as { submitted?: boolean }).submitted || !(error as { authRecovery?: boolean }).authRecovery || !refreshSession) throw error
+        activeSettings = await refreshSession()
+        message = await connectAndRun(activeSettings)
+    }
+    if (!message.trim()) throw Object.assign(new Error('The model returned an empty response. Please try again.'), { submitted: true })
+    return { message, ...(toolUses.length ? { toolUses } : {}) }
 }

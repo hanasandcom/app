@@ -33,6 +33,7 @@ export type AppSettings = {
     selectedOrganizationId?: string
     cdnBaseUrl: string
     authToken: string
+    authTokenExpiresAt?: string
     userId: string
     impersonationToken: string
     impersonatingUserId: string
