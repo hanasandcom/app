@@ -32,7 +32,8 @@ export type PromptPortalItem = {
     files?: Array<{ id: string; name?: string }>
 }
 export type PromptContextMessage = { role: 'user' | 'assistant'; content: string; modelName?: string; files?: Array<{ itemId: string; fileId: string }> }
-export type AiPromptImage = { name: string; mimeType: string; dataUrl: string }
+export type AiPromptImage = { name: string; mimeType: string; dataUrl: string; uri?: string; size?: number }
+export type AiPromptAttachment = { id: string; name: string; type: string; size: number }
 
 export type AiMembershipState = { scope: string; status: 'loading' | 'member' | 'nonmember' | 'error'; error?: string }
 export type AiPortalHistoryState = { scope: string; status: 'loading' | 'ready' | 'error' }
@@ -261,6 +262,8 @@ export async function runHanasandPrompt(
     refreshSession?: () => Promise<AppSettings>,
     images: AiPromptImage[] = [],
     assistantMessageId?: string,
+    userMessageId?: string,
+    attachments: AiPromptAttachment[] = [],
 ): Promise<AiRunDetails> {
     const authRefreshWindowMs = 30_000
     let activeSettings = settings
@@ -308,7 +311,17 @@ export async function runHanasandPrompt(
                 const content = images.length
                     ? [{ type: 'text', text: prompt || 'Please describe these images.' }, ...images.map(image => ({ type: 'image_url', image_url: { url: image.dataUrl } }))]
                     : prompt
-                socket.send(JSON.stringify({ type: 'prompt_request', conversationId, assistantMessageId, clientName: client.name, messages: [...context.map(({ role, content }) => ({ role, content })), { role: 'user', content }], maxTokens: 4096, temperature: 0.35 }))
+                socket.send(JSON.stringify({
+                    type: 'prompt_request', conversationId, assistantMessageId, clientName: client.name,
+                    userMessage: userMessageId ? {
+                        id: userMessageId,
+                        content: prompt,
+                        createdAt: new Date().toISOString(),
+                        ...(attachments.length ? { files: attachments.map(({ id, name, type }) => ({ id, name, type })) } : {}),
+                    } : undefined,
+                    messages: [...context.map(({ role, content }) => ({ role, content })), { role: 'user', content }],
+                    maxTokens: 4096, temperature: 0.35,
+                }))
                 sent = true
                 clearTimeout(timeout)
                 timeout = setTimeout(() => finish(new Error('The live model has not finished this turn. Refresh the conversation before sending again.')), 12 * 60_000)

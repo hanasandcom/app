@@ -14,6 +14,7 @@ import Svg, { Defs, LinearGradient as SvgLinearGradient, Mask, Path, Rect, Stop,
 import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, ImagePlus, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
 import type { AiChatMessage, AiRunDetails, AiToolTargetSummary, AppSettings, DesktopAgentStatus } from '../types'
 import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
+import { uploadPrivateChatAttachment } from '../lib/workspace-data'
 import { InlineNotice, Screen, useBottomBarScrollReporter } from '../components/ui'
 import { MarkdownView } from '../components/MarkdownView'
 import { createAiConversation, deleteAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, patchAiConversation, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem, type AiPromptImage } from '../lib/ai-workspace'
@@ -489,7 +490,7 @@ export function HomeScreen({
                 Alert.alert('Images too large', 'Choose up to 25 photos, each under 4 MB and combined under 20 MB after compression.')
                 continue
             }
-            next.push({ name: asset.fileName || `image-${next.length + 1}.jpg`, mimeType: 'image/jpeg', dataUrl: `data:image/jpeg;base64,${base64}` })
+            next.push({ name: asset.fileName || `image-${next.length + 1}.jpg`, mimeType: 'image/jpeg', dataUrl: `data:image/jpeg;base64,${base64}`, uri: prepared.uri, size })
             totalBytes += size
         }
         setPromptImages(next)
@@ -746,8 +747,22 @@ export function HomeScreen({
                 }
                 return
             }
+            const userMessageId = randomUUID()
+            const attachments = await Promise.all(promptImages.map(async (image, index) => {
+                if (!image.uri) throw new Error(`Could not prepare ${image.name} for secure upload.`)
+                return uploadPrivateChatAttachment(settings, {
+                    uri: image.uri,
+                    name: image.name || `image-${index + 1}.jpg`,
+                    type: image.mimeType,
+                    size: image.size || Math.floor(image.dataUrl.length * 0.75),
+                })
+            }))
             const imageNames = promptImages.map(image => image.name)
-            const userMessage: WorkspaceMessage = { id: randomUUID(), role: 'user', content: trimmed, imageNames, createdAt: nextAiMessageTimestamp(aiMessagesRef.current) }
+            const userMessage: WorkspaceMessage = {
+                id: userMessageId, role: 'user', content: trimmed, imageNames,
+                ...(attachments.length ? { metadata: { files: attachments } } : {}),
+                createdAt: nextAiMessageTimestamp(aiMessagesRef.current),
+            }
             assistant = { id: randomUUID(), role: 'assistant', content: '', createdAt: userMessage.createdAt + 1, pending: true, modelName: 'Hanasand GPT' }
             await saveMessages([...aiMessagesRef.current, userMessage, assistant])
             setPrompt('')
@@ -763,7 +778,7 @@ export function HomeScreen({
                 const current = aiMessagesRef.current.find(item => item.id === assistantId)
                 if (current?.toolProgressLabel === progress && JSON.stringify(current?.toolActivities) === JSON.stringify(activities)) return
                 void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
-            }, onRefreshSession, promptImages, assistantId)
+            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments)
             if (!controller.signal.aborted) await saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolProgressLabel: undefined, toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries } : item))
         } catch (cause) {
             const content = controller.signal.aborted ? 'The live response connection ended on this device. Refresh the conversation before sending again.' : cause instanceof Error ? cause.message : 'The AI request failed.'

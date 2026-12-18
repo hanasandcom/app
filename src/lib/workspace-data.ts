@@ -131,6 +131,30 @@ export async function uploadGalleryPhoto(settings: AppSettings, photo: GalleryUp
     return { id: body.id, name: photo.name, type }
 }
 
+export type PrivateChatAttachment = { id: string, name: string, type: string, size: number }
+
+/** Chat photos are private CDN files; only the authenticated owner can fetch previews. */
+export async function uploadPrivateChatAttachment(settings: AppSettings, photo: GalleryUploadPhoto): Promise<PrivateChatAttachment> {
+    if (!/^(file|content):\/\//.test(photo.uri)) throw new Error('Choose a photo available on this device.')
+    if (!photo.name.trim() || photo.name.length > 255 || /[\r\n\0]/.test(photo.name)) throw new Error('Choose a photo with a valid file name.')
+    if (!Number.isFinite(photo.size) || photo.size <= 0 || photo.size > 20 * 1024 * 1024) throw new Error('Photos must be under 20 MB.')
+    const extension = photo.name.split('.').pop()?.toLowerCase() || ''
+    const type = Object.values(galleryPhotoTypes).includes(photo.type || '') ? photo.type! : galleryPhotoTypes[extension]
+    if (!type?.startsWith('image/')) throw new Error('Choose a supported image.')
+    const session = await request(settings, 'cdn', 'auth/session')
+    if (session.id !== settings.userId) throw new Error('Sign in again before attaching photos.')
+    const form = new FormData()
+    form.append('file', { uri: photo.uri, name: photo.name, type } as unknown as Blob)
+    form.append('name', photo.name)
+    form.append('type', type)
+    form.append('restorePrivate', 'true')
+    const body = await request(settings, 'cdn', 'files', { method: 'POST', body: form })
+    if (typeof body.id !== 'string' || !body.id || body.owner !== settings.userId) {
+        throw new Error('The private attachment could not be confirmed. Please retry.')
+    }
+    return { id: body.id, name: photo.name, type, size: photo.size }
+}
+
 export function galleryImageUrl(settings: AppSettings, id: string, thumbnail = false) {
     return `${settings.cdnBaseUrl.replace(/\/+$/, '')}/files/${encodeURIComponent(id)}${thumbnail ? '?variant=thumbnail' : ''}`
 }
