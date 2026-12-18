@@ -140,7 +140,8 @@ export type AiChatMessage = {
     pending?: boolean
     durationMs?: number
     thoughtSummary?: string
-    toolUses?: AiToolUseSummary[]
+    toolProgressLabel?: string
+    toolActivities?: AiToolActivity[]
     fileSummaries?: AiFileSummary[]
     imageNames?: string[]
 }
@@ -151,6 +152,14 @@ export type AiToolUseSummary = {
     summary?: string
     durationMs?: number
     state?: 'running' | 'completed' | 'error'
+    targets?: AiToolTargetSummary[]
+}
+
+export type AiToolActivity = {
+    id?: string
+    label: string
+    state?: 'running' | 'completed' | 'error'
+    updatedAt?: number
     targets?: AiToolTargetSummary[]
 }
 

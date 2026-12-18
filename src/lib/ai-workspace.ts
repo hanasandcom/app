@@ -98,7 +98,8 @@ function normalizeMessage(value: Omit<WorkspaceMessage, 'createdAt'> & { created
         ...value, createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
         durationMs: value.durationMs ?? (typeof value.metadata?.durationMs === 'number' ? value.metadata.durationMs : undefined),
         thoughtSummary: value.thoughtSummary ?? (typeof value.metadata?.thoughtSummary === 'string' ? value.metadata.thoughtSummary : undefined),
-        toolUses: value.toolUses ?? (Array.isArray(value.metadata?.toolUses) ? value.metadata.toolUses as AiChatMessage['toolUses'] : undefined),
+        toolProgressLabel: value.toolProgressLabel ?? (typeof value.metadata?.toolProgressLabel === 'string' ? value.metadata.toolProgressLabel : undefined),
+        toolActivities: value.toolActivities ?? (Array.isArray(value.metadata?.toolActivities) ? value.metadata.toolActivities as AiChatMessage['toolActivities'] : undefined),
         fileSummaries: value.fileSummaries ?? (Array.isArray(value.metadata?.fileSummaries) ? value.metadata.fileSummaries as AiChatMessage['fileSummaries'] : undefined),
         imageNames: value.imageNames ?? (Array.isArray(value.metadata?.imageNames) ? value.metadata.imageNames as string[] : undefined),
     }
@@ -179,7 +180,7 @@ export async function persistAiMessage(settings: AppSettings, conversationId: st
         method: 'PUT', body: JSON.stringify({
             ...message, createdAt: new Date(message.createdAt).toISOString(),
             pending: Boolean(message.pending), error: Boolean(message.error), modelName: message.modelName || null,
-            metadata: { ...message.metadata, durationMs: message.durationMs, thoughtSummary: message.thoughtSummary, toolUses: message.toolUses, fileSummaries: message.fileSummaries, imageNames: message.imageNames },
+            metadata: { ...message.metadata, durationMs: message.durationMs, thoughtSummary: message.thoughtSummary, toolProgressLabel: message.toolProgressLabel, toolActivities: message.toolActivities, fileSummaries: message.fileSummaries, imageNames: message.imageNames },
         }),
     })
 }
@@ -259,6 +260,7 @@ export async function runHanasandPrompt(
     onToolUpdate?: (tools: AiRunDetails['toolUses']) => void,
     refreshSession?: () => Promise<AppSettings>,
     images: AiPromptImage[] = [],
+    assistantMessageId?: string,
 ): Promise<AiRunDetails> {
     const authRefreshWindowMs = 30_000
     let activeSettings = settings
@@ -306,7 +308,7 @@ export async function runHanasandPrompt(
                 const content = images.length
                     ? [{ type: 'text', text: prompt || 'Please describe these images.' }, ...images.map(image => ({ type: 'image_url', image_url: { url: image.dataUrl } }))]
                     : prompt
-                socket.send(JSON.stringify({ type: 'prompt_request', conversationId, clientName: client.name, messages: [...context.map(({ role, content }) => ({ role, content })), { role: 'user', content }], maxTokens: 4096, temperature: 0.35 }))
+                socket.send(JSON.stringify({ type: 'prompt_request', conversationId, assistantMessageId, clientName: client.name, messages: [...context.map(({ role, content }) => ({ role, content })), { role: 'user', content }], maxTokens: 4096, temperature: 0.35 }))
                 sent = true
                 clearTimeout(timeout)
                 timeout = setTimeout(() => finish(new Error('The live model has not finished this turn. Refresh the conversation before sending again.')), 12 * 60_000)
@@ -339,8 +341,9 @@ export async function runHanasandPrompt(
                         const state = body.toolState === 'completed' || body.toolState === 'error' ? body.toolState : 'running'
                         const tool = {
                             id,
-                            name: String(body.toolLabel || 'Using a tool'),
-                            ...(typeof body.toolDetail === 'string' && body.toolDetail ? { summary: body.toolDetail.slice(0, 240) } : {}),
+                            name: typeof body.toolProgressLabel === 'string' && body.toolProgressLabel.trim()
+                                ? body.toolProgressLabel.trim().slice(0, 100)
+                                : index >= 0 ? toolUses[index].name : 'Working on your request',
                             ...(Array.isArray(body.toolTargets) ? { targets: body.toolTargets.filter((target: unknown) => {
                                 if (!target || typeof target !== 'object') return false
                                 const value = target as Record<string, unknown>
@@ -348,7 +351,6 @@ export async function runHanasandPrompt(
                             }).map((target: Record<string, unknown>) => ({
                                 id: String(target.id), name: String(target.name), type: target.type as 'vm' | 'host',
                                 ...(typeof target.state === 'string' ? { state: target.state } : {}),
-                                ...(typeof target.detail === 'string' ? { detail: target.detail.slice(0, 1200) } : {}),
                                 ...(typeof target.canManage === 'boolean' ? { canManage: target.canManage } : {}),
                             })) } : {}),
                             state,

@@ -12,7 +12,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-worklets'
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Mask, Path, Rect, Stop, Text as SvgText } from 'react-native-svg'
 import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, ImagePlus, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
-import type { AiChatMessage, AiToolTargetSummary, AppSettings, DesktopAgentStatus } from '../types'
+import type { AiChatMessage, AiRunDetails, AiToolTargetSummary, AppSettings, DesktopAgentStatus } from '../types'
 import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
 import { InlineNotice, Screen, useBottomBarScrollReporter } from '../components/ui'
 import { MarkdownView } from '../components/MarkdownView'
@@ -101,11 +101,20 @@ function newChatSuggestions(conversations: AiConversation[], activeId: string) {
 const AnimatedSvgRect = Animated.createAnimatedComponent(Rect)
 const AnimatedSvgPath = Animated.createAnimatedComponent(Path)
 
-function ThinkingIndicator({ color, isLight }: { color: string; isLight: boolean }) {
+function publicAiToolActivities(toolUses: AiRunDetails['toolUses']): AiChatMessage['toolActivities'] {
+    return toolUses?.map(tool => ({
+        id: tool.id,
+        label: tool.name,
+        state: tool.state,
+        targets: tool.targets?.map(({ id, name, type, state, canManage }) => ({ id, name, type, state, canManage })),
+    }))
+}
+
+function ThinkingIndicator({ color, isLight, label: labelOverride }: { color: string; isLight: boolean; label?: string }) {
     const position = useRef(new Animated.Value(0)).current
     const maskId = `thinking-${useId().replace(/:/g, '')}`
     const language = useAppLanguage()
-    const label = appText('Thinking...', language)
+    const label = labelOverride || appText('Thinking...', language)
     const highlightColor = isLight ? '#101112' : '#FFFFFF'
     const [width, setWidth] = useState(0)
     useEffect(() => {
@@ -747,9 +756,15 @@ export function HomeScreen({
             const reply = await runHanasandPrompt(settings, conversation.id, trimmed, context, content => {
                 if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content, pending: true } : item), false)
             }, controller.signal, toolUses => {
-                if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolUses, pending: true } : item), false)
-            }, onRefreshSession, promptImages)
-            if (!controller.signal.aborted) await saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolUses: reply.toolUses, fileSummaries: reply.fileSummaries } : item))
+                if (controller.signal.aborted) return
+                const latest = toolUses?.filter(tool => tool.state === 'running').at(-1)
+                const progress = latest?.name
+                const activities = publicAiToolActivities(toolUses)
+                const current = aiMessagesRef.current.find(item => item.id === assistantId)
+                if (current?.toolProgressLabel === progress && JSON.stringify(current?.toolActivities) === JSON.stringify(activities)) return
+                void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
+            }, onRefreshSession, promptImages, assistantId)
+            if (!controller.signal.aborted) await saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolProgressLabel: undefined, toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries } : item))
         } catch (cause) {
             const content = controller.signal.aborted ? 'The live response connection ended on this device. Refresh the conversation before sending again.' : cause instanceof Error ? cause.message : 'The AI request failed.'
             if (assistant && conversation) {
@@ -847,33 +862,17 @@ export function HomeScreen({
                                         ]}
                                     >
                                         <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
-                                        {message.pending && !message.content.trim()
-                                            ? <ThinkingIndicator color={theme.textMuted} isLight={theme.isLight} />
+                                        {message.pending && (!message.content.trim() || !!message.toolProgressLabel)
+                                            ? <ThinkingIndicator color={theme.textMuted} isLight={theme.isLight} label={message.toolProgressLabel || undefined} />
                                             : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
                                         {!!message.imageNames?.length && <Text style={[styles.detailText, { marginTop: 5 }]}>{message.imageNames.map(name => `Image · ${name}`).join('  ')}</Text>}
                                         {message.role === 'assistant' && !!message.durationMs && (
                                             <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
                                         )}
-                                        {message.role === 'assistant' && !!message.thoughtSummary && (
+                                        {message.role === 'assistant' && !message.pending && !!message.toolActivities?.some(tool => tool.targets?.length) && (
                                             <View style={styles.detailBox}>
-                                                <Text style={styles.detailLabel}>Summary</Text>
-                                                <Text style={styles.detailText}>{message.thoughtSummary}</Text>
-                                            </View>
-                                        )}
-                                        {message.role === 'assistant' && !!message.toolUses?.length && (
-                                            <View style={styles.detailBox}>
-                                                <Text style={styles.detailLabel}>{message.pending ? 'Working' : 'Tools'}</Text>
-                                                {message.toolUses.map((tool, index) => (
-                                                    <View key={tool.id || `${tool.name}-${index}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                                                        {tool.state === 'running' && <ActivityIndicator size='small' color={theme.textMuted} />}
-                                                        {tool.state === 'completed' && <Text style={styles.detailText}>✓</Text>}
-                                                        {tool.state === 'error' && <Text style={{ ...styles.detailText, color: theme.danger }}>!</Text>}
-                                                        <View style={{ flex: 1 }}>
-                                                            <Text style={styles.detailText}>{tool.name}{tool.durationMs ? ` · ${formatDuration(tool.durationMs)}` : ''}</Text>
-                                                            {!!tool.summary && <Text numberOfLines={2} style={styles.detailText}>{tool.summary}</Text>}
-                                                            {!!tool.targets?.length && <AiInfrastructureCard targets={tool.targets} theme={theme} language={settings.language} onOpen={onOpenVirtualMachines} onRunAction={onAskAssistant} />}
-                                                        </View>
-                                                    </View>
+                                                {message.toolActivities.map((tool, index) => (
+                                                    tool.targets?.length ? <AiInfrastructureCard key={tool.id || `result-${index}`} targets={tool.targets} theme={theme} language={settings.language} onOpen={onOpenVirtualMachines} onRunAction={onAskAssistant} /> : null
                                                 ))}
                                             </View>
                                         )}
@@ -1009,12 +1008,13 @@ function ChatOnboardingTip({ label, onPress }: { label: string; onPress: () => v
         animation.start()
         return () => animation.stop()
     }, [drawProgress])
-    return <Pressable accessibilityRole='button' accessibilityLabel={`${label}. Tap to dismiss`} onPress={onPress} style={{ position: 'absolute', zIndex: 50, top: 43, right: 0, width: 214, height: 116 }}>
-        <Svg pointerEvents='none' width={72} height={72} viewBox='0 0 24 24' style={{ position: 'absolute', left: 92, top: -36 }} accessibilityElementsHidden>
+    return <Pressable accessibilityRole='button' accessibilityLabel={`${label}. Tap to dismiss`} onPress={onPress} style={{ position: 'absolute', zIndex: 50, top: 43, right: 0, width: 186, height: 116, backgroundColor: 'transparent' }}>
+        <View pointerEvents='none' style={{ position: 'absolute', left: -4, top: -13, width: 190, height: 105, borderRadius: 28, backgroundColor: 'rgba(0,0,0,0.01)', shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 11, shadowOffset: { width: 0, height: 4 }, elevation: 7 }} />
+        <Svg pointerEvents='none' width={72} height={72} viewBox='0 0 24 24' style={{ position: 'absolute', left: 78, top: -22 }} accessibilityElementsHidden>
             <AnimatedSvgPath d={arrowPath} fill='none' stroke={theme.text} strokeOpacity={0.12} strokeWidth={1.5} strokeLinecap='round' strokeLinejoin='round' strokeDasharray='60.2 60.2' strokeDashoffset={drawProgress} />
             <AnimatedSvgPath d={arrowPath} fill='none' stroke={theme.text} strokeWidth={0.7} strokeLinecap='round' strokeLinejoin='round' strokeDasharray='60.2 60.2' strokeDashoffset={drawProgress} />
         </Svg>
-        <Text style={{ position: 'absolute', left: 0, top: 8, width: 95, lineHeight: 18, color: theme.text, fontSize: 13, fontWeight: '700', textAlign: 'left', textShadowColor: theme.textMuted, textShadowRadius: 6 }}>{label}</Text>
+        <Text style={{ position: 'absolute', left: 10, top: 20, width: 112, lineHeight: 18, color: theme.text, fontSize: 13, fontWeight: '700', textAlign: 'left', textShadowColor: theme.textMuted, textShadowRadius: 6 }}>{label}</Text>
     </Pressable>
 }
 
