@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
 
 const calls: Array<{ url: string; init: RequestInit }> = []
@@ -14,7 +15,9 @@ mock.module('./api', () => ({ apiFetch: async (_settings: unknown, url: string, 
     if (transportFailure) throw new Error('Network connection lost')
     return new Response(JSON.stringify(responseBody), { status })
 } }))
-mock.module('expo-crypto', () => ({ randomUUID: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}` }))
+mock.module('expo-crypto', () => ({ CryptoDigestAlgorithm: { SHA256: 'sha256' },
+    digestStringAsync: async (algorithm: string, value: string) => createHash(algorithm).update(value).digest('hex'),
+    randomUUID: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}` }))
 mock.module('expo-document-picker', () => ({ getDocumentAsync: async (options: unknown) => { pickerOptions = options; return pickerResult } }))
 mock.module('expo-file-system', () => ({
     Paths: { cache: '/cache' },
@@ -144,12 +147,29 @@ describe('native mail outgoing attachments', () => {
 })
 
 it('requests a single threaded reaction via Mail without composing a second message', async () => {
+    responseBody = { ok: true, sent: true, emoji: '❤️' }
     await api.sendMailReaction(settings, 'shared:support', 'id/1', '❤️')
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toEndWith('/mail/message/id%2F1/reactions')
-    expect(JSON.parse(String(calls[0].init.body))).toEqual({ mailboxUser: 'shared:support', emoji: '❤️', active: true })
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ mailboxUser: 'shared:support', emoji: '❤️' })
     status = 403
     responseBody = { error: 'Cannot send from this mailbox.' }
     await expect(api.sendMailReaction(settings, 'shared:support', 'id/1', '👍')).rejects.toThrow('Cannot send')
     expect(calls).toHaveLength(2)
+})
+
+it('reuses the reaction key on uncertain delivery and refuses legacy save-only success', async () => {
+    const send = (id: string) => api.sendMailReaction(settings, 'shared:support', id, '👍')
+    status = 502
+    responseBody = { code: 'MAIL_SEND_OUTCOME_UNKNOWN', retryable: false }
+    await expect(send('one')).rejects.toThrow('Delivery is uncertain')
+    expect(calls).toHaveLength(1)
+    status = 200
+    responseBody = { ok: true, active: true }
+    await expect(send('one')).rejects.toThrow('did not confirm')
+    await expect(send('two')).rejects.toThrow('did not confirm')
+    const keys = calls.map(call => new Headers(call.init.headers).get('Idempotency-Key'))
+    expect(keys[0]).toMatch(/^[a-f0-9-]{36}$/)
+    expect(keys[1]).toBe(keys[0])
+    expect(keys[2]).not.toBe(keys[0])
 })

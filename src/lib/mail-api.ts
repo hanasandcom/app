@@ -145,6 +145,7 @@ async function request(settings: AppSettings, path: string, init: RequestInit = 
     }
     if (!response.ok) {
         const body = record(await response.json().catch(() => ({})))
+        if (body.code === 'MAIL_SEND_OUTCOME_UNKNOWN') throw new Error('Delivery is uncertain. Check Sent before taking any further action.')
         throw new Error(string(body.error) || `Mail request failed (${response.status}).`)
     }
     return response
@@ -210,6 +211,7 @@ async function requestAppApi(settings: AppSettings, path: string, init: RequestI
     })
     if (!response.ok) {
         const body = record(await response.json().catch(() => ({})))
+        if (body.code === 'MAIL_SEND_OUTCOME_UNKNOWN') throw new Error('Delivery is uncertain. Check Sent before taking any further action.')
         throw new Error(string(body.error) || `Request failed (${response.status}).`)
     }
     return response
@@ -221,9 +223,16 @@ export async function loadMailReactions(settings: AppSettings, mailboxUser: stri
     return { counts, mine: array(body.mine).filter((item): item is string => typeof item === 'string') }
 }
 export async function sendMailReaction(settings: AppSettings, mailboxUser: string, messageId: string, emoji: string) {
-    await request(settings, `mail/message/${encodeURIComponent(messageId)}/reactions`, {
-        method: 'POST', body: JSON.stringify({ mailboxUser, emoji, active: true }),
+    // A reaction has no undo. Derive a stable UUIDv8 across restarts and devices.
+    const scope = JSON.stringify(['mail-reaction-v1', settings.userId, mailboxUser, messageId, emoji])
+    const hex = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, scope)
+    const variant = ((parseInt(hex[16], 16) & 3) | 8).toString(16)
+    const key = [hex.slice(0, 8), hex.slice(8, 12), '8' + hex.slice(13, 16), variant + hex.slice(17, 20), hex.slice(20, 32)].join('-')
+    const response = await request(settings, `mail/message/${encodeURIComponent(messageId)}/reactions`, {
+        method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ mailboxUser, emoji }),
     })
+    const result = record(await response.json())
+    if (result.sent !== true || result.emoji !== emoji) throw new Error('Mail did not confirm that a reply was sent.')
 }
 export async function loadMailReminders(settings: AppSettings, mailboxUser: string): Promise<MailReminder[]> {
     const body = record(await (await request(settings, `mail/reminders?${query({ mailboxUser })}`)).json())
