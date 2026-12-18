@@ -889,19 +889,21 @@ function HistoryAction({ label, icon, onPress, theme, danger = false }: { label:
 }
 
 function ChatOnboardingTip({ label, onPress }: { label: string; onPress: () => void }) {
-    const drawProgress = useRef(new Animated.Value(260)).current
+    const drawProgress = useRef(new Animated.Value(60.2)).current
+    const theme = useAppTheme()
+    const arrowPath = 'M2 20 C8 20 14 16 14 12 C14 8 8 8 8 12 C8 18 19 19 19 4 L16.5 6.5 L19 4 L21.5 6.5'
     useEffect(() => {
-        drawProgress.setValue(260)
+        drawProgress.setValue(60.2)
         const animation = Animated.timing(drawProgress, { toValue: 0, duration: 1500, easing: Easing.out(Easing.cubic), useNativeDriver: false })
         animation.start()
         return () => animation.stop()
     }, [drawProgress])
-    return <Pressable accessibilityRole='button' accessibilityLabel={`${label}. Tap to dismiss`} onPress={onPress} style={{ position: 'absolute', zIndex: 50, top: 43, right: 0, width: 170, height: 116 }}>
-        <Svg pointerEvents='none' width={150} height={104} viewBox='0 0 150 104' style={{ position: 'absolute', left: -35, top: -35 }} accessibilityElementsHidden>
-            <AnimatedSvgPath d='M135 96 C115 96 106 85 111 74 C116 61 134 61 143 69 C150 78 144 88 134 83 C125 79 127 69 139 60 C149 48 150 31 140 8 M128 12 L140 8 L145 20' fill='none' stroke='#FFFFFF' strokeOpacity={0.08} strokeWidth={6} strokeLinecap='round' strokeLinejoin='round' strokeDasharray='260' strokeDashoffset={drawProgress} />
-            <AnimatedSvgPath d='M135 96 C115 96 106 85 111 74 C116 61 134 61 143 69 C150 78 144 88 134 83 C125 79 127 69 139 60 C149 48 150 31 140 8 M128 12 L140 8 L145 20' fill='none' stroke='#FFFFFF' strokeWidth={2.7} strokeLinecap='round' strokeLinejoin='round' strokeDasharray='260' strokeDashoffset={drawProgress} />
+    return <Pressable accessibilityRole='button' accessibilityLabel={`${label}. Tap to dismiss`} onPress={onPress} style={{ position: 'absolute', zIndex: 50, top: 43, right: 0, width: 214, height: 116 }}>
+        <Svg pointerEvents='none' width={72} height={72} viewBox='0 0 24 24' style={{ position: 'absolute', left: 92, top: -36 }} accessibilityElementsHidden>
+            <AnimatedSvgPath d={arrowPath} fill='none' stroke={theme.text} strokeOpacity={0.12} strokeWidth={1.5} strokeLinecap='round' strokeLinejoin='round' strokeDasharray='60.2 60.2' strokeDashoffset={drawProgress} />
+            <AnimatedSvgPath d={arrowPath} fill='none' stroke={theme.text} strokeWidth={0.7} strokeLinecap='round' strokeLinejoin='round' strokeDasharray='60.2 60.2' strokeDashoffset={drawProgress} />
         </Svg>
-        <Text style={{ position: 'absolute', left: 0, top: 52, width: 96, color: '#FFFFFF', fontSize: 13, fontWeight: '700', textAlign: 'left', textShadowColor: 'rgba(255,255,255,0.35)', textShadowRadius: 6 }}>{label}</Text>
+        <Text style={{ position: 'absolute', left: 0, top: 8, width: 95, lineHeight: 18, color: theme.text, fontSize: 13, fontWeight: '700', textAlign: 'left', textShadowColor: theme.textMuted, textShadowRadius: 6 }}>{label}</Text>
     </Pressable>
 }
 
