@@ -8,6 +8,7 @@ export type WorkspaceMessage = Omit<AiChatMessage, 'role'> & {
     role: 'user' | 'assistant' | 'tool'
     modelName?: string | null
     metadata?: Record<string, unknown>
+    previewSlots?: import('./ai-image-slots').ImageBatch['files']
 }
 export type AiConversation = {
     id: string
@@ -96,7 +97,7 @@ function workspaceUrl(settings: AppSettings, path: string) { return endpoint(set
 function normalizeMessage(value: Omit<WorkspaceMessage, 'createdAt'> & { createdAt: number | string }): WorkspaceMessage {
     const createdAt = typeof value.createdAt === 'number' ? value.createdAt : Date.parse(value.createdAt)
     return {
-        ...value, createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
+        ...value, previewSlots: undefined, createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
         durationMs: value.durationMs ?? (typeof value.metadata?.durationMs === 'number' ? value.metadata.durationMs : undefined),
         thoughtSummary: value.thoughtSummary ?? (typeof value.metadata?.thoughtSummary === 'string' ? value.metadata.thoughtSummary : undefined),
         toolProgressLabel: value.toolProgressLabel ?? (typeof value.metadata?.toolProgressLabel === 'string' ? value.metadata.toolProgressLabel : undefined),
@@ -332,6 +333,95 @@ export function sanitizeAiArtifacts(value: unknown): AiStructuredArtifact[] {
     return safe
 }
 
+async function prepareAiSocket(sessionSettings: AppSettings, signal: AbortSignal) {
+    const httpsSocketUrl = endpoint(sessionSettings.apiBaseUrl, 'client/ws/gpt')
+    const socketUrl = httpsSocketUrl.replace(/^https:/, 'wss:')
+    if (!sessionSettings.userId || !sessionSettings.authToken) throw new Error('Sign in to use Hanasand AI.')
+    const proof = await createDeviceProof(sessionSettings.authToken, 'GET', httpsSocketUrl)
+    if (signal.aborted) throw Object.assign(new Error('Stopped listening for this response.'), { name: 'AbortError' })
+    const NativeSocket = WebSocket as unknown as new (url: string, protocols?: string[], options?: { headers: Record<string, string> }) => WebSocket
+    const headers: Record<string, string> = {
+        Authorization: `Bearer ${sessionSettings.authToken}`,
+        id: sessionSettings.userId,
+        dpop: proof.proof,
+        'x-device-proof-url': proof.url,
+        'x-device-proof-method': 'GET',
+        'x-device-public-jwk': JSON.stringify(await getDevicePublicJwk()),
+        ...(sessionSettings.impersonationToken ? { 'x-impersonation-token': sessionSettings.impersonationToken } : {}),
+    }
+    if (signal.aborted) throw new Error('Observer closed.')
+    return { createSocket: () => new NativeSocket(socketUrl, undefined, { headers }), proof }
+}
+
+/** A warm, receive-only conversation stream. Upload hints are its sole outbound events after auth. */
+export function observeAiWorkspace(settings: AppSettings, receive: (event: Record<string, unknown>) => void, onReconnect?: () => void) {
+    const controller = new AbortController()
+    let active: WebSocket | undefined
+    let authenticated = false
+    let timer: ReturnType<typeof setTimeout>
+    let backoff = 1000
+    let hasConnected = false
+    const uploads = new Map<string, { expiresAt: number; frames: string[] }>()
+    const reconnect = () => {
+        if (controller.signal.aborted) return
+        clearTimeout(timer)
+        active = undefined
+        authenticated = false
+        timer = setTimeout(connect, backoff)
+        backoff = Math.min(backoff * 2, 30000)
+    }
+    async function connect() {
+        if (!settings.userId || !settings.authToken || controller.signal.aborted) return
+        try {
+            const { createSocket, proof } = await prepareAiSocket(settings, controller.signal)
+            const socket = createSocket()
+            if (controller.signal.aborted) { socket.close(); return }
+            active = socket
+            timer = setTimeout(() => socket.close(), 15000)
+            socket.onopen = () => socket.send(JSON.stringify({ type: 'auth', id: settings.userId, token: settings.authToken, dpop: proof.proof }))
+            socket.onclose = reconnect
+            socket.onerror = () => socket.close()
+            socket.onmessage = event => {
+                if (controller.signal.aborted || active !== socket) return
+                try {
+                    const body = JSON.parse(String(event.data))
+                    if (body.type === 'auth_error') { socket.close(); return }
+                    if (body.type === 'auth_ok') {
+                        clearTimeout(timer)
+                        backoff = 1000
+                        authenticated = true
+                        for (const [id, batch] of uploads) {
+                            if (batch.expiresAt <= Date.now()) uploads.delete(id)
+                            else for (const frame of batch.frames) socket.send(frame)
+                        }
+                        if (hasConnected) onReconnect?.()
+                        hasConnected = true
+                    } else if (authenticated && typeof body.conversationId === 'string') receive(body)
+                } catch { /* Ignore an invalid observer event without interrupting the prompt socket. */ }
+            }
+        } catch { reconnect() }
+    }
+    void connect()
+    return {
+        send(notice: import('./ai-image-slots').ImageNotice) {
+            if (controller.signal.aborted) return
+            const serialized = JSON.stringify(notice)
+            if (notice.type === 'image_slots') {
+                if (!notice.count) uploads.delete(notice.messageId)
+                else uploads.set(notice.messageId, { expiresAt: Date.now() + 120000, frames: [serialized] })
+            } else uploads.get(notice.messageId)?.frames.push(serialized)
+            if (authenticated && active?.readyState === WebSocket.OPEN) {
+                try { active.send(serialized); return } catch { active.close() }
+            }
+        },
+        close() {
+            controller.abort()
+            clearTimeout(timer)
+            active?.close()
+        },
+    }
+}
+
 /** The authenticated server owns tool execution and keeps the model turn running through its final answer. */
 export async function runHanasandPrompt(
     settings: AppSettings,
@@ -356,28 +446,14 @@ export async function runHanasandPrompt(
     const toolUses: NonNullable<AiRunDetails['toolUses']> = []
     let artifacts: AiStructuredArtifact[] = []
     const connectAndRun = async (sessionSettings: AppSettings) => {
-        const httpsSocketUrl = endpoint(sessionSettings.apiBaseUrl, 'client/ws/gpt')
-        const socketUrl = httpsSocketUrl.replace(/^https:/, 'wss:')
-        if (!sessionSettings.userId || !sessionSettings.authToken) throw new Error('Sign in to use Hanasand AI.')
-        const proof = await createDeviceProof(sessionSettings.authToken, 'GET', httpsSocketUrl)
-        if (signal.aborted) throw Object.assign(new Error('Stopped listening for this response.'), { name: 'AbortError' })
-        const NativeSocket = WebSocket as unknown as new (url: string, protocols?: string[], options?: { headers: Record<string, string> }) => WebSocket
-        const headers: Record<string, string> = {
-            Authorization: `Bearer ${sessionSettings.authToken}`,
-            id: sessionSettings.userId,
-            dpop: proof.proof,
-            'x-device-proof-url': proof.url,
-            'x-device-proof-method': 'GET',
-            'x-device-public-jwk': JSON.stringify(await getDevicePublicJwk()),
-            ...(sessionSettings.impersonationToken ? { 'x-impersonation-token': sessionSettings.impersonationToken } : {}),
-        }
+        const { createSocket, proof } = await prepareAiSocket(sessionSettings, signal)
+        const socket = createSocket()
         return await new Promise<string>((resolve, reject) => {
             let sent = false
             let content = ''
             let settled = false
             let authenticated = false
             let snapshotClients: Array<{ name?: string; model?: { tps?: number } }> | null = null
-            const socket = new NativeSocket(socketUrl, undefined, { headers })
             const cleanup = () => { clearTimeout(timeout); signal.removeEventListener('abort', abort); socket.onclose = null; socket.onerror = null; socket.close() }
             const finish = (error?: Error, result?: string) => {
                 if (settled) return
@@ -430,7 +506,7 @@ export async function runHanasandPrompt(
                         submitWhenReady()
                         return
                     }
-                    if (!sent || body.conversationId !== conversationId) return
+                    if (!sent || body.conversationId !== conversationId || (assistantMessageId && body.assistantMessageId && body.assistantMessageId !== assistantMessageId)) return
                     if (body.type === 'prompt_tool') {
                         const id = String(body.toolId || `tool-${toolUses.length}`)
                         const index = toolUses.findIndex(tool => tool.id === id)

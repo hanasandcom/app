@@ -35,7 +35,7 @@ import { VirtualMachinesScreen } from './screens/VirtualMachinesScreen'
 import { nativeToolForPath } from './lib/native-tool-navigation'
 import { organizationSectionForPath } from './lib/organization-navigation'
 import { fetchOrganizationsWithRetry, logOutCurrentAccountSession, type Organization } from './lib/profile-api'
-import type { SiteNavigationItem } from './data/site-navigation'
+import { siteNavigation, type SiteNavigationItem } from './data/site-navigation'
 import { clearPersistedMailList, defaultSettings, loadAiChat, loadSettings, loadStoredThemeMode, saveAiChat, saveSettings, saveThemePreference, settingsWriteRevision } from './lib/storage'
 import { clearRecentGalleryCache } from './lib/gallery-albums'
 import { getThemePalette, type ThemeMode } from './theme/tokens'
@@ -828,6 +828,7 @@ export default function App() {
                                 }]}>
                                 <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
                                     visible={genericPressOpen || activeRouteName === 'Home'} shortcut={genericPressMounted}
+                                    routeItems={siteNavigation(settings.userId, navigationAccess)} onOpenRoute={item => { minimizeChat(); openPage(item) }}
                                     onClose={dismissGenericPress} onNavigate={navigateFromChat} onDestination={openAssistantDestination}
                                     onRefreshSession={refreshImagesSession} quickPrompt={quickPrompt} onQuickPromptConsumed={() => setQuickPrompt('')}
                                     onOpenVirtualMachines={() => { minimizeChat(); openVms() }} onAskAssistant={askAssistant}

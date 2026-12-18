@@ -1,11 +1,12 @@
+import { HostPowerControls } from './HostPowerControls'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, Clock, Cpu, FileText, HardDrive, KeyRound, LayoutDashboard, MemoryStick, RefreshCw, Server, Terminal, X, type LucideIcon } from 'lucide-react-native'
-import { ActivityIndicator, Modal, Pressable, View } from 'react-native'
-import { Text, TextInput } from '../../components/LocalizedText'
+import { ActivityIndicator, View } from 'react-native'
+import { Text } from '../../components/LocalizedText'
 import { GlassCard, InlineNotice, PillButton } from '../../components/ui'
 import { useAppTheme } from '../../theme/context'
 import type { AppSettings } from '../../types'
-import { loadHostAccess, loadHostMetrics, loadHostPowerImpact, loadHostUpdates, pendingUpdateTiming, requestHostPowerAction, type HostIdentity, type HostMetrics, type HostPowerAction, type HostPowerImpact, type HostUpdates } from '../../lib/account-system-tools'
+import { loadHostAccess, loadHostMetrics, loadHostPowerImpact, loadHostUpdates, pendingUpdateTiming, type HostIdentity, type HostMetrics, type HostPowerAction, type HostPowerImpact, type HostUpdates } from '../../lib/account-system-tools'
 import { openHostConsole } from '../../lib/host-console'
 import { TerminalSurface } from '../terminal/TerminalSurface'
 import type { TerminalChannel } from '../terminal/channel'
@@ -34,9 +35,6 @@ export function HostDetailsPanel({ hostId, settings, initialTab = 'overview', on
     const [error, setError] = useState('')
     const [busy, setBusy] = useState(false)
     const [updateGroup, setUpdateGroup] = useState<'pending' | 'history' | 'installed'>('pending')
-    const [powerDialog, setPowerDialog] = useState<HostPowerAction | null>(null)
-    const [powerStage, setPowerStage] = useState<1 | 2>(1)
-    const [typedName, setTypedName] = useState('')
     const [monitoring, setMonitoring] = useState(false)
     const [monitorAction, setMonitorAction] = useState<HostPowerAction | null>(null)
     const [powerNotice, setPowerNotice] = useState('')
@@ -100,31 +98,6 @@ export function HostDetailsPanel({ hostId, settings, initialTab = 'overview', on
         catch (cause) { setError(cause instanceof Error ? cause.message : 'Host console could not be opened.') }
     }, [tab, identity, consoleChannel, settings])
 
-    const openPower = (action: HostPowerAction) => { setTypedName(''); setPowerStage(1); setPowerNotice(''); setPowerDialog(action) }
-    const closePower = () => { if (!monitoring) { setPowerDialog(null); setTypedName('') } }
-    const continuePower = async () => {
-        if (!identity || !powerDialog || typedName.trim().toLocaleLowerCase() !== label.toLocaleLowerCase()) return
-        try {
-            const fresh = await loadHostPowerImpact(settings, identity, new AbortController().signal)
-            setImpact(fresh)
-            setPowerStage(2)
-        } catch (cause) { setError(cause instanceof Error ? cause.message : 'Host VM activity could not be verified.') }
-    }
-    const confirmPower = async () => {
-        if (!identity || !powerDialog || !impact) return
-        try {
-            setBusy(true)
-            await requestHostPowerAction(settings, identity, powerDialog, typedName.trim(), impact, new AbortController().signal)
-            setPowerNotice(`${powerDialog === 'poweroff' ? 'Power off' : 'Reboot'} requested for ${label}. Checking host status…`)
-            setMonitorAction(powerDialog)
-            setMonitoring(true)
-            setPowerDialog(null)
-        } catch (cause) {
-            const message = cause instanceof Error ? cause.message : 'The host power request could not be confirmed.'
-            setError(message)
-            try { const fresh = await loadHostPowerImpact(settings, identity, new AbortController().signal); setImpact(fresh); setPowerStage(1) } catch { /* preserve the explicit server error */ }
-        } finally { setBusy(false) }
-    }
     const closeConsole = () => { consoleChannel?.close(); setConsoleChannel(null) }
     const muted = { color: theme.textMuted, fontSize: 14, lineHeight: 20 }
     const value = (title: string, content: string) => <View key={title} style={{ gap: 3, flex: 1, minWidth: 0 }}><Text style={muted}>{title}</Text><Text selectable style={{ color: theme.text, fontSize: 15, fontWeight: '600' }}>{content || 'Not reported'}</Text></View>
@@ -162,8 +135,12 @@ export function HostDetailsPanel({ hostId, settings, initialTab = 'overview', on
         {tab === 'overview' && <>
             <GlassCard style={{ gap: 10 }}><Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Host overview</Text><Text style={muted}>Last verified {impact?.checkedAt ? formatDate(impact.checkedAt) : 'Not reported'}{busy ? ' · Refreshing in background' : ''}</Text>
                 <Text style={{ color: theme.text, fontSize: 15 }}>{impact ? `${impact.runningVmCount} running ${impact.runningVmCount === 1 ? 'VM' : 'VMs'} on this host` : 'Running VM count unavailable'}{impact?.unverifiedVmCount ? ` · ${impact.unverifiedVmCount} VM status${impact.unverifiedVmCount === 1 ? '' : 'es'} unverified` : ''}</Text>
-                {impact?.unverifiedVmCount ? <InlineNotice message='Some VM statuses could not be verified. The power action will show this before you confirm.' /> : null}
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}><PillButton label='Power off' tone='danger' disabled={!canPower || monitoring} onPress={() => openPower('poweroff')} /><PillButton label='Reboot' disabled={!canPower || monitoring} onPress={() => openPower('reboot')} /><PillButton label='Refresh status' disabled={busy} onPress={() => void refresh()} /></View>
+                {impact?.unverifiedVmCount ? <InlineNotice message='Some VM statuses could not be verified. Power actions need a verified status.' /> : null}
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{identity && <HostPowerControls settings={settings} identity={identity} disabled={!canPower || monitoring} onRequested={action => {
+                    setPowerNotice(`${action === 'poweroff' ? 'Power off' : 'Reboot'} requested for ${label}. Checking host status…`)
+                    setMonitorAction(action)
+                    setMonitoring(true)
+                }} />}<PillButton label='Refresh status' disabled={busy} onPress={() => void refresh()} /></View>
                 {!canPower && <Text style={muted}>Power controls require owner or editor access, a verified online host, and your own signed-in account.</Text>}
             </GlassCard>
             {metrics && <GlassCard><Text style={{ color: theme.text, fontWeight: '700' }}>Current resources</Text><Text style={muted}>CPU {metrics.cpuPercent === null ? 'Unavailable' : `${metrics.cpuPercent.toFixed(1)}%`} · Memory {metrics.memoryPercent === null ? 'Unavailable' : `${metrics.memoryPercent.toFixed(1)}%`}</Text><PillButton small label='View metrics' onPress={() => setTab('metrics')} /></GlassCard>}
@@ -193,14 +170,5 @@ export function HostDetailsPanel({ hostId, settings, initialTab = 'overview', on
             {consoleChannel ? <TerminalSurface key={consoleChannel.id} channel={consoleChannel} active onFailure={() => { closeConsole(); setError('Host console display stopped. Reopen it to reconnect.') }} /> : <Text style={muted}>Console is closed. Reopen it when needed.</Text>}
             {!consoleChannel && <PillButton label='Connect to console' disabled={Boolean(settings.impersonationToken || settings.impersonatingUserId)} onPress={() => { try { setConsoleChannel(openHostConsole(settings, identity || '')) } catch (cause) { setError(cause instanceof Error ? cause.message : 'Host console could not be opened.') } }} />}
         </GlassCard>}
-        <Modal visible={Boolean(powerDialog)} transparent animationType='fade' onRequestClose={closePower}>
-            <View style={{ flex: 1, justifyContent: 'center', padding: 22, backgroundColor: 'rgba(0,0,0,0.64)' }}>
-                <GlassCard style={{ gap: 14, backgroundColor: theme.surface, borderColor: theme.surfaceBorder }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><Text style={{ color: theme.text, fontSize: 18, fontWeight: '700', flex: 1 }}>{powerStage === 1 ? `Are you sure you want to ${powerDialog === 'poweroff' ? 'power off' : 'reboot'} ${label}?` : 'This could interrupt production. Are you absolutely sure?'}</Text><Pressable accessibilityRole='button' accessibilityLabel='Cancel' disabled={monitoring} onPress={closePower}><X color={theme.textMuted} size={20} /></Pressable></View>
-                    {powerStage === 1 ? <><Text style={muted}>Type {label} to continue.{impact && ` ${impact.runningVmCount} running ${impact.runningVmCount === 1 ? 'VM' : 'VMs'} will be affected.`}{impact?.unverifiedVmCount ? ` ${impact.unverifiedVmCount} more VM status${impact.unverifiedVmCount === 1 ? '' : 'es'} could not be verified.` : ''}</Text><TextInput accessibilityLabel={`Type ${label} to confirm`} value={typedName} onChangeText={setTypedName} autoCapitalize='words' autoCorrect={false} placeholder={label} placeholderTextColor={theme.textSoft} style={{ color: theme.text, backgroundColor: theme.ambientNeutral, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12 }} /><View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}><PillButton label='Cancel' disabled={busy} onPress={closePower} /><PillButton label='Continue' disabled={busy || typedName.trim().toLocaleLowerCase() !== label.toLocaleLowerCase()} onPress={() => void continuePower()} /></View></> : <><Text style={muted}>This sends a {powerDialog === 'poweroff' ? 'power-off' : 'reboot'} request to the {label} host. Status is checked afterward; the request may interrupt production workloads.{impact && ` ${impact.runningVmCount} running ${impact.runningVmCount === 1 ? 'VM' : 'VMs'} are currently on this host.`}</Text>{impact?.unverifiedVmCount ? <InlineNotice message={`${impact.unverifiedVmCount} VM status${impact.unverifiedVmCount === 1 ? '' : 'es'} could not be verified.`} tone='error' /> : null}<View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}><PillButton label='Cancel' disabled={busy} onPress={closePower} /><PillButton label='Confirm' tone={powerDialog === 'poweroff' ? 'danger' : undefined} disabled={busy || !impact || !canPower} onPress={() => void confirmPower()} /></View></>}
-                    {busy && <ActivityIndicator color={theme.accent} />}
-                </GlassCard>
-            </View>
-        </Modal>
     </View>
 }

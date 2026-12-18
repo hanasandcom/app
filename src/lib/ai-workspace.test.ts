@@ -259,3 +259,37 @@ describe('AI history readiness', () => {
         expect(api.aiMessageLabel({ ...assistant, role: 'user' })).toBe('You')
     })
 })
+
+describe('shared conversation observer', () => {
+    it('queues a tiny image envelope until authentication then closes without submitting a prompt', async () => {
+        const stream = api.observeAiWorkspace(settings, () => {})
+        const notice = { type: 'image_slots' as const, count: 25, conversationId: 'chat', messageId: 'user' }
+        stream.send(notice)
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(FakeSocket.sent).toEqual([notice])
+        stream.close()
+        expect(FakeSocket.closed).toBe(1)
+    })
+
+    it('merges a companion turn by ID, hides tool markup and keeps its ordered result without execution', async () => {
+        const { mergeObserverTurn } = await import('./ai-observer')
+        const buffers = new Map<string, string>()
+        const base = { conversationId: 'chat', assistantMessageId: 'assistant' }
+        const started = { ...base, type: 'prompt_started', userMessage: { id: 'user', content: 'Show my VMs', files: [{ id: 'photo' }] } }
+        let messages = mergeObserverTurn([], started, buffers)
+        messages = mergeObserverTurn(messages, started, buffers)
+        expect(messages).toHaveLength(2)
+        expect(messages[0].metadata?.files).toEqual([{ id: 'photo' }])
+        messages = mergeObserverTurn(messages, { ...base, type: 'prompt_delta', delta: 'Hello <tool_call>foo' }, buffers)
+        expect(messages[1].content).toBe('Hello ')
+        messages = mergeObserverTurn(messages, { ...base, type: 'prompt_tool', toolId: 'one', toolProgressLabel: 'Checking VM access' }, buffers)
+        expect(messages[1].toolProgressLabel).toBe('Checking VM access')
+        messages = mergeObserverTurn(messages, { ...base, type: 'prompt_tool', toolId: 'one', toolState: 'completed' }, buffers)
+        messages = mergeObserverTurn(messages, { ...base, type: 'prompt_complete', content: 'Done' }, buffers)
+        expect(messages[1].toolActivities).toHaveLength(1)
+        expect(messages[1].pending).toBeFalse()
+        expect(messages[1].content).toBe('Done')
+        expect(buffers.size).toBe(0)
+        expect(mergeObserverTurn(messages, started, buffers)).toBe(messages)
+    })
+})

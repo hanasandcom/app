@@ -1,3 +1,6 @@
+import { shortcutDefault, shortcutRoutes } from '../lib/shortcut-routes'
+import type { SiteNavigationItem } from '../data/site-navigation'
+import { HostPowerControls } from '../features/virtual-machines/HostPowerControls'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
@@ -76,7 +79,7 @@ function AiInfrastructureCard({ targets, theme, language, onOpen, onRunAction }:
     </View>
 }
 
-function AiArtifactCard({ artifact, theme, onOpenMessage, onDestination }: { onDestination: (destination: string) => void; artifact: AiStructuredArtifact; theme: ThemePalette; onOpenMessage?: (mailboxUser: string, mailboxId: string | undefined, messageId: string) => void }) {
+function AiArtifactCard({ settings, artifact, theme, onOpenMessage, onDestination }: { settings: AppSettings; onDestination: (destination: string) => void; artifact: AiStructuredArtifact; theme: ThemePalette; onOpenMessage?: (mailboxUser: string, mailboxId: string | undefined, messageId: string) => void }) {
     const labelColor = theme.accentAlt
     if (artifact.type === 'app_navigation') return <Pressable accessibilityRole='button' onPress={() => onDestination(artifact.data.destination)} style={{ paddingVertical: 12 }}>
         <Text style={{ color: labelColor }}>Open {artifact.data.label}</Text>
@@ -86,7 +89,7 @@ function AiArtifactCard({ artifact, theme, onOpenMessage, onDestination }: { onD
         return <View style={{ gap: 6, padding: 12, borderRadius: 12, backgroundColor: theme.surface }}>
             <Text style={{ color: theme.text }}>{action === 'reboot' ? 'Reboot' : 'Power off'} {host.displayName}</Text>
             <Text style={{ color: theme.textMuted }}>{runningVmCount} running VMs · {unverifiedVmCount} unverified</Text>
-            <Pressable accessibilityRole='button' onPress={() => onDestination('infrastructure')}><Text style={{ color: labelColor }}>Open Infra</Text></Pressable>
+            {(host.id === 'inspur' || host.id === 'ovh') && <HostPowerControls settings={settings} identity={host.id} only={action} />}
         </View>
     }
     if (artifact.type === 'mail_search_results') return <View style={{ marginTop: 8, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.background }}>
@@ -191,25 +194,38 @@ function ThinkingIndicator({ color, isLight, label: labelOverride }: { color: st
     </View>
 }
 
+import { observeAiWorkspace } from '../lib/ai-workspace'
+import { mergeObserverTurn } from '../lib/ai-observer'
+import { previewRows, updateImageBatches, type ImageBatch, type ImageNotice } from '../lib/ai-image-slots'
+
+function PhotoSkeleton() {
+    const theme = useAppTheme()
+    return <View accessible accessibilityLabel='Loading photo' style={{ width: 92, height: 92, borderRadius: 12, backgroundColor: theme.surfaceBorderSoft }} />
+}
+
 function ChatPhoto({ settings, id, name }: { settings: AppSettings; id: string; name: string }) {
     const [uri, setUri] = useState('')
+    const [failed, setFailed] = useState(false)
     useEffect(() => {
         const controller = new AbortController()
+        setUri('')
+        setFailed(false)
         void loadGalleryAlbumImage(settings, id, true, controller.signal).then(value => {
             if (!controller.signal.aborted) setUri(value)
-        }).catch(() => {})
+        }).catch(() => { if (!controller.signal.aborted) setFailed(true) })
         return () => controller.abort()
     }, [id, settings.userId, settings.authToken, settings.cdnBaseUrl])
     return uri ? <Image accessibilityLabel={name} source={{ uri }} style={{ width: 92, height: 92, borderRadius: 12 }} />
-        : <Text numberOfLines={1} style={{ maxWidth: 110 }}>{name}</Text>
+        : failed ? <Text numberOfLines={1} style={{ maxWidth: 110 }}>{name}</Text> : <PhotoSkeleton />
 }
 
 function ChatPhotos({ settings, message }: { settings: AppSettings; message: WorkspaceMessage }) {
-    const files = Array.isArray(message.metadata?.files) && !message.metadata?.promptPortalId
-        ? message.metadata.files.slice(0, 25).filter(file => typeof file?.id === 'string' && /^[a-f0-9-]{36}$/i.test(file.id) && typeof file.name === 'string' && /^image\//.test(file.type)) : []
+    const files = message.previewSlots ? message.previewSlots
+        : Array.isArray(message.metadata?.files) && !message.metadata?.promptPortalId
+            ? message.metadata.files.slice(0, 25).filter(file => typeof file?.id === 'string' && /^[a-f0-9-]{36}$/i.test(file.id) && typeof file.name === 'string' && /^image\//.test(file.type)) : []
     if (!files.length) return message.imageNames?.length ? <Text>{message.imageNames.join(' · ')}</Text> : null
     return <ScrollView horizontal contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
-        {files.map(file => <ChatPhoto key={file.id} settings={settings} id={file.id} name={file.name} />)}
+        {files.map((file, index) => file ? <ChatPhoto key={file.id + index} settings={settings} id={file.id} name={file.name} /> : <PhotoSkeleton key={index} />)}
     </ScrollView>
 }
 
@@ -221,7 +237,7 @@ export function HomeScreen({
     onQuickPromptConsumed,
     onOpenVirtualMachines,
     onAskAssistant,
-    visible: isFocused, shortcut, onClose, onNavigate, onDestination,
+    visible: isFocused, shortcut, routeItems, onOpenRoute, onClose, onNavigate, onDestination,
     onOpenMailMessage,
 }: {
     settings: AppSettings
@@ -234,6 +250,8 @@ export function HomeScreen({
     onAskAssistant?: (prompt: string) => void
     visible: boolean
     shortcut: boolean
+    routeItems: SiteNavigationItem[]
+    onOpenRoute: (item: SiteNavigationItem) => void
     onClose: () => void
     onNavigate: (input: string) => boolean
     onDestination: (destination: string) => void
@@ -314,7 +332,11 @@ export function HomeScreen({
         .filter(item => historyShowArchived ? Boolean(item.archivedAt) : !item.archivedAt)
         .slice()
         .sort((left, right) => Number(Boolean(right.workspaceMeta?.sidebarPinnedAt)) - Number(Boolean(left.workspaceMeta?.sidebarPinnedAt)) || Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
-    const latestMessages = workspaceMessages(activeConversation?.messages || [], portalConversationRef.current === portalScope ? portalItems : [])
+    const [imageBatches, setImageBatches] = useState<ImageBatch[]>([])
+    const observer = useRef<ReturnType<typeof observeAiWorkspace> | null>(null)
+    const localTurn = useRef('')
+    const chatRows = activeConversation?.messages || []
+    const latestMessages = workspaceMessages([...chatRows, ...previewRows(imageBatches, activeConversationId, chatRows)], portalConversationRef.current === portalScope ? portalItems : [])
     const isNewChat = latestMessages.length === 0
     const suggestions = newChatSuggestions(conversations, activeConversationId)
     const showNewChatWelcome = !workspaceLoading && !aiUnavailable && isNewChat
@@ -394,6 +416,80 @@ export function HomeScreen({
         conversationsRef.current = next
         if (mountedRef.current) setConversations(next)
     }
+    useEffect(() => {
+        setImageBatches([])
+        const buffers = new Map<string, string>()
+        const controller = new AbortController()
+        let syncing = false
+        const reconcileCompanion = async () => {
+            if (syncing || controller.signal.aborted) return
+            syncing = true
+            try {
+                const remote = await fetchAiWorkspaceWithRetry(settings, controller.signal)
+                if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
+                const byId = new Map(remote.map(chat => [chat.id, chat]))
+                const local = conversationsRef.current.map(chat => {
+                    const server = byId.get(chat.id)
+                    if (!server) return chat
+                    byId.delete(chat.id)
+                    const rows = new Map(chat.messages.map(row => [row.id, row]))
+                    let changed = false
+                    for (const row of server.messages) {
+                        if (row.id === localTurn.current || pendingMessageSync.current.has(`${chat.id}:${row.id}`)) continue
+                        const previous = rows.get(row.id)
+                        if (previous && (!previous.pending || row.pending)) continue
+                        rows.set(row.id, row)
+                        changed = true
+                    }
+                    if (!changed) return chat
+                    const messages = [...rows.values()].sort((a, b) => a.createdAt - b.createdAt)
+                    if (selectedConversationRef.current === chat.id) aiMessagesRef.current = messages
+                    return { ...chat, messages, updatedAt: server.updatedAt }
+                })
+                for (const id of byId.keys()) persistedConversationIds.current.add(id)
+                updateConversations([...local, ...byId.values()])
+            } catch { /* Retain local drafts and continue listening for live events. */ }
+            finally { syncing = false }
+        }
+        const stream = observeAiWorkspace(settings, event => {
+            if (currentAccountScope.current !== accountScope || typeof event.conversationId !== 'string') return
+            if (event.type === 'image_slots' || event.type === 'image_ready') {
+                setImageBatches(previous => updateImageBatches(previous, event as ImageNotice))
+                // A Gallery-only upload can complete without a model turn.
+                if (event.type === 'image_slots' && event.count === 0 && !conversationsRef.current
+                    .find(chat => chat.id === event.conversationId)?.messages.some(row => row.id === event.messageId)) void reconcileCompanion()
+                return
+            }
+            const user = event.userMessage as { id?: string } | undefined
+            if (event.type === 'prompt_started' && user?.id) {
+                const notice: ImageNotice = { type: 'image_slots', count: 0, conversationId: event.conversationId, messageId: user.id }
+                setImageBatches(previous => updateImageBatches(previous, notice))
+                if (event.assistantMessageId === localTurn.current) stream.send(notice)
+            }
+            if (!event.assistantMessageId || event.assistantMessageId === localTurn.current) return
+            const conversation = conversationsRef.current.find(row => row.id === event.conversationId)
+            if (!conversation) {
+                if (event.type === 'prompt_started' || event.type === 'prompt_complete') void reconcileCompanion()
+                return
+            }
+            const messages = mergeObserverTurn(conversation.messages, event, buffers)
+            if (messages === conversation.messages) return
+            if (selectedConversationRef.current === conversation.id) aiMessagesRef.current = messages
+            updateConversations(conversationsRef.current.map(row => row === conversation ? { ...row, messages, updatedAt: new Date().toISOString() } : row))
+        }, reconcileCompanion)
+        observer.current = stream
+        const foreground = AppState.addEventListener('change', state => {
+            if (state === 'active') void reconcileCompanion()
+        })
+        return () => { observer.current = null; foreground.remove(); controller.abort(); stream.close() }
+    }, [accountScope])
+    useEffect(() => {
+        if (!imageBatches.length) return
+        const timer = setTimeout(() => setImageBatches(previous => previous.filter(batch => batch.createdAt + 120000 > Date.now())),
+            Math.max(0, imageBatches[0].createdAt + 120000 - Date.now()))
+        return () => clearTimeout(timer)
+    }, [imageBatches])
+
     function selectConversation(id: string, values = conversationsRef.current) {
         const conversation = values.find(item => item.id === id)
         if (!conversation) return
@@ -777,9 +873,16 @@ export function HomeScreen({
         ])
     }
 
-    async function submitPrompt() {
+    const routes = shortcut && !promptImages.length ? shortcutRoutes(routeItems, prompt) : []
+    function selectRoute(item: SiteNavigationItem) {
+        setPrompt('')
+        onOpenRoute(item)
+    }
+    async function submitPrompt(askAi = false) {
         const trimmed = prompt.trim()
-        if (!promptImages.length && onNavigate(trimmed)) { setPrompt(''); return }
+        const direct = shortcutDefault(routes)
+        if (!askAi && direct) return selectRoute(direct)
+        if (!askAi && !promptImages.length && onNavigate(trimmed)) { setPrompt(''); return }
         const id = selectedConversationRef.current
         const currentContextReady = aiConversationContextReady(accountScope, id, persistedConversationIds.current.has(id), membership, portalHistory)
         if (submittingRef.current || busy || workspaceLoading || !workspaceCurrent || readOnly || !aiAgentCanSubmit(selectedAgent, currentContextReady, accountScope, membership, portalUncertain)) return
@@ -793,12 +896,25 @@ export function HomeScreen({
         runControllerRef.current = controller
         let assistant: WorkspaceMessage | undefined
         let conversation: AiConversation | undefined
+        const userMessageId = randomUUID()
+        const uploadStream = observer.current
+        const envelope = { conversationId: id, messageId: userMessageId }
+        const announce = (event: ImageNotice) => {
+            if (currentAccountScope.current !== accountScope) return
+            setImageBatches(previous => updateImageBatches(previous, event))
+            uploadStream?.send(event)
+        }
+        let announced = false
+        if (id && promptImages.length) {
+            announce({ ...envelope, type: 'image_slots', count: promptImages.length })
+            announced = true
+        }
         try {
             conversation = await ensureConversation(trimmed)
             if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
             const context = conversationContext(conversation.messages, portalConversationRef.current === aiPortalHistoryScope(accountScope, conversation.id) ? portalItemsRef.current : [])
             const desktopCodexPrompt = desktopControlPromptFromText(trimmed)
-            if (desktopCodexPrompt) {
+            if (desktopCodexPrompt && !promptImages.length) {
                 await saveMessages([...aiMessagesRef.current, { id: randomUUID(), role: 'user', content: trimmed, createdAt: nextAiMessageTimestamp(aiMessagesRef.current) }])
                 setPrompt('')
                 await runDesktopCodexPrompt(desktopCodexPrompt)
@@ -816,7 +932,11 @@ export function HomeScreen({
                 }
                 return
             }
-            const userMessageId = randomUUID()
+            if (!announced && promptImages.length) {
+                envelope.conversationId = conversation.id
+                announce({ ...envelope, type: 'image_slots', count: promptImages.length })
+                announced = true
+            }
             const attachments = []
             for (const [index, image] of promptImages.entries()) {
                 if (index) await new Promise(resolve => setTimeout(resolve, 1010))
@@ -828,6 +948,8 @@ export function HomeScreen({
                     type: image.mimeType,
                     size: image.size || Math.floor(image.dataUrl.length * 0.75),
                 }, controller.signal))
+                const { id, name, type } = attachments[index]
+                announce({ ...envelope, type: 'image_ready', index, file: { id, name, type } })
             }
             if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
             const imageNames = promptImages.map(image => image.name)
@@ -848,6 +970,7 @@ export function HomeScreen({
             setPromptImages([])
             if (saveToLibrary) return
             const assistantId = assistant.id
+            localTurn.current = assistantId
             const reply = await runHanasandPrompt(settings, conversation.id, trimmed, context, content => {
                 if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content, pending: true } : item), false)
             }, controller.signal, toolUses => {
@@ -870,6 +993,8 @@ export function HomeScreen({
                 else await persistAiMessage(settings, conversation.id, failed).catch(() => {})
             } else if (!controller.signal.aborted) setWorkspaceError(content)
         } finally {
+            if (announced) announce({ ...envelope, type: 'image_slots', count: 0 })
+            localTurn.current = ''
             submittingRef.current = false
             if (mountedRef.current) setBusy(false)
             if (runControllerRef.current === controller) runControllerRef.current = null
@@ -965,7 +1090,7 @@ export function HomeScreen({
                                             ? <ThinkingIndicator color={theme.textMuted} isLight={theme.isLight} label={message.toolProgressLabel || undefined} />
                                             : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
                                         {message.role === 'user' && <ChatPhotos settings={settings} message={message} />}
-                                        {!!message.artifacts?.length && message.artifacts.map((artifact, index) => <AiArtifactCard onDestination={onDestination} key={`${message.id}-artifact-${index}`} artifact={artifact} theme={theme} onOpenMessage={onOpenMailMessage} />)}
+                                        {!!message.artifacts?.length && message.artifacts.map((artifact, index) => <AiArtifactCard settings={settings} onDestination={onDestination} key={`${message.id}-artifact-${index}`} artifact={artifact} theme={theme} onOpenMessage={onOpenMailMessage} />)}
                                         {message.role === 'assistant' && !!message.durationMs && (
                                             <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
                                         )}
@@ -1003,6 +1128,15 @@ export function HomeScreen({
                             </Pressable>
                         </View>}
                         <Animated.View style={{ transform: [{ translateY: promptOffset }] }}>
+                            {!!routes.length && <View style={{ backgroundColor: theme.surface, borderRadius: 16, padding: 6, marginBottom: 6 }}>
+                                {routes.map(({ item }) => <Pressable key={item.path} accessibilityRole='button' onPress={() => selectRoute(item)} style={{ padding: 9, flexDirection: 'row', gap: 8 }}>
+                                    <Text numberOfLines={1} style={{ color: theme.text, flex: 1 }}>{item.label}</Text>
+                                    <Text numberOfLines={1} style={{ color: theme.textMuted, maxWidth: '50%' }}>{item.path}</Text>
+                                </Pressable>)}
+                                <Pressable accessibilityRole='button' onPress={() => void submitPrompt(true)} style={{ padding: 9 }}>
+                                    <Text style={{ color: theme.accentAlt }}>{settings.language === 'nb' ? 'Spør KI' : settings.language === 'es' ? 'Preguntar a la IA' : 'Ask AI'}</Text>
+                                </Pressable>
+                            </View>}
                             {!!promptImages.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 6 }}>
                                 {promptImages.map((image, index) => <Pressable key={`${image.name}-${index}`} accessibilityRole='button' accessibilityLabel={`Remove ${image.name}`} onPress={() => setPromptImages(current => current.filter((_, itemIndex) => itemIndex !== index))} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 210, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
                                     <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11, flexShrink: 1 }}>{image.name}</Text><X size={13} color={theme.textMuted} />

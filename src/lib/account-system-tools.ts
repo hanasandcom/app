@@ -62,7 +62,7 @@ export async function loadHostAccess(settings: AppSettings, signal: AbortSignal)
 }
 
 export type HostIdentity = 'inspur' | 'ovh'
-export type HostPowerImpact = { runningVmCount: number; unverifiedVmCount: number; checkedAt: string; hostStatus: 'online' | 'offline' | 'unknown' }
+export type HostPowerImpact = { runningServiceCount: number; runningVmCount: number; unverifiedVmCount: number; checkedAt: string; hostStatus: 'online' | 'offline' | 'unknown' }
 export type HostMetrics = {
     sampledAt: string
     cpuPercent: number | null
@@ -80,11 +80,12 @@ export type HostPowerAction = 'poweroff' | 'reboot'
 
 export async function loadHostPowerImpact(settings: AppSettings, host: HostIdentity, signal: AbortSignal): Promise<HostPowerImpact> {
     const payload = object(await accountRequest<unknown>(settings, `host-overview/${host}`, { signal }))
+    const runningServiceCount = count(payload.runningServiceCount)
     const runningVmCount = count(payload.runningVmCount), unverifiedVmCount = count(payload.unverifiedVmCount)
     const checkedAt = text(payload.checkedAt)
     const hostStatus = payload.hostStatus === 'online' || payload.hostStatus === 'offline' ? payload.hostStatus : 'unknown'
-    if (payload.host !== host || runningVmCount === null || unverifiedVmCount === null || !Number.isFinite(Date.parse(checkedAt))) throw new Error('Host VM activity could not be verified.')
-    return { runningVmCount, unverifiedVmCount, checkedAt, hostStatus }
+    if (payload.host !== host || runningServiceCount === null || runningVmCount === null || unverifiedVmCount === null || !Number.isFinite(Date.parse(checkedAt))) throw new Error('Host VM activity could not be verified.')
+    return { runningVmCount, runningServiceCount, unverifiedVmCount, checkedAt, hostStatus }
 }
 
 function metricNumber(value: unknown) { return typeof value === 'number' && Number.isFinite(value) ? value : null }
@@ -110,7 +111,7 @@ export async function loadHostMetrics(settings: AppSettings, host: HostIdentity,
 }
 
 export async function requestHostPowerAction(settings: AppSettings, host: HostIdentity, action: HostPowerAction, confirmation: string, impact: HostPowerImpact, signal: AbortSignal) {
-    const payload = object(await accountRequest<unknown>(settings, `host-overview/${host}/power`, { method: 'POST', signal, body: JSON.stringify({ action, confirmation, runningVmCount: impact.runningVmCount, unverifiedVmCount: impact.unverifiedVmCount }) }))
+    const payload = object(await accountRequest<unknown>(settings, `host-overview/${host}/power`, { method: 'POST', signal, body: JSON.stringify({ action, ...(confirmation ? { confirmation, confirmedImpact: true } : {}), runningServiceCount: impact.runningServiceCount, runningVmCount: impact.runningVmCount, unverifiedVmCount: impact.unverifiedVmCount }) }))
     if (payload.status !== 'requested' || payload.host !== host || payload.action !== action || !Number.isFinite(Date.parse(text(payload.requestedAt)))) throw new Error('The host power request could not be confirmed. Refresh its status before trying again.')
     return { requestedAt: text(payload.requestedAt), runningVmCount: count(payload.runningVmCount) ?? impact.runningVmCount, unverifiedVmCount: count(payload.unverifiedVmCount) ?? impact.unverifiedVmCount }
 }
