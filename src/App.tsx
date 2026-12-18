@@ -10,7 +10,7 @@ import { BlurView } from 'expo-blur'
 import * as WebBrowser from 'expo-web-browser'
 import { StatusBar } from 'expo-status-bar'
 import * as SystemUI from 'expo-system-ui'
-import { AlarmClockCheck, Bot, Brain, Compass, Images, Mail, Menu, Mic, ScanLine, Server, Sparkles, StickyNote, UserRound } from 'lucide-react-native'
+import { AlarmClockCheck, ArrowUp, Bot, Brain, Compass, Images, Mail, Menu, Mic, ScanLine, Server, Sparkles, StickyNote, UserRound } from 'lucide-react-native'
 import type { AiChatMessage, AppSettings, RootTabParamList } from './types'
 import { SettingsDrawer } from './components/SettingsDrawer'
 import { VoiceInputProvider } from './components/VoiceTextInput'
@@ -106,17 +106,36 @@ export default function App() {
     const [organizationRevision, setOrganizationRevision] = useState(0)
     const [organizationRefreshing, setOrganizationRefreshing] = useState(false)
     const [pendingDeletion, setPendingDeletion] = useState<PendingDeletionDetails | null>(null)
-    const [activeRouteName, setActiveRouteName] = useState('')
+    const [, setActiveRouteName] = useState('')
     const [genericPressMounted, setGenericPressMounted] = useState(false)
     const [genericPressOpen, setGenericPressOpen] = useState(false)
     const [genericPressDraft, setGenericPressDraft] = useState('')
+    const [quickPrompt, setQuickPrompt] = useState('')
     const genericPressDim = useRef(new Animated.Value(0)).current
     const genericPressBlur = useRef(new Animated.Value(0)).current
     const genericPressScale = useRef(new Animated.Value(0.97)).current
     const dismissGenericPress = useCallback(() => { setGenericPressOpen(false); setGenericPressDraft('') }, [])
     const openGenericPress = useCallback(() => { setGenericPressMounted(true); setGenericPressOpen(true); setGenericPressDraft('') }, [])
+    const submitGenericPress = useCallback(() => {
+        const prompt = genericPressDraft.trim()
+        if (!prompt || !navigation.isReady()) return
+        setGenericPressOpen(false)
+        setGenericPressMounted(false)
+        setGenericPressDraft('')
+        const target = prompt.toLocaleLowerCase()
+        const isGoTo = /^(go to|open|show|take me to|gå til|åpne|vis)\s+/.test(target)
+        if (isGoTo) {
+            if (/\b(images?|bilder|gallery|galleri)\b/.test(target)) { navigation.navigate('Images'); return }
+            if (/\b(mail|email|e-post|epost|inbox|innboks)\b/.test(target)) { navigation.navigate('Mail'); return }
+            if (/\b(ai|chat|chatgpt|hanasand gpt)\b/.test(target)) { navigation.navigate('Home'); return }
+            if (/\b(infra|virtual machines?|vms?|virtuelle maskiner)\b/.test(target)) { navigation.navigate('VirtualMachines'); return }
+            if (/\b(intel|intelligence|trussel)\b/.test(target)) { navigation.navigate('Intelligence'); return }
+        }
+        setQuickPrompt(prompt)
+        navigation.navigate('Home', { quickPrompt: prompt })
+    }, [genericPressDraft, navigation])
     const genericPressGesture = Gesture.LongPress()
-        .enabled(authBootstrapReady && !!settings.authToken && activeRouteName !== 'Mail' && activeRouteName !== 'Images' && !settingsOpen && !workspaceOpen && !genericPressOpen)
+        .enabled(authBootstrapReady && !!settings.authToken && !settingsOpen && !workspaceOpen && !genericPressOpen)
         .minDuration(200)
         .maxDistance(12)
         .runOnJS(true)
@@ -282,6 +301,11 @@ export default function App() {
     function openVms() {
         if (!sessionTransition.current(sessionIntentVersion, settings, currentSettings.current)) return
         navigation.navigate('VirtualMachines')
+    }
+    function askAssistant(prompt: string) {
+        if (!sessionTransition.current(sessionIntentVersion, settings, currentSettings.current)) return
+        setQuickPrompt(prompt)
+        navigation.navigate('Home', { quickPrompt: prompt })
     }
     async function openVmCheckout(url: string) {
         if (!sessionTransition.current(sessionIntentVersion, settings, currentSettings.current)
@@ -688,7 +712,7 @@ export default function App() {
                                         {() => <VirtualMachinesScreen settings={settings} onOpenCheckout={openVmCheckout} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Home'>
-                                        {() => <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages} onRefreshSession={refreshImagesSession} />}
+                                        {({ route }) => <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages} onRefreshSession={refreshImagesSession} quickPrompt={quickPrompt || route.params?.quickPrompt || ''} onQuickPromptConsumed={() => { setQuickPrompt(''); navigation.setParams({ quickPrompt: undefined }) }} onOpenVirtualMachines={openVms} onAskAssistant={askAssistant} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Profile'>
                                         {({ route }) => <ProfileScreen settings={settings} initialSection={route.params?.section} onLogout={clearSession} onDeleted={clearSession} />}
@@ -761,8 +785,8 @@ export default function App() {
                                 <Animated.View pointerEvents='box-none' style={{ position: 'absolute', left: 18, right: 18, top: 0, bottom: 0, justifyContent: 'center', transform: [{ scale: genericPressScale }] }}>
                                     <View style={{ minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, borderRadius: 20, borderWidth: 1, borderColor: activePalette.surfaceBorder, backgroundColor: activePalette.surface, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 14 }}>
                                         <Sparkles size={18} color={activePalette.textMuted} />
-                                        <TextInput accessibilityLabel='Quick input' placeholder='Ask Hanasand GPT…' placeholderTextColor={activePalette.textSoft} value={genericPressDraft} onChangeText={setGenericPressDraft} returnKeyType='done' style={{ flex: 1, color: activePalette.text, fontSize: 16, paddingVertical: 14 }} />
-                                        <Mic size={18} color={activePalette.textMuted} />
+                                        <TextInput accessibilityLabel='Quick input' placeholder={settings.language === 'nb' ? 'Hva vil du gjøre?' : settings.language === 'es' ? '¿Qué te gustaría hacer?' : 'What would you like to do?'} placeholderTextColor={activePalette.textSoft} value={genericPressDraft} onChangeText={setGenericPressDraft} returnKeyType='go' onSubmitEditing={submitGenericPress} style={{ flex: 1, color: activePalette.text, fontSize: 16, paddingVertical: 14 }} />
+                                        {genericPressDraft.trim() ? <Pressable accessibilityRole='button' accessibilityLabel='Send to Hanasand AI' onPress={submitGenericPress} style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: activePalette.accent }}><ArrowUp size={17} color={activePalette.isLight ? '#ffffff' : '#0b0c0b'} /></Pressable> : <Mic size={18} color={activePalette.textMuted} />}
                                     </View>
                                 </Animated.View>
                             </View>}

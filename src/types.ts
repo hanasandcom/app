@@ -8,7 +8,7 @@ export type RouteShortcut = {
 export type OrganizationSection = 'Overview' | 'Team' | 'Settings'
 
 export type RootTabParamList = {
-    Home: undefined
+    Home: { quickPrompt?: string } | undefined
     Profile: { section?: 'Profile' | 'Security' | 'Sessions' | 'SSH keys' | 'Support' } | undefined
     Mail: undefined
     Intelligence: undefined
@@ -150,6 +150,16 @@ export type AiToolUseSummary = {
     summary?: string
     durationMs?: number
     state?: 'running' | 'completed' | 'error'
+    targets?: AiToolTargetSummary[]
+}
+
+export type AiToolTargetSummary = {
+    id: string
+    name: string
+    type: 'vm' | 'host'
+    state?: string
+    detail?: string
+    canManage?: boolean
 }
 
 export type AiFileSummary = {

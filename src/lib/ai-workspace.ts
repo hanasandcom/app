@@ -335,6 +335,16 @@ export async function runHanasandPrompt(
                             id,
                             name: String(body.toolLabel || 'Using a tool'),
                             ...(typeof body.toolDetail === 'string' && body.toolDetail ? { summary: body.toolDetail.slice(0, 240) } : {}),
+                            ...(Array.isArray(body.toolTargets) ? { targets: body.toolTargets.filter((target: unknown) => {
+                                if (!target || typeof target !== 'object') return false
+                                const value = target as Record<string, unknown>
+                                return typeof value.id === 'string' && typeof value.name === 'string' && (value.type === 'vm' || value.type === 'host')
+                            }).map((target: Record<string, unknown>) => ({
+                                id: String(target.id), name: String(target.name), type: target.type as 'vm' | 'host',
+                                ...(typeof target.state === 'string' ? { state: target.state } : {}),
+                                ...(typeof target.detail === 'string' ? { detail: target.detail.slice(0, 1200) } : {}),
+                                ...(typeof target.canManage === 'boolean' ? { canManage: target.canManage } : {}),
+                            })) } : {}),
                             state,
                         } as const
                         if (index >= 0) toolUses[index] = tool

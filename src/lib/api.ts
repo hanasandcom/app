@@ -725,6 +725,14 @@ function normalizeToolUses(value: unknown): AiToolUseSummary[] | undefined {
             name,
             summary: stringValue(entry.summary) || stringValue(entry.result) || stringValue(entry.input) || undefined,
             durationMs: numberValue(entry.durationMs) ?? numberValue(entry.duration_ms),
+            ...(Array.isArray(entry.targets) ? { targets: entry.targets.flatMap((value: unknown) => {
+                const target = asRecord(value)
+                const id = stringValue(target.id)
+                const targetName = stringValue(target.name)
+                const type = target.type === 'vm' || target.type === 'host' ? target.type : null
+                if (!id || !targetName || !type) return []
+                return [{ id, name: targetName, type, state: stringValue(target.state) || undefined, detail: stringValue(target.detail)?.slice(0, 1200), canManage: typeof target.canManage === 'boolean' ? target.canManage : undefined }]
+            }) } : {}),
         }
     }).filter(Boolean) as AiToolUseSummary[]
     return tools.length ? tools : undefined

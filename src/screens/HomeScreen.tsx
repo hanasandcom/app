@@ -9,7 +9,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-worklets'
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Mask, Path, Rect, Stop, Text as SvgText } from 'react-native-svg'
 import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
-import type { AiChatMessage, AppSettings, DesktopAgentStatus } from '../types'
+import type { AiChatMessage, AiToolTargetSummary, AppSettings, DesktopAgentStatus } from '../types'
 import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
 import { InlineNotice, Screen, useBottomBarScrollReporter } from '../components/ui'
 import { MarkdownView } from '../components/MarkdownView'
@@ -19,8 +19,8 @@ import { useAppTheme } from '../theme/context'
 import { appText, useAppLanguage } from '../lib/localization'
 
 const historyTranslations = {
-    nb: { 'Conversation history': 'Samtalehistorikk', 'What can I help you with?': 'Hva kan jeg hjelpe deg med?', 'Chat history': 'Samtalehistorikk', 'New chat': 'Ny chat', Archived: 'Arkivert', Pinned: 'Festet', 'More actions': 'Flere handlinger', 'Rename conversation': 'Gi samtalen nytt navn', 'Conversation name': 'Samtalenavn', 'No archived conversations.': 'Ingen arkiverte samtaler.', 'No conversations yet.': 'Ingen samtaler ennå.', Unpin: 'Løsne', Pin: 'Fest', 'Mark as read': 'Marker som lest', 'Mark as unread': 'Marker som ulest' },
-    es: { 'Conversation history': 'Historial de conversaciones', 'What can I help you with?': '¿En qué puedo ayudarte?', 'Chat history': 'Historial de chats', 'New chat': 'Nuevo chat', Archived: 'Archivadas', Pinned: 'Fijada', 'More actions': 'Más acciones', 'Rename conversation': 'Cambiar nombre de la conversación', 'Conversation name': 'Nombre de la conversación', 'No archived conversations.': 'No hay conversaciones archivadas.', 'No conversations yet.': 'Aún no hay conversaciones.', Unpin: 'Desfijar', Pin: 'Fijar', 'Mark as read': 'Marcar como leída', 'Mark as unread': 'Marcar como no leída' },
+    nb: { 'Conversation history': 'Samtalehistorikk', 'What can I help you with?': 'Hva kan jeg hjelpe deg med?', 'Chat history': 'Samtalehistorikk', 'New chat': 'Ny chat', Archived: 'Arkivert', Pinned: 'Festet', 'More actions': 'Flere handlinger', 'Rename conversation': 'Gi samtalen nytt navn', 'Conversation name': 'Samtalenavn', 'No archived conversations.': 'Ingen arkiverte samtaler.', 'No conversations yet.': 'Ingen samtaler ennå.', Unpin: 'Løsne', Pin: 'Fest', 'Mark as read': 'Marker som lest', 'Mark as unread': 'Marker som ulest', Actions: 'Handlinger', Start: 'Start', Stop: 'Stopp', Restart: 'Start på nytt', 'Open Infra': 'Åpne Infra' },
+    es: { 'Conversation history': 'Historial de conversaciones', 'What can I help you with?': '¿En qué puedo ayudarte?', 'Chat history': 'Historial de chats', 'New chat': 'Nuevo chat', Archived: 'Archivadas', Pinned: 'Fijada', 'More actions': 'Más acciones', 'Rename conversation': 'Cambiar nombre de la conversación', 'Conversation name': 'Nombre de la conversación', 'No archived conversations.': 'No hay conversaciones archivadas.', 'No conversations yet.': 'Aún no hay conversaciones.', Unpin: 'Desfijar', Pin: 'Fijar', 'Mark as read': 'Marcar como leída', 'Mark as unread': 'Marcar como no leída', Actions: 'Acciones', Start: 'Iniciar', Stop: 'Detener', Restart: 'Reiniciar', 'Open Infra': 'Abrir Infra' },
 } as const
 
 function historyText(value: string, language: AppSettings['language']) {
@@ -33,6 +33,43 @@ function formatDuration(durationMs?: number) {
     if (!durationMs) return ''
     if (durationMs < 1000) return `${Math.round(durationMs)} ms`
     return `${(durationMs / 1000).toFixed(1)} s`
+}
+
+function AiInfrastructureCard({ targets, theme, language, onOpen, onRunAction }: { targets: AiToolTargetSummary[]; theme: ThemePalette; language: AppSettings['language']; onOpen?: () => void; onRunAction?: (prompt: string) => void }) {
+    const [query, setQuery] = useState('')
+    const [actionsFor, setActionsFor] = useState<string | null>(null)
+    const filtered = targets.filter(target => target.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+    return <View style={{ marginTop: 8, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.background }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 7 }}>
+            <Text style={{ flex: 1, color: theme.text, fontSize: 12, fontWeight: '700' }}>{targets[0]?.type === 'host' ? 'Hosts' : 'Virtual machines'} · {targets.length}</Text>
+            <Pressable accessibilityRole='button' accessibilityLabel='Open infrastructure' onPress={onOpen} style={{ paddingHorizontal: 9, paddingVertical: 5, borderRadius: 12, backgroundColor: theme.surface }}><Text style={{ color: theme.text, fontSize: 11, fontWeight: '600' }}>{historyText('Open Infra', language)}</Text></Pressable>
+        </View>
+        <TextInput accessibilityLabel='Search infrastructure results' value={query} onChangeText={setQuery} placeholder='Search' placeholderTextColor={theme.textSoft} style={{ height: 34, paddingHorizontal: 10, borderRadius: 10, color: theme.text, backgroundColor: theme.surface, marginBottom: 7 }} />
+        <ScrollView nestedScrollEnabled keyboardShouldPersistTaps='handled' style={{ maxHeight: 240 }}>
+            {filtered.map(target => {
+                let detail: Record<string, unknown> = {}
+                try { detail = target.detail ? JSON.parse(target.detail) as Record<string, unknown> : {} } catch { /* Use the safe summary fields when no structured detail exists. */ }
+                const resources = [detail.cpu ? `${detail.cpu} CPU` : '', detail.memory ? String(detail.memory) : ''].filter(Boolean).join(' · ')
+                const running = /running|online/i.test(target.state || '')
+                const choices = running ? ['stop', 'restart'] as const : ['start'] as const
+                return <View key={`${target.type}-${target.id}`} style={{ position: 'relative', paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.surfaceBorder }}>
+                    <Pressable accessibilityRole='button' onPress={onOpen} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: /running|online/i.test(target.state || '') ? theme.success : /starting|stopping|transition/i.test(target.state || '') ? theme.warning : theme.danger }} />
+                        <Text numberOfLines={1} style={{ flex: 1, color: theme.text, fontSize: 13, fontWeight: '600' }}>{target.name}</Text>
+                        {!!target.state && <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11 }}>{target.state}</Text>}
+                    </Pressable>
+                    {!!resources && <Text style={{ marginLeft: 14, marginTop: 2, color: theme.textMuted, fontSize: 11 }}>{resources}</Text>}
+                    {target.type === 'vm' && target.canManage && <>
+                        <Pressable accessibilityRole='button' accessibilityLabel={`${historyText('Actions', language)} for ${target.name}`} accessibilityState={{ expanded: actionsFor === target.id }} onPress={() => setActionsFor(current => current === target.id ? null : target.id)} style={{ position: 'absolute', right: 0, top: 4, width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: theme.surface }}><Ellipsis size={16} color={theme.textMuted} /></Pressable>
+                        {actionsFor === target.id && <View style={{ position: 'absolute', zIndex: 8, top: 32, right: 0, minWidth: 128, padding: 5, borderRadius: 12, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
+                            {choices.map(action => <Pressable key={action} accessibilityRole='button' onPress={() => { setActionsFor(null); onRunAction?.(`${action} vm ${target.name}`) }} style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8 }}><Text style={{ color: theme.text, fontSize: 12 }}>{historyText(action[0].toUpperCase() + action.slice(1), language)}</Text></Pressable>)}
+                        </View>}
+                    </>}
+                </View>
+            })}
+            {!filtered.length && <Text style={{ color: theme.textMuted, paddingVertical: 8, fontSize: 12 }}>No matching results.</Text>}
+        </ScrollView>
+    </View>
 }
 
 function newChatSuggestions(conversations: AiConversation[], activeId: string) {
@@ -108,16 +145,25 @@ export function HomeScreen({
     settings,
     onSaveAiMessages,
     onRefreshSession,
+    quickPrompt = '',
+    onQuickPromptConsumed,
+    onOpenVirtualMachines,
+    onAskAssistant,
 }: {
     settings: AppSettings
     aiMessages: AiChatMessage[]
     onSaveAiMessages: (messages: AiChatMessage[]) => Promise<void>
     onRefreshSession: () => Promise<AppSettings>
+    quickPrompt?: string
+    onQuickPromptConsumed?: () => void
+    onOpenVirtualMachines?: () => void
+    onAskAssistant?: (prompt: string) => void
 }) {
     const theme = useAppTheme()
     const reportBottomBarScroll = useBottomBarScrollReporter()
     const styles = useMemo(() => createStyles(theme), [theme])
     const [prompt, setPrompt] = useState('')
+    const [handoffPending, setHandoffPending] = useState(false)
     const [busy, setBusy] = useState(false)
     const [membership, setMembership] = useState<AiMembershipState>({ scope: '', status: 'loading' })
     const [membershipRevision, setMembershipRevision] = useState(0)
@@ -227,6 +273,13 @@ export function HomeScreen({
         return () => { show.remove(); hide.remove() }
     }, [])
     useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; runControllerRef.current?.abort() } }, [])
+    useEffect(() => {
+        if (!quickPrompt.trim()) return
+        setSelectedAgent('hanasand')
+        setPrompt(quickPrompt)
+        setHandoffPending(true)
+        onQuickPromptConsumed?.()
+    }, [quickPrompt, onQuickPromptConsumed])
     useEffect(() => { void refreshDesktopStatus(true) }, [settings.desktopAgentBaseUrl])
     useEffect(() => {
         const controller = new AbortController()
@@ -671,6 +724,12 @@ export function HomeScreen({
         }
     }
 
+    useEffect(() => {
+        if (!handoffPending || !prompt.trim() || busy || workspaceLoading || !workspaceCurrent || contextBlocked) return
+        setHandoffPending(false)
+        void submitPrompt()
+    }, [handoffPending, prompt, busy, workspaceLoading, workspaceCurrent, contextBlocked])
+
     return (
         <>
             <Screen title='Hanasand AI' subtitle='' scroll={false} showWorkspaceControls={!aiUnavailable} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={aiUnavailable ? null : <View style={{ position: 'relative', flexDirection: 'row', gap: spacing.xs }}>
@@ -771,6 +830,7 @@ export function HomeScreen({
                                                         <View style={{ flex: 1 }}>
                                                             <Text style={styles.detailText}>{tool.name}{tool.durationMs ? ` · ${formatDuration(tool.durationMs)}` : ''}</Text>
                                                             {!!tool.summary && <Text numberOfLines={2} style={styles.detailText}>{tool.summary}</Text>}
+                                                            {!!tool.targets?.length && <AiInfrastructureCard targets={tool.targets} theme={theme} language={settings.language} onOpen={onOpenVirtualMachines} onRunAction={onAskAssistant} />}
                                                         </View>
                                                     </View>
                                                 ))}
