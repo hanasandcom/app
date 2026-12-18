@@ -61,11 +61,12 @@ function newChatSuggestions(conversations: AiConversation[], activeId: string) {
 const AnimatedSvgRect = Animated.createAnimatedComponent(Rect)
 const AnimatedSvgPath = Animated.createAnimatedComponent(Path)
 
-function ThinkingIndicator({ color }: { color: string }) {
+function ThinkingIndicator({ color, isLight }: { color: string; isLight: boolean }) {
     const position = useRef(new Animated.Value(0)).current
     const maskId = `thinking-${useId().replace(/:/g, '')}`
     const language = useAppLanguage()
     const label = appText('Thinking...', language)
+    const highlightColor = isLight ? '#101112' : '#FFFFFF'
     const [width, setWidth] = useState(0)
     useEffect(() => {
         const animation = Animated.loop(Animated.sequence([
@@ -88,13 +89,14 @@ function ThinkingIndicator({ color }: { color: string }) {
                     <SvgText x='20' y='16' fill='#fff' fontSize='13' fontFamily='System'>{label}</SvgText>
                 </Mask>
                 <SvgLinearGradient id={`${maskId}-gradient`} x1='0' y1='0' x2='1' y2='0'>
-                    <Stop offset='0' stopColor='#fff' stopOpacity='0' />
-                    <Stop offset='0.3' stopColor='#fff' stopOpacity='0.02' />
-                    <Stop offset='0.42' stopColor='#fff' stopOpacity='0.1' />
-                    <Stop offset='0.5' stopColor='#fff' stopOpacity='0.24' />
-                    <Stop offset='0.58' stopColor='#fff' stopOpacity='0.1' />
-                    <Stop offset='0.7' stopColor='#fff' stopOpacity='0.02' />
-                    <Stop offset='1' stopColor='#fff' stopOpacity='0' />
+                    <Stop offset='0' stopColor={highlightColor} stopOpacity='0' />
+                    <Stop offset='0.26' stopColor={highlightColor} stopOpacity='0.01' />
+                    <Stop offset='0.39' stopColor={highlightColor} stopOpacity='0.16' />
+                    <Stop offset='0.47' stopColor={highlightColor} stopOpacity='0.56' />
+                    <Stop offset='0.53' stopColor={highlightColor} stopOpacity='0.62' />
+                    <Stop offset='0.61' stopColor={highlightColor} stopOpacity='0.22' />
+                    <Stop offset='0.74' stopColor={highlightColor} stopOpacity='0.02' />
+                    <Stop offset='1' stopColor={highlightColor} stopOpacity='0' />
                 </SvgLinearGradient>
             </Defs>
             <AnimatedSvgRect x={translateX} y='0' width={sweepWidth} height='22' fill={`url(#${maskId}-gradient)`} mask={`url(#${maskId})`} />
@@ -747,7 +749,7 @@ export function HomeScreen({
                                     >
                                         <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
                                         {message.pending && !message.content.trim()
-                                            ? <ThinkingIndicator color={theme.textMuted} />
+                                            ? <ThinkingIndicator color={theme.textMuted} isLight={theme.isLight} />
                                             : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
                                         {message.role === 'assistant' && !!message.durationMs && (
                                             <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
