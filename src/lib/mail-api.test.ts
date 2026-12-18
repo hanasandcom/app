@@ -142,3 +142,14 @@ describe('native mail outgoing attachments', () => {
         expect(calls).toHaveLength(0)
     })
 })
+
+it('requests a single threaded reaction via Mail without composing a second message', async () => {
+    await api.sendMailReaction(settings, 'shared:support', 'id/1', '❤️')
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toEndWith('/mail/message/id%2F1/reactions')
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ mailboxUser: 'shared:support', emoji: '❤️', active: true })
+    status = 403
+    responseBody = { error: 'Cannot send from this mailbox.' }
+    await expect(api.sendMailReaction(settings, 'shared:support', 'id/1', '👍')).rejects.toThrow('Cannot send')
+    expect(calls).toHaveLength(2)
+})

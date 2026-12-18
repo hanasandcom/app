@@ -11,7 +11,7 @@ import { File, Paths } from 'expo-file-system'
 import { WebView } from 'react-native-webview'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { AppSettings, RootTabParamList } from '../types'
-import { addMailFolder, addMailReminder, canSendMail, completeMailReminder, createMailComposer, editMailComposer, hasMailDraftContent, loadMailReminders, loadMailReactions, pickMailAttachments, loadMail, loadMailPage, saveMailAttachment, searchMail, sendMail, setMailReaction, translateMailMessage, updateMail, type MailAction, type MailAttachment, type MailDraft, type MailMessage, type MailOverview, type MailReactionSummary, type MailReminder, type MailScope } from '../lib/mail-api'
+import { addMailFolder, addMailReminder, canSendMail, completeMailReminder, createMailComposer, editMailComposer, hasMailDraftContent, loadMailReminders, loadMailReactions, pickMailAttachments, loadMail, loadMailPage, saveMailAttachment, searchMail, sendMail, sendMailReaction, translateMailMessage, updateMail, type MailAction, type MailAttachment, type MailDraft, type MailMessage, type MailOverview, type MailReactionSummary, type MailReminder, type MailScope } from '../lib/mail-api'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
@@ -172,7 +172,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const [labelName, setLabelName] = useState('')
     const [senderMoreOpen, setSenderMoreOpen] = useState(false)
     const [reminders, setReminders] = useState<MailReminder[]>([])
-    const [reactions, setReactions] = useState<MailReactionSummary>({ counts: {}, mine: [] })
+    const [reactions, setReactions] = useState<MailReactionSummary>()
     const [composer, setComposer] = useState(() => createMailComposer(''))
     const { draft, idempotencyKey: draftKey } = composer
     const [preparingAttachments, setPreparingAttachments] = useState(false)
@@ -419,6 +419,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         setSelectedMessage(null)
         setView('message')
         setSenderDetailsOpen(false)
+        setQuickReactionsOpen(false)
         setTranslationOpen(true)
         setTranslatedBody('')
         setMoreOpen(false)
@@ -427,10 +428,10 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
             if (requestId !== sequence.current) return
             if (!result.selectedMessage) throw new Error('This message is no longer available.')
             setSelectedMessage(result.selectedMessage)
-            setReactions({ counts: {}, mine: [] })
+            setReactions(undefined)
             void loadMailReactions(settings, overview?.mailboxUser || mailboxUser, message.id)
                 .then(value => { if (requestId === sequence.current) setReactions(value) })
-                .catch(() => {})
+                .catch(() => { if (requestId === sequence.current) setError('Unable to load reactions. Reopen the message to retry.') })
             const sender = result.selectedMessage.from[0]?.email.toLowerCase()
             let neverTranslate: string[] = []
             try {
@@ -651,16 +652,24 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         finally { setTranslationLoading(false) }
     }
 
-    async function toggleReaction(emoji: string) {
-        if (!selectedMessage || !overview || busyRef.current) return
-        const active = !reactions.mine.includes(emoji)
+    const reactionRecipient = selectedMessage?.replyTo[0]?.email || selectedMessage?.from[0]?.email
+    const reactionLabel = settings.language === 'nb' ? 'Send som e-postsvar til' : settings.language === 'es' ? 'Enviar respuesta por correo a' : 'Send as an email reply to'
+    async function sendReaction(emoji: string) {
+        if (!selectedMessage || !overview?.canSend || !reactionRecipient || busyRef.current || !reactions || reactions.mine.includes(emoji)) return
+        const requestId = sequence.current
         busyRef.current = true
         setBusy(true)
         try {
-            await setMailReaction(settings, overview.mailboxUser, selectedMessage.id, emoji, active)
-            setReactions(await loadMailReactions(settings, overview.mailboxUser, selectedMessage.id))
-        } catch (cause) { Alert.alert('Unable to save reaction', errorMessage(cause)) }
-        finally { busyRef.current = false; setBusy(false) }
+            await sendMailReaction(settings, overview.mailboxUser, selectedMessage.id, emoji)
+            if (requestId !== sequence.current) return
+            setQuickReactionsOpen(false)
+            setReactions(previous => !previous || previous.mine.includes(emoji) ? previous : {
+                mine: [...previous.mine, emoji],
+                counts: { ...previous.counts, [emoji]: (previous.counts[emoji] || 0) + 1 },
+            })
+        } catch (cause) {
+            if (requestId === sequence.current) Alert.alert('Could not confirm reaction delivery', errorMessage(cause))
+        } finally { busyRef.current = false; setBusy(false) }
     }
 
     function snoozeMessage() {
@@ -775,10 +784,19 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                         </Pressable>
                     })}</ScrollView>}
                 </View>}
+                {quickReactionsOpen && <View style={styles.readerAttachmentDock}>
+                    <Text style={styles.caption}>{reactionLabel} {reactionRecipient}</Text>
+                    <View style={styles.reactionRow}>{['👍', '❤️', '😂', '😮', '🙏'].map(emoji => {
+                        const sent = reactions?.mine.includes(emoji) === true
+                        return <Pressable key={emoji} accessibilityRole='button' accessibilityLabel={`${emoji} ${reactionLabel} ${reactionRecipient}`}
+                            accessibilityState={{ selected: sent }} disabled={!reactions || sent || busy} onPress={() => void sendReaction(emoji)}
+                            style={[styles.reactionButton, sent && styles.reactionSelected]}><Text style={styles.reactionEmoji}>{emoji}</Text></Pressable>
+                    })}</View>
+                </View>}
                 <View style={styles.bottomReplyActions}>
                     <PillButton label='Reply' icon={<ArrowLeft color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('reply')} />
                     <PillButton label='Forward' icon={<ArrowRight color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('forward')} />
-                    <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' onPress={() => setQuickReactionsOpen(value => !value)} style={styles.bottomEmojiButton}><Smile color={theme.text} size={20} /></Pressable>
+                    <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' accessibilityState={{ expanded: quickReactionsOpen }} disabled={busy || !overview?.canSend || !reactionRecipient} onPress={() => setQuickReactionsOpen(value => !value)} style={styles.bottomEmojiButton}><Smile color={theme.text} size={20} /></Pressable>
                 </View>
             </View> : undefined} refreshing={pullRefreshing} onRefresh={view === 'list' ? () => { if (!busy && !busyRef.current) void refresh(undefined, true) } : undefined}>
                 {!!error && (view !== 'list' || messages.length > 0) && <InlineNotice message={error} />}
@@ -873,7 +891,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                         <View style={styles.senderHeader}>
                             <View style={styles.avatar}><Text style={styles.avatarText}>{senderInitial(selectedMessage)}</Text></View>
                             <View style={styles.senderMeta}><Text numberOfLines={1} style={styles.senderHeadline}>{senderName(selectedMessage)}</Text><Text style={styles.senderDate}>{formatMailDate(selectedMessage.receivedAt)}</Text></View>
-                            <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' onPress={() => setQuickReactionsOpen(value => !value)} style={styles.smallIconButton}><Smile color={theme.textMuted} size={19} /></Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' accessibilityState={{ expanded: quickReactionsOpen }} disabled={busy || !overview?.canSend || !reactionRecipient} onPress={() => setQuickReactionsOpen(value => !value)} style={styles.smallIconButton}><Smile color={theme.textMuted} size={19} /></Pressable>
                             <Pressable accessibilityRole='button' accessibilityLabel='Forward' onPress={() => compose('forward')} disabled={busy || !overview?.canSend} style={styles.smallIconButton}><Forward color={theme.textMuted} size={19} /></Pressable>
                             <Pressable accessibilityRole='button' accessibilityLabel='More sender actions' onPress={() => setSenderMoreOpen(value => !value)} style={styles.smallIconButton}><Ellipsis color={theme.textMuted} size={19} /></Pressable>
                         </View>
@@ -884,7 +902,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                             {[['From', recipients(selectedMessage.from)], ['Reply to', selectedMessage.replyTo.length ? recipients(selectedMessage.replyTo) : recipients(selectedMessage.from)], ['To', recipients(selectedMessage.to)], ...(selectedMessage.cc.length ? [['Cc', recipients(selectedMessage.cc)]] : []), ['Date', new Date(selectedMessage.receivedAt).toLocaleString()]].map(([label, value]) => <View key={label} style={styles.detailRow}><Text style={styles.detailLabel}>{label}</Text><Text selectable style={styles.detailValue}>{value}</Text></View>)}
                             <View style={styles.encryptionRow}><LockKeyhole color={selectedMessage.transportSecurity.status === 'encrypted' ? theme.success : theme.textMuted} size={17} /><View style={{ flex: 1 }}><Text style={styles.detailValue}>{selectedMessage.transportSecurity.status === 'encrypted' ? [selectedMessage.transportSecurity.protocol || 'TLS', selectedMessage.transportSecurity.cipher].filter(Boolean).join(' · ') : 'Transport encryption details not reported'}</Text><Pressable accessibilityRole='button' onPress={() => setEncryptionHelpOpen(true)}><Text style={styles.helpLink}>Find out more</Text></Pressable></View></View>
                         </View>}
-                        {quickReactionsOpen && <View style={styles.reactionRow}>{['👍', '❤️', '😂', '😮', '🙏'].map(emoji => <Pressable key={emoji} accessibilityRole='button' accessibilityLabel={`React ${emoji}`} accessibilityState={{ selected: reactions.mine.includes(emoji) }} onPress={() => void toggleReaction(emoji)} style={[styles.reactionButton, reactions.mine.includes(emoji) && styles.reactionSelected]}><Text style={styles.reactionEmoji}>{emoji}</Text>{!!reactions.counts[emoji] && <Text style={styles.reactionCount}>{reactions.counts[emoji]}</Text>}</Pressable>)}</View>}
+                        {reactions && !!Object.keys(reactions.counts).length && <View style={styles.reactionRow}>{Object.entries(reactions.counts).map(([emoji, count]) => <Text key={emoji} style={styles.caption}>{emoji} {count}</Text>)}</View>}
                         {translationOpen && <View style={styles.translationCard}><Languages color={theme.textMuted} size={18} /><Pressable accessibilityRole='button' disabled={translationLoading} onPress={() => void translateMessage()} style={styles.translationAction}><Text style={styles.translationLabel}>{translationLoading ? 'Translating…' : translatedBody ? 'Translated' : `Translate to ${settings.language === 'nb' ? 'Norwegian' : settings.language === 'es' ? 'Spanish' : 'English'}`}</Text></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Translation information' onPress={() => setTranslationInfoOpen(true)} style={styles.translationInfo}><CircleHelp color={theme.textMuted} size={16} /></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Never translate this message' onPress={() => void neverTranslateSender()}><Text style={styles.translationNever}>Never</Text></Pressable><Pressable accessibilityRole='button' accessibilityLabel='Close translation prompt' onPress={() => setTranslationOpen(false)} style={styles.closeTranslation}><X color={theme.textMuted} size={19} /></Pressable></View>}
                         <View style={[styles.bodyCard, lightMessage && styles.lightBodyCard]}>
                             {selectedMessage.htmlBody ? <WebView
@@ -1013,7 +1031,7 @@ function createStyles(theme: ThemePalette) {
         detailValue: { color: theme.textMuted, fontSize: 12, lineHeight: 17, flex: 1 },
         encryptionRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, borderTopWidth: 1, borderTopColor: theme.surfaceBorderSoft, paddingTop: 12 },
         helpLink: { color: theme.accent, fontSize: 12, marginTop: 4, textDecorationLine: 'underline' },
-        reactionRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 7 },
+        reactionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
         reactionButton: { width: 37, height: 37, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surfaceStrong, borderRadius: 19 },
         reactionSelected: { borderWidth: 1, borderColor: theme.accent },
         reactionEmoji: { fontSize: 20 },

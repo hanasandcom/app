@@ -220,9 +220,9 @@ export async function loadMailReactions(settings: AppSettings, mailboxUser: stri
     for (const [emoji, count] of Object.entries(record(body.counts))) counts[emoji] = Number(count) || 0
     return { counts, mine: array(body.mine).filter((item): item is string => typeof item === 'string') }
 }
-export async function setMailReaction(settings: AppSettings, mailboxUser: string, messageId: string, emoji: string, active: boolean) {
+export async function sendMailReaction(settings: AppSettings, mailboxUser: string, messageId: string, emoji: string) {
     await request(settings, `mail/message/${encodeURIComponent(messageId)}/reactions`, {
-        method: 'POST', body: JSON.stringify({ mailboxUser, emoji, active }),
+        method: 'POST', body: JSON.stringify({ mailboxUser, emoji, active: true }),
     })
 }
 export async function loadMailReminders(settings: AppSettings, mailboxUser: string): Promise<MailReminder[]> {
