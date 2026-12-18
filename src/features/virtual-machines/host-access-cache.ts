@@ -1,16 +1,18 @@
-import * as Crypto from 'expo-crypto'
-import * as SecureStore from 'expo-secure-store'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { AppSettings } from '../../types'
 import type { loadHostAccess } from '../../lib/account-system-tools'
 
 export type HostAccessSnapshot = Awaited<ReturnType<typeof loadHostAccess>>
 
-const cachePrefix = 'hanasand-mobile/host-access/v1/'
+const cachePrefix = 'hanasand-mobile/host-access/v2/'
 
-async function cacheKey(settings: AppSettings) {
-    const scope = JSON.stringify([settings.apiBaseUrl, settings.userId, settings.selectedOrganizationId || 'personal'])
-    const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, scope)
-    return `${cachePrefix}${digest}`
+function cacheKey(settings: AppSettings) {
+    return `${cachePrefix}${encodeURIComponent(JSON.stringify([
+        settings.apiBaseUrl,
+        settings.userId,
+        settings.selectedOrganizationId || 'personal',
+        settings.impersonatingUserId || '',
+    ]))}`
 }
 
 function isHostAccessSnapshot(value: unknown): value is HostAccessSnapshot {
@@ -37,18 +39,19 @@ function canCache(settings: AppSettings) {
 export async function loadHostAccessCache(settings: AppSettings): Promise<HostAccessSnapshot | null> {
     if (!canCache(settings)) return null
     try {
-        const key = await cacheKey(settings)
-        const stored = await SecureStore.getItemAsync(key)
+        const key = cacheKey(settings)
+        const stored = await AsyncStorage.getItem(key)
         if (!stored) return null
         const value: unknown = JSON.parse(stored)
-        return isHostAccessSnapshot(value) ? value : null
+        if (isHostAccessSnapshot(value)) return value
+        await AsyncStorage.removeItem(key)
+        return null
     } catch { return null }
 }
 
 export async function saveHostAccessCache(settings: AppSettings, value: HostAccessSnapshot) {
     if (!canCache(settings)) return
     try {
-        const key = await cacheKey(settings)
-        await SecureStore.setItemAsync(key, JSON.stringify(value), { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY })
+        await AsyncStorage.setItem(cacheKey(settings), JSON.stringify(value))
     } catch { /* Cache failures must not block current host data. */ }
 }

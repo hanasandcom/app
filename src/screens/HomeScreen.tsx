@@ -896,11 +896,12 @@ function ChatOnboardingTip({ label, onPress }: { label: string; onPress: () => v
         animation.start()
         return () => animation.stop()
     }, [drawProgress])
-    return <Pressable accessibilityRole='button' accessibilityLabel={`${label}. Tap to dismiss`} onPress={onPress} style={{ position: 'absolute', zIndex: 50, top: 43, right: -23, width: 128, alignItems: 'center' }}>
-        <Svg width={116} height={92} viewBox='0 0 130 104' accessibilityElementsHidden>
-            <AnimatedSvgPath d='M8 100 C34 100 57 82 60 59 C62 45 45 42 44 29 C43 18 52 10 64 10 C78 10 86 21 81 34 C77 45 64 49 60 59 C68 52 78 44 89 33 C100 22 110 12 122 6 M108 8 L122 6 L119 21' fill='none' stroke='#FFFFFF' strokeWidth={2.7} strokeLinecap='round' strokeLinejoin='round' strokeDasharray='260' strokeDashoffset={drawProgress} />
+    return <Pressable accessibilityRole='button' accessibilityLabel={`${label}. Tap to dismiss`} onPress={onPress} style={{ position: 'absolute', zIndex: 50, top: 43, right: 0, width: 170, height: 116 }}>
+        <Svg pointerEvents='none' width={150} height={104} viewBox='0 0 150 104' style={{ position: 'absolute', left: -35, top: -35 }} accessibilityElementsHidden>
+            <AnimatedSvgPath d='M135 96 C115 96 106 85 111 74 C116 61 134 61 143 69 C150 78 144 88 134 83 C125 79 127 69 139 60 C149 48 150 31 140 8 M128 12 L140 8 L145 20' fill='none' stroke='#FFFFFF' strokeOpacity={0.08} strokeWidth={6} strokeLinecap='round' strokeLinejoin='round' strokeDasharray='260' strokeDashoffset={drawProgress} />
+            <AnimatedSvgPath d='M135 96 C115 96 106 85 111 74 C116 61 134 61 143 69 C150 78 144 88 134 83 C125 79 127 69 139 60 C149 48 150 31 140 8 M128 12 L140 8 L145 20' fill='none' stroke='#FFFFFF' strokeWidth={2.7} strokeLinecap='round' strokeLinejoin='round' strokeDasharray='260' strokeDashoffset={drawProgress} />
         </Svg>
-        <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '700', textAlign: 'center', marginTop: -1 }}>{label}</Text>
+        <Text style={{ position: 'absolute', left: 0, top: 52, width: 96, color: '#FFFFFF', fontSize: 13, fontWeight: '700', textAlign: 'left', textShadowColor: 'rgba(255,255,255,0.35)', textShadowRadius: 6 }}>{label}</Text>
     </Pressable>
 }
 

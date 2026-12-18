@@ -21,6 +21,7 @@ function InfrastructureHostsForAccount({ settings, search, status, onOpenHostDet
     const [data, setData] = useState<HostAccess | null>(null)
     const [error, setError] = useState('')
     const [loading, setLoading] = useState(false)
+    const [cacheResolved, setCacheResolved] = useState(false)
     const [expandedHost, setExpandedHost] = useState('')
     const [detailsHost, setDetailsHost] = useState('')
     const refreshSource = useId()
@@ -51,6 +52,7 @@ function InfrastructureHostsForAccount({ settings, search, status, onOpenHostDet
         void loadHostAccessCache(settings).then(cached => {
             if (!active) return
             if (cached && !receivedFreshData.current) setData(cached)
+            setCacheResolved(true)
             run()
         })
         return () => { active = false; request.current?.abort(); request.current = null }
@@ -77,7 +79,7 @@ function InfrastructureHostsForAccount({ settings, search, status, onOpenHostDet
     return <View style={{ gap: 10 }}>
         <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Hosts</Text>
         {!!error && <InlineNotice message={error} tone='error' />}
-        {loading && !data && <Text style={text}>Loading accessible hosts…</Text>}
+        {loading && cacheResolved && !data && <Text style={text}>Loading accessible hosts…</Text>}
         {data?.hosts.length === 0 && <Text style={text}>No hosts are currently available to this account.</Text>}
         {filteredHosts && data && data.hosts.length > 0 && hosts.length === 0 && <Text style={text}>No hosts match these filters.</Text>}
         {displayedHosts.map(host => <GlassCard key={host.id} style={{ gap: 14, padding: 16 }}>
