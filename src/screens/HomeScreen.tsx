@@ -458,12 +458,12 @@ export function HomeScreen({
     }
     async function pickPromptImages() {
         if (busy || selectedAgent !== 'hanasand') return
-        const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 3, quality: 0.85, base64: true, exif: false })
+        const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 25, quality: 0.85, base64: true, exif: false })
         if (picked.canceled) return
         const next = [...promptImages]
         let totalBytes = next.reduce((sum, image) => sum + Math.floor(image.dataUrl.length * 0.75), 0)
         for (const asset of picked.assets) {
-            if (next.length >= 3) break
+            if (next.length >= 25) break
             const info = asset.fileSize === undefined ? await FileSystem.getInfoAsync(asset.uri) : null
             const inputSize = asset.fileSize ?? (info?.exists && 'size' in info ? info.size : 0)
             if (inputSize > 20 * 1024 * 1024) {
@@ -476,8 +476,8 @@ export function HomeScreen({
             const prepared = await ImageManipulator.manipulateAsync(asset.uri, [{ resize }], { compress: 0.82, format: ImageManipulator.SaveFormat.JPEG, base64: true })
             const base64 = prepared.base64 || await FileSystem.readAsStringAsync(prepared.uri, { encoding: FileSystem.EncodingType.Base64 })
             const size = Math.floor(base64.length * 0.75)
-            if (size > 4 * 1024 * 1024 || totalBytes + size > 6 * 1024 * 1024) {
-                Alert.alert('Images too large', 'Choose up to three photos, each under 4 MB and combined under 6 MB after compression.')
+            if (size > 4 * 1024 * 1024 || totalBytes + size > 20 * 1024 * 1024) {
+                Alert.alert('Images too large', 'Choose up to 25 photos, each under 4 MB and combined under 20 MB after compression.')
                 continue
             }
             next.push({ name: asset.fileName || `image-${next.length + 1}.jpg`, mimeType: 'image/jpeg', dataUrl: `data:image/jpeg;base64,${base64}` })
