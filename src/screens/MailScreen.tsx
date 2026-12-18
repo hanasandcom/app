@@ -233,6 +233,44 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         navigation.setParams({ quickSearch: undefined })
     }, [navigation, overview, route.params?.quickSearch])
 
+    const autoOpenedMessage = useRef('')
+    useEffect(() => {
+        const messageId = route.params?.messageId?.trim()
+        const mailboxUser = route.params?.mailboxUser?.trim()
+        if (!messageId || !mailboxUser || !overview) return
+        const requestKey = `${mailboxUser}\u0000${route.params?.mailboxId || ''}\u0000${messageId}`
+        if (autoOpenedMessage.current === requestKey) return
+        autoOpenedMessage.current = requestKey
+        const allowedAccount = overview.accessibleAccounts.some(account => account.id === mailboxUser || account.address.toLocaleLowerCase() === mailboxUser.toLocaleLowerCase())
+        if (!allowedAccount) {
+            setError('That mailbox is not available in this account.')
+            navigation.setParams({ mailboxUser: undefined, mailboxId: undefined, messageId: undefined })
+            return
+        }
+        const requestId = ++sequence.current
+        const targetScope = { mailboxUser, ...(route.params?.mailboxId ? { mailboxId: route.params.mailboxId } : {}) }
+        setView('message')
+        setSelectedMessage(null)
+        setLoading(true)
+        setError('')
+        void loadMail(settings, targetScope, messageId).then(result => {
+            if (requestId !== sequence.current) return
+            if (!result.selectedMessage) throw new Error('This email is no longer available.')
+            setOverview(result)
+            setScope(targetScope)
+            setSelectedMessage(result.selectedMessage)
+            setView('message')
+        }).catch(cause => {
+            if (requestId === sequence.current) {
+                setError(errorMessage(cause))
+                setView('list')
+            }
+        }).finally(() => {
+            if (requestId === sequence.current) setLoading(false)
+            navigation.setParams({ mailboxUser: undefined, mailboxId: undefined, messageId: undefined })
+        })
+    }, [navigation, overview, route.params?.mailboxId, route.params?.mailboxUser, route.params?.messageId, settings])
+
     useEffect(() => { void refresh() }, [scope.mailboxUser, scope.mailboxId, activeQuery, settings.authToken, settings.userId, settings.impersonationToken])
 
     useEffect(() => {

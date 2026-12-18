@@ -10,7 +10,7 @@ export type OrganizationSection = 'Overview' | 'Team' | 'Settings'
 export type RootTabParamList = {
     Home: { quickPrompt?: string } | undefined
     Profile: { section?: 'Profile' | 'Security' | 'Sessions' | 'SSH keys' | 'Support' } | undefined
-    Mail: { quickSearch?: string } | undefined
+    Mail: { quickSearch?: string; mailboxUser?: string; mailboxId?: string; messageId?: string } | undefined
     Intelligence: undefined
     Scan: undefined
     Notes: undefined
@@ -144,7 +144,24 @@ export type AiChatMessage = {
     toolActivities?: AiToolActivity[]
     fileSummaries?: AiFileSummary[]
     imageNames?: string[]
+    artifacts?: AiStructuredArtifact[]
 }
+
+export type AiMailAddress = { name?: string; email?: string }
+export type AiMailSearchResult = {
+    messageId: string
+    mailboxUser: string
+    mailboxId?: string
+    mailboxName?: string
+    subject: string
+    from: AiMailAddress[]
+    receivedAt?: string
+    preview?: string
+    hasAttachment?: boolean
+}
+export type AiStructuredArtifact =
+    | { type: 'mail_search_results'; data: { query: string; results: AiMailSearchResult[] } }
+    | { type: 'mail_message'; data: { messageId: string; mailboxUser: string; mailboxId?: string; subject: string; from: AiMailAddress[]; to: AiMailAddress[]; receivedAt?: string; text: string; attachments: Array<{ blobId?: string; name: string; type: string; size: number }> } }
 
 export type AiToolUseSummary = {
     id?: string
@@ -185,6 +202,7 @@ export type AiRunDetails = {
     thoughtSummary?: string
     toolUses?: AiToolUseSummary[]
     fileSummaries?: AiFileSummary[]
+    artifacts?: AiStructuredArtifact[]
 }
 
 export type AuthenticatorEntry = {

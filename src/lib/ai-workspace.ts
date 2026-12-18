@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto'
-import type { AiChatMessage, AiRunDetails, AppSettings } from '../types'
+import type { AiChatMessage, AiRunDetails, AiStructuredArtifact, AppSettings } from '../types'
 import { apiFetch } from './api'
 import { headerRecord, setHeader } from './headers'
 import { createDeviceProof, getDevicePublicJwk } from './device-proof'
@@ -103,6 +103,7 @@ function normalizeMessage(value: Omit<WorkspaceMessage, 'createdAt'> & { created
         toolActivities: value.toolActivities ?? (Array.isArray(value.metadata?.toolActivities) ? value.metadata.toolActivities as AiChatMessage['toolActivities'] : undefined),
         fileSummaries: value.fileSummaries ?? (Array.isArray(value.metadata?.fileSummaries) ? value.metadata.fileSummaries as AiChatMessage['fileSummaries'] : undefined),
         imageNames: value.imageNames ?? (Array.isArray(value.metadata?.imageNames) ? value.metadata.imageNames as string[] : undefined),
+        artifacts: Array.isArray(value.artifacts) ? sanitizeAiArtifacts(value.artifacts) : (Array.isArray(value.metadata?.artifacts) ? sanitizeAiArtifacts(value.metadata.artifacts) : undefined),
     }
 }
 function normalizeConversation(value: AiConversation): AiConversation {
@@ -181,7 +182,7 @@ export async function persistAiMessage(settings: AppSettings, conversationId: st
         method: 'PUT', body: JSON.stringify({
             ...message, createdAt: new Date(message.createdAt).toISOString(),
             pending: Boolean(message.pending), error: Boolean(message.error), modelName: message.modelName || null,
-            metadata: { ...message.metadata, durationMs: message.durationMs, thoughtSummary: message.thoughtSummary, toolProgressLabel: message.toolProgressLabel, toolActivities: message.toolActivities, fileSummaries: message.fileSummaries, imageNames: message.imageNames },
+            metadata: { ...message.metadata, durationMs: message.durationMs, thoughtSummary: message.thoughtSummary, toolProgressLabel: message.toolProgressLabel, toolActivities: message.toolActivities, fileSummaries: message.fileSummaries, imageNames: message.imageNames, artifacts: message.artifacts },
         }),
     })
 }
@@ -250,6 +251,70 @@ export function visibleAiResponse(content: string) {
         .replace(/\n{3,}/g, '\n\n')
 }
 
+function safeArtifactText(value: unknown, limit: number) {
+    return typeof value === 'string' ? value.slice(0, limit) : ''
+}
+function safeArtifactAddresses(value: unknown) {
+    if (!Array.isArray(value)) return []
+    return value.slice(0, 50).flatMap(item => {
+        if (!item || typeof item !== 'object') return []
+        const entry = item as Record<string, unknown>
+        const email = safeArtifactText(entry.email, 320)
+        const name = safeArtifactText(entry.name, 160)
+        return email || name ? [{ ...(name ? { name } : {}), ...(email ? { email } : {}) }] : []
+    })
+}
+/** Keep persisted/rendered artifacts to the documented, user-visible mail fields. */
+export function sanitizeAiArtifacts(value: unknown): AiStructuredArtifact[] {
+    if (!Array.isArray(value)) return []
+    const safe: AiStructuredArtifact[] = []
+    for (const item of value.slice(0, 20)) {
+        if (!item || typeof item !== 'object') continue
+        const artifact = item as Record<string, unknown>
+        const data = artifact.data && typeof artifact.data === 'object' ? artifact.data as Record<string, unknown> : {}
+        if (artifact.type === 'mail_search_results') {
+            const results = Array.isArray(data.results) ? data.results.slice(0, 50).flatMap(result => {
+                if (!result || typeof result !== 'object') return []
+                const entry = result as Record<string, unknown>
+                const messageId = safeArtifactText(entry.messageId, 200)
+                const mailboxUser = safeArtifactText(entry.mailboxUser, 320)
+                if (!messageId || !mailboxUser) return []
+                const mailboxId = safeArtifactText(entry.mailboxId, 200)
+                const mailboxName = safeArtifactText(entry.mailboxName, 160)
+                return [{
+                    messageId, mailboxUser,
+                    ...(mailboxId ? { mailboxId } : {}), ...(mailboxName ? { mailboxName } : {}),
+                    subject: safeArtifactText(entry.subject, 500), from: safeArtifactAddresses(entry.from),
+                    ...(typeof entry.receivedAt === 'string' ? { receivedAt: safeArtifactText(entry.receivedAt, 80) } : {}),
+                    ...(typeof entry.preview === 'string' ? { preview: safeArtifactText(entry.preview, 1200) } : {}),
+                    ...(typeof entry.hasAttachment === 'boolean' ? { hasAttachment: entry.hasAttachment } : {}),
+                }]
+            }) : []
+            safe.push({ type: 'mail_search_results', data: { query: safeArtifactText(data.query, 300), results } })
+        } else if (artifact.type === 'mail_message') {
+            const messageId = safeArtifactText(data.messageId, 200)
+            const mailboxUser = safeArtifactText(data.mailboxUser, 320)
+            if (!messageId || !mailboxUser) continue
+            const mailboxId = safeArtifactText(data.mailboxId, 200)
+            const attachments = Array.isArray(data.attachments) ? data.attachments.slice(0, 100).flatMap(file => {
+                if (!file || typeof file !== 'object') return []
+                const entry = file as Record<string, unknown>
+                const name = safeArtifactText(entry.name, 255)
+                if (!name) return []
+                const blobId = safeArtifactText(entry.blobId, 200)
+                return [{ ...(blobId ? { blobId } : {}), name, type: safeArtifactText(entry.type, 160), size: Number.isFinite(entry.size) ? Math.max(0, Number(entry.size)) : 0 }]
+            }) : []
+            safe.push({ type: 'mail_message', data: {
+                messageId, mailboxUser, ...(mailboxId ? { mailboxId } : {}),
+                subject: safeArtifactText(data.subject, 500), from: safeArtifactAddresses(data.from), to: safeArtifactAddresses(data.to),
+                ...(typeof data.receivedAt === 'string' ? { receivedAt: safeArtifactText(data.receivedAt, 80) } : {}),
+                text: safeArtifactText(data.text, 20_000), attachments,
+            } })
+        }
+    }
+    return safe
+}
+
 /** The authenticated server owns tool execution and keeps the model turn running through its final answer. */
 export async function runHanasandPrompt(
     settings: AppSettings,
@@ -272,6 +337,7 @@ export async function runHanasandPrompt(
         activeSettings = await refreshSession()
     }
     const toolUses: NonNullable<AiRunDetails['toolUses']> = []
+    let artifacts: AiStructuredArtifact[] = []
     const connectAndRun = async (sessionSettings: AppSettings) => {
         const httpsSocketUrl = endpoint(sessionSettings.apiBaseUrl, 'client/ws/gpt')
         const socketUrl = httpsSocketUrl.replace(/^https:/, 'wss:')
@@ -373,7 +439,10 @@ export async function runHanasandPrompt(
                         onToolUpdate?.([...toolUses])
                     }
                     if (body.type === 'prompt_delta') { content += String(body.delta || ''); onDelta(visibleAiResponse(content)) }
-                    if (body.type === 'prompt_complete') finish(undefined, String(body.content || content))
+                    if (body.type === 'prompt_complete') {
+                        artifacts = sanitizeAiArtifacts(body.artifacts)
+                        finish(undefined, String(body.content || content))
+                    }
                     if (body.type === 'prompt_error') finish(new Error(String(body.error || 'The model failed to answer.')))
                 } catch { finish(new Error('The live model returned an invalid response.')) }
             }
@@ -388,5 +457,5 @@ export async function runHanasandPrompt(
         message = await connectAndRun(activeSettings)
     }
     if (!message.trim()) throw Object.assign(new Error('The model returned an empty response. Please try again.'), { submitted: true })
-    return { message, ...(toolUses.length ? { toolUses } : {}) }
+    return { message, ...(toolUses.length ? { toolUses } : {}), ...(artifacts.length ? { artifacts } : {}) }
 }

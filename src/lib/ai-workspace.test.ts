@@ -4,8 +4,10 @@ let payload: unknown = { conversations: [] }
 let status = 200
 let networkFailures = 0
 let transientHttpResponses = 0
+let completionArtifacts: unknown
 mock.module('./api', () => ({ apiFetch: async (_settings: unknown, url: string, init: RequestInit) => { calls.push({ url, init }); if (networkFailures > 0) { networkFailures--; throw new TypeError('Network request failed') } if (transientHttpResponses > 0) { transientHttpResponses--; return new Response(JSON.stringify(payload), { status: 503 }) } return new Response(JSON.stringify(payload), { status }) } }))
 mock.module('expo-crypto', () => ({ randomUUID: () => '11111111-1111-4111-8111-111111111111' }))
+mock.module('./device-proof', () => ({ createDeviceProof: async () => ({ proof: 'proof', url: 'https://api.example.test/api/client/ws/gpt' }), getDevicePublicJwk: async () => ({}) }))
 const api = await import('./ai-workspace')
 const settings = { siteBaseUrl: 'https://example.test', apiBaseUrl: 'https://api.example.test/api', codexApiPath: '/tools/ai', authToken: 'token', userId: 'user' } as Parameters<typeof api.fetchAiWorkspace>[0]
 const item = (id: string, createdAt: string, state: 'queued' | 'running' | 'done' | 'error' = 'queued', conversationId = 'conversation-1') => ({ id, createdAt, status: state, conversationId, threadId: `chatgpt-${conversationId}`, prompt: `Prompt ${id}`, priority: 'next' as const, result: state === 'done' ? `Result ${id}` : undefined })
@@ -39,14 +41,14 @@ class FakeSocket {
             if (socketMode === 'after-submit-error') { this.onclose?.(); return }
             this.onmessage?.({ data: JSON.stringify({ type: 'prompt_delta', conversationId: 'another-thread', delta: 'Wrong response' }) })
             this.onmessage?.({ data: JSON.stringify({ type: 'prompt_delta', conversationId: request.conversationId, delta: 'Hello' }) })
-            this.onmessage?.({ data: JSON.stringify({ type: 'prompt_complete', conversationId: request.conversationId, content: 'Hello world' }) })
+            this.onmessage?.({ data: JSON.stringify({ type: 'prompt_complete', conversationId: request.conversationId, content: 'Hello world', ...(completionArtifacts ? { artifacts: completionArtifacts } : {}) }) })
         })
     }
     close() { FakeSocket.closed++ }
 }
 const originalSocket = globalThis.WebSocket
 beforeEach(() => {
-    calls.length = 0; status = 200; payload = { conversations: [] }; networkFailures = 0; transientHttpResponses = 0; socketMode = 'complete'; FakeSocket.sent = []; FakeSocket.closed = 0
+    calls.length = 0; status = 200; payload = { conversations: [] }; networkFailures = 0; transientHttpResponses = 0; completionArtifacts = undefined; socketMode = 'complete'; FakeSocket.sent = []; FakeSocket.closed = 0
     globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket
 })
 afterEach(() => { globalThis.WebSocket = originalSocket })
@@ -100,6 +102,19 @@ describe('shared mobile AI workspace', () => {
         const conversation = (await api.fetchAiWorkspace(settings))[0]
         expect(conversation.messages.map(message => message.id)).toEqual(['z-user', 'a-assistant'])
         expect(conversation.messages.every(message => message.createdAt === Date.parse(createdAt))).toBe(true)
+    })
+    it('keeps only safe, replayable mail artifact fields and hydrates them from message metadata', async () => {
+        const sanitized = api.sanitizeAiArtifacts([{ type: 'mail_search_results', data: { query: 'photoshoot', accessToken: 'secret', results: [{ messageId: 'message-1', mailboxUser: 'mail@example.test', mailboxId: 'inbox', subject: 'Photoshoot', from: [{ name: 'Alex', email: 'alex@example.test', token: 'secret' }], receivedAt: '2026-12-19T10:00:00Z', preview: 'Photos are ready', hasAttachment: true, url: 'https://private.example.test' }] } }, { type: 'mail_message', data: { messageId: 'message-1', mailboxUser: 'mail@example.test', subject: 'Photoshoot', from: [], to: [], text: 'Here are the photos', attachments: [{ blobId: 'blob-1', name: 'IMG.png', type: 'image/png', size: 42, url: 'https://private.example.test' }], rawMime: 'secret' } }])
+        expect(sanitized).toEqual([
+            { type: 'mail_search_results', data: { query: 'photoshoot', results: [{ messageId: 'message-1', mailboxUser: 'mail@example.test', mailboxId: 'inbox', subject: 'Photoshoot', from: [{ name: 'Alex', email: 'alex@example.test' }], receivedAt: '2026-12-19T10:00:00Z', preview: 'Photos are ready', hasAttachment: true }] } },
+            { type: 'mail_message', data: { messageId: 'message-1', mailboxUser: 'mail@example.test', subject: 'Photoshoot', from: [], to: [], text: 'Here are the photos', attachments: [{ blobId: 'blob-1', name: 'IMG.png', type: 'image/png', size: 42 }] } },
+        ])
+        payload = { conversations: [{ id: 'mail-chat', messages: [{ id: 'assistant', role: 'assistant', content: 'Found one email.', createdAt: '2026-12-19T10:01:00Z', metadata: { artifacts: sanitized } }] }] }
+        expect((await api.fetchAiWorkspace(settings))[0].messages[0].artifacts).toEqual(sanitized)
+        calls.length = 0
+        payload = {}
+        await api.persistAiMessage(settings, 'mail-chat', { id: 'assistant', role: 'assistant', content: 'Found one email.', createdAt: Date.now(), artifacts: sanitized })
+        expect(JSON.parse(String(calls[0].init.body)).metadata.artifacts).toEqual(sanitized)
     })
     it('preserves ambiguous equal-time tool and multi-turn histories', async () => {
         const createdAt = '2026-10-22T12:00:00Z'
@@ -160,10 +175,12 @@ describe('shared mobile AI workspace', () => {
     })
     it('retains stable live conversation ID and appends the new prompt only once', async () => {
         const updates: string[] = []
+        completionArtifacts = [{ type: 'mail_search_results', data: { query: 'photoshoot', results: [{ messageId: 'mail-1', mailboxUser: 'mail@example.test', subject: 'Photoshoot', from: [{ email: 'sender@example.test' }], extra: 'discard' }] } }]
         const result = await api.runHanasandPrompt(settings, 'stable-conversation', 'New prompt', [{ role: 'assistant', content: 'Previous answer' }], text => updates.push(text), new AbortController().signal)
-        expect(FakeSocket.sent).toEqual([{ type: 'prompt_request', conversationId: 'stable-conversation', clientName: 'Model', messages: [{ role: 'assistant', content: 'Previous answer' }, { role: 'user', content: 'New prompt' }], maxTokens: 1024, temperature: 0.35 }])
+        expect(FakeSocket.sent).toEqual([{ type: 'prompt_request', conversationId: 'stable-conversation', clientName: 'Model', messages: [{ role: 'assistant', content: 'Previous answer' }, { role: 'user', content: 'New prompt' }], maxTokens: 4096, temperature: 0.35 }])
         expect(updates).toEqual(['Hello'])
         expect(result.message).toBe('Hello world')
+        expect(result.artifacts).toEqual([{ type: 'mail_search_results', data: { query: 'photoshoot', results: [{ messageId: 'mail-1', mailboxUser: 'mail@example.test', subject: 'Photoshoot', from: [{ email: 'sender@example.test' }] }] } }])
         expect(calls).toHaveLength(0)
     })
     it('never submits a second model request after the live prompt was accepted', async () => {
@@ -184,7 +201,7 @@ describe('shared mobile AI workspace', () => {
         const pending = api.runHanasandPrompt(settings, 'thread', 'Prompt', [], () => {}, controller.signal)
         controller.abort()
         await expect(pending).rejects.toThrow('Stopped listening')
-        expect(FakeSocket.closed).toBe(1)
+        expect(FakeSocket.closed).toBe(0)
         expect(calls).toHaveLength(0)
     })
 })

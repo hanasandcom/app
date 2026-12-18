@@ -11,8 +11,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-worklets'
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Mask, Path, Rect, Stop, Text as SvgText } from 'react-native-svg'
-import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, ImagePlus, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
-import type { AiChatMessage, AiRunDetails, AiToolTargetSummary, AppSettings, DesktopAgentStatus } from '../types'
+import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, ImagePlus, Mail, Paperclip, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
+import type { AiChatMessage, AiRunDetails, AiStructuredArtifact, AiToolTargetSummary, AppSettings, DesktopAgentStatus } from '../types'
 import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
 import { uploadPrivateChatAttachment } from '../lib/workspace-data'
 import { InlineNotice, Screen, useBottomBarScrollReporter } from '../components/ui'
@@ -73,6 +73,32 @@ function AiInfrastructureCard({ targets, theme, language, onOpen, onRunAction }:
             })}
             {!filtered.length && <Text style={{ color: theme.textMuted, paddingVertical: 8, fontSize: 12 }}>No matching results.</Text>}
         </ScrollView>
+    </View>
+}
+
+function AiMailArtifactCard({ artifact, theme, onOpenMessage }: { artifact: AiStructuredArtifact; theme: ThemePalette; onOpenMessage?: (mailboxUser: string, mailboxId: string | undefined, messageId: string) => void }) {
+    const labelColor = theme.accentAlt
+    if (artifact.type === 'mail_search_results') return <View style={{ marginTop: 8, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.background }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 8 }}>
+            <Mail size={15} color={labelColor} />
+            <Text style={{ color: theme.text, fontSize: 12, fontWeight: '700', flex: 1 }}>Emails · {artifact.data.results.length}</Text>
+        </View>
+        {artifact.data.results.map((item, index) => <Pressable key={`${item.mailboxUser}-${item.messageId}`} accessibilityRole='button' accessibilityLabel={`Open email ${item.subject || `result ${index + 1}`}`} onPress={() => onOpenMessage?.(item.mailboxUser, item.mailboxId, item.messageId)} style={{ paddingVertical: 9, borderTopWidth: 1, borderTopColor: theme.surfaceBorder }}>
+            <Text numberOfLines={1} style={{ color: theme.text, fontSize: 13, fontWeight: '600' }}>{item.subject || 'No subject'}</Text>
+            <Text numberOfLines={1} style={{ marginTop: 2, color: theme.textMuted, fontSize: 11 }}>{item.from.map(sender => sender.name || sender.email).filter(Boolean).join(', ')}{item.receivedAt ? ` · ${item.receivedAt}` : ''}</Text>
+            {!!item.preview && <Text numberOfLines={2} style={{ marginTop: 4, color: theme.textMuted, fontSize: 12 }}>{item.preview}</Text>}
+            {!!item.hasAttachment && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}><Paperclip size={11} color={theme.textSoft} /><Text style={{ color: theme.textSoft, fontSize: 10 }}>Attachments</Text></View>}
+        </Pressable>)}
+        {!artifact.data.results.length && <Text style={{ color: theme.textMuted, fontSize: 12 }}>No matching emails.</Text>}
+    </View>
+    return <View style={{ marginTop: 8, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.background }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 7 }}><Mail size={15} color={labelColor} /><Text style={{ flex: 1, color: theme.text, fontSize: 13, fontWeight: '700' }}>{artifact.data.subject || 'Email'}</Text></View>
+        <Text style={{ color: theme.textMuted, fontSize: 11 }}>From: {artifact.data.from.map(sender => sender.name || sender.email).filter(Boolean).join(', ')}</Text>
+        {!!artifact.data.to.length && <Text style={{ marginTop: 2, color: theme.textMuted, fontSize: 11 }}>To: {artifact.data.to.map(recipient => recipient.name || recipient.email).filter(Boolean).join(', ')}</Text>}
+        {!!artifact.data.receivedAt && <Text style={{ marginTop: 2, color: theme.textSoft, fontSize: 10 }}>{artifact.data.receivedAt}</Text>}
+        {!!artifact.data.text && <Text selectable style={{ marginTop: 9, color: theme.text, fontSize: 12, lineHeight: 18 }}>{artifact.data.text}</Text>}
+        {!!artifact.data.attachments.length && <View style={{ marginTop: 9, gap: 4 }}>{artifact.data.attachments.map((file, index) => <View key={`${file.blobId || file.name}-${index}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Paperclip size={12} color={theme.textSoft} /><Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11 }}>{file.name}</Text></View>)}</View>}
+        <Pressable accessibilityRole='button' onPress={() => onOpenMessage?.(artifact.data.mailboxUser, artifact.data.mailboxId, artifact.data.messageId)} style={{ alignSelf: 'flex-start', marginTop: 9, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: theme.surface }}><Text style={{ color: theme.text, fontSize: 11, fontWeight: '600' }}>Open in Mail</Text></Pressable>
     </View>
 }
 
@@ -163,6 +189,7 @@ export function HomeScreen({
     onOpenVirtualMachines,
     onAskAssistant,
     onSearchMail,
+    onOpenMailMessage,
 }: {
     settings: AppSettings
     aiMessages: AiChatMessage[]
@@ -173,6 +200,7 @@ export function HomeScreen({
     onOpenVirtualMachines?: () => void
     onAskAssistant?: (prompt: string) => void
     onSearchMail?: (query: string) => void
+    onOpenMailMessage?: (mailboxUser: string, mailboxId: string | undefined, messageId: string) => void
 }) {
     const theme = useAppTheme()
     const reportBottomBarScroll = useBottomBarScrollReporter()
@@ -779,7 +807,7 @@ export function HomeScreen({
                 if (current?.toolProgressLabel === progress && JSON.stringify(current?.toolActivities) === JSON.stringify(activities)) return
                 void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
             }, onRefreshSession, promptImages, assistantId, userMessageId, attachments)
-            if (!controller.signal.aborted) await saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolProgressLabel: undefined, toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries } : item))
+            if (!controller.signal.aborted) await saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolProgressLabel: undefined, toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries, artifacts: reply.artifacts } : item))
         } catch (cause) {
             const content = controller.signal.aborted ? 'The live response connection ended on this device. Refresh the conversation before sending again.' : cause instanceof Error ? cause.message : 'The AI request failed.'
             if (assistant && conversation) {
@@ -881,6 +909,7 @@ export function HomeScreen({
                                             ? <ThinkingIndicator color={theme.textMuted} isLight={theme.isLight} label={message.toolProgressLabel || undefined} />
                                             : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
                                         {!!message.imageNames?.length && <Text style={[styles.detailText, { marginTop: 5 }]}>{message.imageNames.map(name => `Image · ${name}`).join('  ')}</Text>}
+                                        {!!message.artifacts?.length && message.artifacts.map((artifact, index) => <AiMailArtifactCard key={`${message.id}-artifact-${index}`} artifact={artifact} theme={theme} onOpenMessage={onOpenMailMessage} />)}
                                         {message.role === 'assistant' && !!message.durationMs && (
                                             <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
                                         )}

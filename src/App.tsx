@@ -714,7 +714,7 @@ export default function App() {
                                         {() => <VirtualMachinesScreen settings={settings} onOpenCheckout={openVmCheckout} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Home'>
-                                        {({ route }) => <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages} onRefreshSession={refreshImagesSession} quickPrompt={quickPrompt || route.params?.quickPrompt || ''} onQuickPromptConsumed={() => { setQuickPrompt(''); navigation.setParams({ quickPrompt: undefined }) }} onOpenVirtualMachines={openVms} onAskAssistant={askAssistant} onSearchMail={query => navigation.navigate('Mail', { quickSearch: query })} />}
+                                        {({ route }) => <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages} onRefreshSession={refreshImagesSession} quickPrompt={quickPrompt || route.params?.quickPrompt || ''} onQuickPromptConsumed={() => { setQuickPrompt(''); navigation.setParams({ quickPrompt: undefined }) }} onOpenVirtualMachines={openVms} onAskAssistant={askAssistant} onSearchMail={query => navigation.navigate('Mail', { quickSearch: query })} onOpenMailMessage={(mailboxUser, mailboxId, messageId) => navigation.navigate('Mail', { mailboxUser, mailboxId, messageId })} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Profile'>
                                         {({ route }) => <ProfileScreen settings={settings} initialSection={route.params?.section} onLogout={clearSession} onDeleted={clearSession} />}
