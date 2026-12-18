@@ -111,6 +111,17 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
         if (!active.current) pause()
         return () => { active.current = false; lifecycle.current++; attempt.current++; request.current?.abort(); mutation.current?.abort(); refreshBudget.current.cancel(); if (pollTimer.current) clearTimeout(pollTimer.current) }
     }, [focused, foreground])
+    const pendingLookup = useRef(initialQuery)
+    useEffect(() => {
+        if (!focused || !foreground || !pendingLookup.current) return
+        const lookup = pendingLookup.current
+        const frame = requestAnimationFrame(() => {
+            if (!active.current) return
+            pendingLookup.current = ''
+            void search(lookup)
+        })
+        return () => cancelAnimationFrame(frame)
+    }, [focused, foreground])
     function pause() {
         lifecycle.current++; attempt.current++; request.current?.abort(); mutation.current?.abort(); refreshBudget.current.cancel()
         if (pollTimer.current) clearTimeout(pollTimer.current)

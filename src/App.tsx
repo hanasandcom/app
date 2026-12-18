@@ -4,13 +4,13 @@ import { NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef
 import { BottomTabBar, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
-import { ActivityIndicator, Alert, Animated, AppState, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native'
+import { ActivityIndicator, Alert, Animated, AppState, Platform, Pressable, StyleSheet, Keyboard, View } from 'react-native'
 import { Text } from './components/LocalizedText'
 import { BlurView } from 'expo-blur'
 import * as WebBrowser from 'expo-web-browser'
 import { StatusBar } from 'expo-status-bar'
 import * as SystemUI from 'expo-system-ui'
-import { AlarmClockCheck, ArrowUp, Bot, Brain, Compass, Images, Mail, Menu, Mic, ScanLine, Server, Sparkles, StickyNote, UserRound } from 'lucide-react-native'
+import { AlarmClockCheck, Bot, Brain, Compass, Images, Mail, Menu, ScanLine, Server, StickyNote, UserRound } from 'lucide-react-native'
 import type { AiChatMessage, AppSettings, RootTabParamList } from './types'
 import { SettingsDrawer } from './components/SettingsDrawer'
 import { VoiceInputProvider } from './components/VoiceTextInput'
@@ -44,7 +44,8 @@ import { appText, AppLanguageProvider, type AppLanguage } from './lib/localizati
 import { PendingDeletionError, refreshHanasandSession, startDesktopAgentCoverTraffic, stopDesktopAgentCoverTraffic, stopMobileImpersonation } from './lib/api'
 import { classifyRefreshFailure, sameSettingsSession, SessionTransition } from './lib/session'
 import { caseId as monitoringCaseId } from './features/cases/model'
-import { runOnJS } from 'react-native-worklets'
+import { AssistantBubble } from './components/AssistantBubble'
+import { assistantNavigation } from './lib/assistant-navigation'
 
 const AnimatedBlurView = Animated.createAnimatedComponent(BlurView)
 
@@ -106,42 +107,73 @@ export default function App() {
     const [organizationRevision, setOrganizationRevision] = useState(0)
     const [organizationRefreshing, setOrganizationRefreshing] = useState(false)
     const [pendingDeletion, setPendingDeletion] = useState<PendingDeletionDetails | null>(null)
-    const [, setActiveRouteName] = useState('')
+    const [activeRouteName, setActiveRouteName] = useState('')
     const [genericPressMounted, setGenericPressMounted] = useState(false)
     const [genericPressOpen, setGenericPressOpen] = useState(false)
-    const [genericPressDraft, setGenericPressDraft] = useState('')
+    const [chatMounted, setChatMounted] = useState(false)
+    const [bubbleVisible, setBubbleVisible] = useState(false)
+    const [intelSearch, setIntelSearch] = useState({ query: '', id: 0 })
+    const chatScope = JSON.stringify([settings.userId, settings.impersonatingUserId, settings.selectedOrganizationId, settings.apiBaseUrl])
+    useEffect(() => {
+        setChatMounted(false)
+        setGenericPressOpen(false)
+        setGenericPressMounted(false)
+        setBubbleVisible(false)
+        setIntelSearch({ query: '', id: 0 })
+        setQuickPrompt('')
+    }, [chatScope, !!settings.authToken])
+    useEffect(() => { if (activeRouteName === 'Home') setChatMounted(true) }, [activeRouteName])
     const [quickPrompt, setQuickPrompt] = useState('')
     const genericPressDim = useRef(new Animated.Value(0)).current
     const genericPressBlur = useRef(new Animated.Value(0)).current
     const genericPressScale = useRef(new Animated.Value(0.97)).current
-    const dismissGenericPress = useCallback(() => { setGenericPressOpen(false); setGenericPressDraft('') }, [])
-    const openGenericPress = useCallback(() => { setGenericPressMounted(true); setGenericPressOpen(true); setGenericPressDraft('') }, [])
-    const submitGenericPress = useCallback(() => {
-        const prompt = genericPressDraft.trim()
-        if (!prompt || !navigation.isReady()) return
+    const dismissGenericPress = useCallback(() => {
+        Keyboard.dismiss()
         setGenericPressOpen(false)
-        setGenericPressMounted(false)
-        setGenericPressDraft('')
-        const target = prompt.toLocaleLowerCase()
-        const mailSearch = prompt.match(/(?:find|search(?: for)?|look for|show me|find me|finn|søk etter|vis meg)\s+(?:the\s+|en\s+|den\s+)?(?:mail|email|e-mail|message|epost|e-post|melding)\s+(?:about|for|regarding|containing|with|from|om|med|fra|med emne)\s+(.+)$/i)
-        if (mailSearch?.[1]?.trim()) { navigation.navigate('Mail', { quickSearch: mailSearch[1].trim() }); return }
-        const isGoTo = /^(go to|open|show|take me to|gå til|åpne|vis)\s+/.test(target)
-        if (isGoTo) {
-            if (/\b(images?|bilder|gallery|galleri)\b/.test(target)) { navigation.navigate('Images'); return }
-            if (/\b(mail|email|e-post|epost|inbox|innboks)\b/.test(target)) { navigation.navigate('Mail'); return }
-            if (/\b(ai|chat|chatgpt|hanasand gpt)\b/.test(target)) { navigation.navigate('Home'); return }
-            if (/\b(infra|virtual machines?|vms?|virtuelle maskiner)\b/.test(target)) { navigation.navigate('VirtualMachines'); return }
-            if (/\b(intel|intelligence|trussel)\b/.test(target)) { navigation.navigate('Intelligence'); return }
+        setBubbleVisible(false)
+    }, [])
+    const openGenericPress = useCallback(() => {
+        Keyboard.dismiss()
+        setChatMounted(true)
+        setBubbleVisible(false)
+        setGenericPressMounted(true)
+        setGenericPressOpen(true)
+    }, [])
+    function minimizeChat() {
+        Keyboard.dismiss()
+        setGenericPressOpen(false)
+        setBubbleVisible(true)
+    }
+    function navigateFromChat(input: string) {
+        const destination = assistantNavigation(input)
+        if (!destination || !navigation.isReady()) return false
+        if (destination.query) setIntelSearch({ query: destination.query, id: ++navigationHandoff.current })
+        minimizeChat()
+        navigation.navigate(destination.page)
+        return true
+    }
+    function openAssistantDestination(destination: string) {
+        minimizeChat()
+        switch (destination) {
+            case 'chat': navigation.navigate('Home'); break
+            case 'images': navigation.navigate('Images'); break
+            case 'mail': navigation.navigate('Mail'); break
+            case 'infrastructure': navigation.navigate('VirtualMachines'); break
+            case 'settings': setSettingsOpen(true); break
+            case 'control': navigation.navigate('Tools', { tool: 'system-overview' }); break
+            case 'updates': navigation.navigate('Tools', { tool: 'host-updates' }); break
+            case 'documents': navigation.navigate('Tools', { tool: 'articles' }); break
+            case 'workspace': navigation.navigate('WorkspacePage', { path: '/projects', title: 'Projects' }); break
+            case 'ide': navigation.navigate('WorkspacePage', { path: '/studio', title: 'Studio' }); break
+            case 'dashboard': navigation.navigate('WorkspacePage', { path: '/dashboard', title: 'Dashboard' }); break
         }
-        setQuickPrompt(prompt)
-        navigation.navigate('Home', { quickPrompt: prompt })
-    }, [genericPressDraft, navigation])
+    }
     const genericPressGesture = Gesture.LongPress()
         .enabled(authBootstrapReady && !!settings.authToken && !settingsOpen && !workspaceOpen && !genericPressOpen)
         .minDuration(200)
         .maxDistance(12)
         .runOnJS(true)
-        .onStart(() => runOnJS(openGenericPress)())
+        .onStart(openGenericPress)
 
     useEffect(() => {
         if (!genericPressMounted) return
@@ -307,7 +339,7 @@ export default function App() {
     function askAssistant(prompt: string) {
         if (!sessionTransition.current(sessionIntentVersion, settings, currentSettings.current)) return
         setQuickPrompt(prompt)
-        navigation.navigate('Home', { quickPrompt: prompt })
+        if (!genericPressOpen) navigation.navigate('Home')
     }
     async function openVmCheckout(url: string) {
         if (!sessionTransition.current(sessionIntentVersion, settings, currentSettings.current)
@@ -704,7 +736,7 @@ export default function App() {
                                     })}
                                 >
                                     <Tab.Screen name='Intelligence'>
-                                        {() => <ThreatSearchScreen settings={settings} />}
+                                        {() => <ThreatSearchScreen key={intelSearch.id} settings={settings} initialQuery={intelSearch.query} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Images'>{() => <ImagesScreen settings={settings} onRefreshSession={refreshImagesSession} />}</Tab.Screen>
                                     <Tab.Screen name='Mail'>
@@ -714,7 +746,7 @@ export default function App() {
                                         {() => <VirtualMachinesScreen settings={settings} onOpenCheckout={openVmCheckout} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Home'>
-                                        {({ route }) => <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages} onRefreshSession={refreshImagesSession} quickPrompt={quickPrompt || route.params?.quickPrompt || ''} onQuickPromptConsumed={() => { setQuickPrompt(''); navigation.setParams({ quickPrompt: undefined }) }} onOpenVirtualMachines={openVms} onAskAssistant={askAssistant} onSearchMail={query => navigation.navigate('Mail', { quickSearch: query })} onOpenMailMessage={(mailboxUser, mailboxId, messageId) => navigation.navigate('Mail', { mailboxUser, mailboxId, messageId })} />}
+                                        {() => <View style={{ flex: 1 }} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Profile'>
                                         {({ route }) => <ProfileScreen settings={settings} initialSection={route.params?.section} onLogout={clearSession} onDeleted={clearSession} />}
@@ -783,15 +815,30 @@ export default function App() {
                             {genericPressMounted && <View pointerEvents={genericPressOpen ? 'auto' : 'none'} style={StyleSheet.absoluteFill}>
                                 <AnimatedBlurView intensity={genericPressBlur.interpolate({ inputRange: [0, 1], outputRange: [0, 42] })} tint={settings.themeMode === 'light' ? 'light' : 'dark'} style={StyleSheet.absoluteFill} />
                                 <Animated.View pointerEvents='none' style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: genericPressDim.interpolate({ inputRange: [0, 1], outputRange: [0, settings.themeMode === 'light' ? 0.3 : 0.48] }) }]} />
-                                <Pressable accessibilityRole='button' accessibilityLabel='Dismiss quick input' onPress={dismissGenericPress} style={StyleSheet.absoluteFill} />
-                                <Animated.View pointerEvents='box-none' style={{ position: 'absolute', left: 18, right: 18, top: 0, bottom: 0, justifyContent: 'center', transform: [{ scale: genericPressScale }] }}>
-                                    <View style={{ minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, borderRadius: 20, borderWidth: 1, borderColor: activePalette.surfaceBorder, backgroundColor: activePalette.surface, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 14 }}>
-                                        <Sparkles size={18} color={activePalette.textMuted} />
-                                        <TextInput accessibilityLabel='Quick input' placeholder={settings.language === 'nb' ? 'Hva vil du gjøre?' : settings.language === 'es' ? '¿Qué te gustaría hacer?' : 'What would you like to do?'} placeholderTextColor={activePalette.textSoft} value={genericPressDraft} onChangeText={setGenericPressDraft} returnKeyType='go' onSubmitEditing={submitGenericPress} style={{ flex: 1, color: activePalette.text, fontSize: 16, paddingVertical: 14 }} />
-                                        {genericPressDraft.trim() ? <Pressable accessibilityRole='button' accessibilityLabel='Send to Hanasand AI' onPress={submitGenericPress} style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: activePalette.accent }}><ArrowUp size={17} color={activePalette.isLight ? '#ffffff' : '#0b0c0b'} /></Pressable> : <Mic size={18} color={activePalette.textMuted} />}
-                                    </View>
-                                </Animated.View>
                             </View>}
+                            {(chatMounted || activeRouteName === 'Home') && <Animated.View
+                                key={chatScope}
+                                accessibilityViewIsModal={genericPressOpen}
+                                pointerEvents={genericPressOpen || activeRouteName === 'Home' ? 'auto' : 'none'}
+                                style={[StyleSheet.absoluteFill, {
+                                    display: genericPressMounted || activeRouteName === 'Home' ? 'flex' : 'none',
+                                    bottom: genericPressMounted ? 0 : 96,
+                                    opacity: genericPressMounted ? genericPressDim : 1,
+                                    transform: [{ scale: genericPressMounted ? genericPressScale : 1 }],
+                                }]}>
+                                <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
+                                    visible={genericPressOpen || activeRouteName === 'Home'} shortcut={genericPressMounted}
+                                    onClose={dismissGenericPress} onNavigate={navigateFromChat} onDestination={openAssistantDestination}
+                                    onRefreshSession={refreshImagesSession} quickPrompt={quickPrompt} onQuickPromptConsumed={() => setQuickPrompt('')}
+                                    onOpenVirtualMachines={() => { minimizeChat(); openVms() }} onAskAssistant={askAssistant}
+                                    onOpenMailMessage={(mailboxUser, mailboxId, messageId) => {
+                                        minimizeChat()
+                                        navigation.navigate('Mail', { mailboxUser, mailboxId, messageId })
+                                    }} />
+                            </Animated.View>}
+                            <AssistantBubble visible={bubbleVisible && activeRouteName !== 'Home' && !genericPressMounted}
+                                onOpen={openGenericPress} color={activePalette.background} background={activePalette.text}
+                                label={settings.language === 'nb' ? 'Åpne samtalen igjen' : 'Reopen chat'} />
                         </View>
                     </GestureDetector>
                 </SettingsDrawerProvider>

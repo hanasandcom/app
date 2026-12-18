@@ -114,7 +114,9 @@ describe('shared mobile AI workspace', () => {
         calls.length = 0
         payload = {}
         await api.persistAiMessage(settings, 'mail-chat', { id: 'assistant', role: 'assistant', content: 'Found one email.', createdAt: Date.now(), artifacts: sanitized })
-        expect(JSON.parse(String(calls[0].init.body)).metadata.artifacts).toEqual(sanitized)
+        const stored = JSON.parse(String(calls[0].init.body)).metadata.artifacts
+        expect(stored).toEqual(sanitized.map(({ type, data }) => ({ kind: type, data })))
+        expect(api.sanitizeAiArtifacts(stored)).toEqual(sanitized)
     })
     it('preserves ambiguous equal-time tool and multi-turn histories', async () => {
         const createdAt = '2026-10-22T12:00:00Z'

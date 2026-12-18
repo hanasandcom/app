@@ -59,6 +59,7 @@ export function Screen({
     appearance = 'quiet',
     compactHeader = false,
     showWorkspaceControls = true,
+    transparent = false,
 }: {
     title: string
     subtitle?: string
@@ -76,6 +77,7 @@ export function Screen({
     appearance?: 'ambient' | 'quiet'
     compactHeader?: boolean
     showWorkspaceControls?: boolean
+    transparent?: boolean
 }) {
     const settingsDrawer = useContext(SettingsDrawerContext)
     const refreshSource = useId()
@@ -113,7 +115,7 @@ export function Screen({
         : <View style={[styles.content, styles.staticContent, contentStyle]}>{children}</View>
 
     return (
-        <LinearGradient colors={appearance === 'quiet' ? [theme.background, theme.background, theme.background, theme.background] : [theme.backgroundRaised, theme.backgroundAlt, theme.background, theme.background]} locations={[0, 0.28, 0.72, 1]} style={styles.root}>
+        <LinearGradient colors={transparent ? ['transparent', 'transparent', 'transparent', 'transparent'] : appearance === 'quiet' ? [theme.background, theme.background, theme.background, theme.background] : [theme.backgroundRaised, theme.backgroundAlt, theme.background, theme.background]} locations={[0, 0.28, 0.72, 1]} style={[styles.root, transparent && { backgroundColor: 'transparent' }]}>
             {appearance !== 'quiet' && <View pointerEvents='none' style={styles.atmosphere}>
                 <LinearGradient
                     colors={theme.isLight ? ['rgba(36,38,42,0.035)', 'rgba(36,38,42,0.01)', 'rgba(0,0,0,0)'] : ['rgba(255,255,255,0.055)', 'rgba(255,255,255,0.012)', 'rgba(0,0,0,0)']}

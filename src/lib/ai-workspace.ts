@@ -182,7 +182,7 @@ export async function persistAiMessage(settings: AppSettings, conversationId: st
         method: 'PUT', body: JSON.stringify({
             ...message, createdAt: new Date(message.createdAt).toISOString(),
             pending: Boolean(message.pending), error: Boolean(message.error), modelName: message.modelName || null,
-            metadata: { ...message.metadata, durationMs: message.durationMs, thoughtSummary: message.thoughtSummary, toolProgressLabel: message.toolProgressLabel, toolActivities: message.toolActivities, fileSummaries: message.fileSummaries, imageNames: message.imageNames, artifacts: message.artifacts },
+            metadata: { ...message.metadata, durationMs: message.durationMs, thoughtSummary: message.thoughtSummary, toolProgressLabel: message.toolProgressLabel, toolActivities: message.toolActivities, fileSummaries: message.fileSummaries, imageNames: message.imageNames, artifacts: message.artifacts?.map(({ type, data }) => ({ kind: type, data })) },
         }),
     })
 }
@@ -264,7 +264,7 @@ function safeArtifactAddresses(value: unknown) {
         return email || name ? [{ ...(name ? { name } : {}), ...(email ? { email } : {}) }] : []
     })
 }
-/** Keep persisted/rendered artifacts to the documented, user-visible mail fields. */
+/** Keep persisted/rendered artifacts to the documented, user-visible fields. */
 export function sanitizeAiArtifacts(value: unknown): AiStructuredArtifact[] {
     if (!Array.isArray(value)) return []
     const safe: AiStructuredArtifact[] = []
@@ -272,7 +272,24 @@ export function sanitizeAiArtifacts(value: unknown): AiStructuredArtifact[] {
         if (!item || typeof item !== 'object') continue
         const artifact = item as Record<string, unknown>
         const data = artifact.data && typeof artifact.data === 'object' ? artifact.data as Record<string, unknown> : {}
-        if (artifact.type === 'mail_search_results') {
+        const kind = artifact.kind ?? artifact.type
+        if (kind === 'app_navigation') {
+            const destination = safeArtifactText(data.destination, 40)
+            if (['chat', 'control', 'dashboard', 'workspace', 'ide', 'mail', 'documents', 'images', 'infrastructure', 'updates', 'settings'].includes(destination)) {
+                safe.push({ type: kind, data: { destination, label: safeArtifactText(data.label, 100) || destination } })
+            }
+        } else if (kind === 'host_power_preview') {
+            const host = data.host as Record<string, unknown> | undefined
+            const id = safeArtifactText(host?.id, 80)
+            if (!id || (data.action !== 'poweroff' && data.action !== 'reboot')
+                || !Number.isSafeInteger(data.runningVmCount) || !Number.isSafeInteger(data.unverifiedVmCount)
+                || Number(data.runningVmCount) < 0 || Number(data.unverifiedVmCount) < 0) continue
+            safe.push({ type: kind, data: {
+                host: { id, displayName: safeArtifactText(host?.displayName, 100) || id }, action: data.action,
+                runningVmCount: Number(data.runningVmCount), unverifiedVmCount: Number(data.unverifiedVmCount),
+                checkedAt: safeArtifactText(data.checkedAt, 64),
+            } })
+        } else if (kind === 'mail_search_results') {
             const results = Array.isArray(data.results) ? data.results.slice(0, 50).flatMap(result => {
                 if (!result || typeof result !== 'object') return []
                 const entry = result as Record<string, unknown>
@@ -291,7 +308,7 @@ export function sanitizeAiArtifacts(value: unknown): AiStructuredArtifact[] {
                 }]
             }) : []
             safe.push({ type: 'mail_search_results', data: { query: safeArtifactText(data.query, 300), results } })
-        } else if (artifact.type === 'mail_message') {
+        } else if (kind === 'mail_message') {
             const messageId = safeArtifactText(data.messageId, 200)
             const mailboxUser = safeArtifactText(data.mailboxUser, 320)
             if (!messageId || !mailboxUser) continue

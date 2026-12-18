@@ -6,7 +6,6 @@ import { randomUUID } from 'expo-crypto'
 import * as ImagePicker from 'expo-image-picker'
 import * as ImageManipulator from 'expo-image-manipulator'
 import * as FileSystem from 'expo-file-system/legacy'
-import { useIsFocused } from '@react-navigation/native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-worklets'
@@ -14,6 +13,7 @@ import Svg, { Defs, LinearGradient as SvgLinearGradient, Mask, Path, Rect, Stop,
 import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, ImagePlus, Mail, Paperclip, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
 import type { AiChatMessage, AiRunDetails, AiStructuredArtifact, AiToolTargetSummary, AppSettings, DesktopAgentStatus } from '../types'
 import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
+import { loadGalleryAlbumImage } from '../lib/gallery-albums'
 import { uploadPrivateChatAttachment } from '../lib/workspace-data'
 import { InlineNotice, Screen, useBottomBarScrollReporter } from '../components/ui'
 import { MarkdownView } from '../components/MarkdownView'
@@ -76,8 +76,19 @@ function AiInfrastructureCard({ targets, theme, language, onOpen, onRunAction }:
     </View>
 }
 
-function AiMailArtifactCard({ artifact, theme, onOpenMessage }: { artifact: AiStructuredArtifact; theme: ThemePalette; onOpenMessage?: (mailboxUser: string, mailboxId: string | undefined, messageId: string) => void }) {
+function AiArtifactCard({ artifact, theme, onOpenMessage, onDestination }: { onDestination: (destination: string) => void; artifact: AiStructuredArtifact; theme: ThemePalette; onOpenMessage?: (mailboxUser: string, mailboxId: string | undefined, messageId: string) => void }) {
     const labelColor = theme.accentAlt
+    if (artifact.type === 'app_navigation') return <Pressable accessibilityRole='button' onPress={() => onDestination(artifact.data.destination)} style={{ paddingVertical: 12 }}>
+        <Text style={{ color: labelColor }}>Open {artifact.data.label}</Text>
+    </Pressable>
+    if (artifact.type === 'host_power_preview') {
+        const { host, action, runningVmCount, unverifiedVmCount } = artifact.data
+        return <View style={{ gap: 6, padding: 12, borderRadius: 12, backgroundColor: theme.surface }}>
+            <Text style={{ color: theme.text }}>{action === 'reboot' ? 'Reboot' : 'Power off'} {host.displayName}</Text>
+            <Text style={{ color: theme.textMuted }}>{runningVmCount} running VMs · {unverifiedVmCount} unverified</Text>
+            <Pressable accessibilityRole='button' onPress={() => onDestination('infrastructure')}><Text style={{ color: labelColor }}>Open Infra</Text></Pressable>
+        </View>
+    }
     if (artifact.type === 'mail_search_results') return <View style={{ marginTop: 8, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.background }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 8 }}>
             <Mail size={15} color={labelColor} />
@@ -180,6 +191,28 @@ function ThinkingIndicator({ color, isLight, label: labelOverride }: { color: st
     </View>
 }
 
+function ChatPhoto({ settings, id, name }: { settings: AppSettings; id: string; name: string }) {
+    const [uri, setUri] = useState('')
+    useEffect(() => {
+        const controller = new AbortController()
+        void loadGalleryAlbumImage(settings, id, true, controller.signal).then(value => {
+            if (!controller.signal.aborted) setUri(value)
+        }).catch(() => {})
+        return () => controller.abort()
+    }, [id, settings.userId, settings.authToken, settings.cdnBaseUrl])
+    return uri ? <Image accessibilityLabel={name} source={{ uri }} style={{ width: 92, height: 92, borderRadius: 12 }} />
+        : <Text numberOfLines={1} style={{ maxWidth: 110 }}>{name}</Text>
+}
+
+function ChatPhotos({ settings, message }: { settings: AppSettings; message: WorkspaceMessage }) {
+    const files = Array.isArray(message.metadata?.files) && !message.metadata?.promptPortalId
+        ? message.metadata.files.slice(0, 25).filter(file => typeof file?.id === 'string' && /^[a-f0-9-]{36}$/i.test(file.id) && typeof file.name === 'string' && /^image\//.test(file.type)) : []
+    if (!files.length) return message.imageNames?.length ? <Text>{message.imageNames.join(' · ')}</Text> : null
+    return <ScrollView horizontal contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
+        {files.map(file => <ChatPhoto key={file.id} settings={settings} id={file.id} name={file.name} />)}
+    </ScrollView>
+}
+
 export function HomeScreen({
     settings,
     onSaveAiMessages,
@@ -188,7 +221,7 @@ export function HomeScreen({
     onQuickPromptConsumed,
     onOpenVirtualMachines,
     onAskAssistant,
-    onSearchMail,
+    visible: isFocused, shortcut, onClose, onNavigate, onDestination,
     onOpenMailMessage,
 }: {
     settings: AppSettings
@@ -199,9 +232,15 @@ export function HomeScreen({
     onQuickPromptConsumed?: () => void
     onOpenVirtualMachines?: () => void
     onAskAssistant?: (prompt: string) => void
-    onSearchMail?: (query: string) => void
+    visible: boolean
+    shortcut: boolean
+    onClose: () => void
+    onNavigate: (input: string) => boolean
+    onDestination: (destination: string) => void
     onOpenMailMessage?: (mailboxUser: string, mailboxId: string | undefined, messageId: string) => void
 }) {
+    const visibleRef = useRef(isFocused)
+    visibleRef.current = isFocused
     const theme = useAppTheme()
     const reportBottomBarScroll = useBottomBarScrollReporter()
     const styles = useMemo(() => createStyles(theme), [theme])
@@ -230,7 +269,9 @@ export function HomeScreen({
     const [promptHeight, setPromptHeight] = useState(48)
     const promptOffset = useRef(new Animated.Value(0)).current
     const [workspaceRevision, setWorkspaceRevision] = useState(0)
-    const isFocused = useIsFocused()
+    useEffect(() => {
+        if (!isFocused) { setHistoryVisible(false); setRenameConversationId(null); setModelMenuOpen(false) }
+    }, [isFocused])
     const [portalItems, setPortalItems] = useState<PromptPortalItem[]>([])
     const [portalError, setPortalError] = useState('')
     const [portalUncertain, setPortalUncertain] = useState(false)
@@ -279,7 +320,7 @@ export function HomeScreen({
     const showNewChatWelcome = !workspaceLoading && !aiUnavailable && isNewChat
     const hasExistingChats = conversations.some(item => item.messages.some(message => message.role === 'user'))
     const activeChatTips = chatTips?.userId === settings.userId ? chatTips : null
-    const chatTip = !isFocused || !activeChatTips || !hasExistingChats
+    const chatTip = shortcut || !isFocused || !activeChatTips || !hasExistingChats
         ? null
         : activeChatTips.mode === 'existing'
             ? !activeChatTips.historySeen ? 'history' : !activeChatTips.newChatSeen ? 'new-chat' : null
@@ -295,13 +336,13 @@ export function HomeScreen({
 
     useEffect(() => {
         Animated.spring(promptOffset, {
-            toValue: showNewChatWelcome ? -Math.max(0, (aiRootHeight - promptHeight) / 2) : 0,
+            toValue: showNewChatWelcome ? -Math.max(0, (aiRootHeight - promptHeight - keyboardHeight) / 2) : 0,
             stiffness: 180,
             damping: 23,
             mass: 0.9,
             useNativeDriver: true,
         }).start()
-    }, [aiRootHeight, promptHeight, promptOffset, showNewChatWelcome])
+    }, [aiRootHeight, keyboardHeight, promptHeight, promptOffset, showNewChatWelcome])
 
     useEffect(() => { saveAiMessagesRef.current = onSaveAiMessages }, [onSaveAiMessages])
     useEffect(() => {
@@ -356,6 +397,7 @@ export function HomeScreen({
     function selectConversation(id: string, values = conversationsRef.current) {
         const conversation = values.find(item => item.id === id)
         if (!conversation) return
+        if (selectedConversationRef.current !== id) setPromptImages([])
         selectedConversationRef.current = id
         aiMessagesRef.current = conversation.messages
         setActiveConversationId(id)
@@ -737,12 +779,11 @@ export function HomeScreen({
 
     async function submitPrompt() {
         const trimmed = prompt.trim()
+        if (!promptImages.length && onNavigate(trimmed)) { setPrompt(''); return }
         const id = selectedConversationRef.current
         const currentContextReady = aiConversationContextReady(accountScope, id, persistedConversationIds.current.has(id), membership, portalHistory)
         if (submittingRef.current || busy || workspaceLoading || !workspaceCurrent || readOnly || !aiAgentCanSubmit(selectedAgent, currentContextReady, accountScope, membership, portalUncertain)) return
         if (selectedAgent === 'hanasand' && activeConversation?.messages.some(message => message.pending)) { setWorkspaceError('A response is pending in this conversation. Refresh before sending another prompt.'); return }
-        const mailSearch = trimmed.match(/(?:find|search(?: for)?|look for|show me|find me|finn|søk etter|vis meg)\s+(?:the\s+|en\s+|den\s+)?(?:mail|email|e-mail|message|epost|e-post|melding)\s+(?:about|for|regarding|containing|with|from|om|med|fra|med emne)\s+(.+)$/i)
-        if (mailSearch?.[1]?.trim() && !promptImages.length) { onSearchMail?.(mailSearch[1].trim()); setPrompt(''); return }
         if (!trimmed && !promptImages.length) { Alert.alert('Empty prompt', 'Type a prompt or attach an image first.'); return }
         if (promptImages.length && selectedAgent !== 'hanasand') { setWorkspaceError('Image attachments are currently supported with Hanasand GPT.'); return }
         submittingRef.current = true
@@ -776,15 +817,19 @@ export function HomeScreen({
                 return
             }
             const userMessageId = randomUUID()
-            const attachments = await Promise.all(promptImages.map(async (image, index) => {
+            const attachments = []
+            for (const [index, image] of promptImages.entries()) {
+                if (index) await new Promise(resolve => setTimeout(resolve, 1010))
+                if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
                 if (!image.uri) throw new Error(`Could not prepare ${image.name} for secure upload.`)
-                return uploadPrivateChatAttachment(settings, {
+                attachments.push(await uploadPrivateChatAttachment(settings, {
                     uri: image.uri,
                     name: image.name || `image-${index + 1}.jpg`,
                     type: image.mimeType,
                     size: image.size || Math.floor(image.dataUrl.length * 0.75),
-                })
-            }))
+                }, controller.signal))
+            }
+            if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
             const imageNames = promptImages.map(image => image.name)
             const userMessage: WorkspaceMessage = {
                 id: userMessageId, role: 'user', content: trimmed, imageNames,
@@ -792,9 +837,16 @@ export function HomeScreen({
                 createdAt: nextAiMessageTimestamp(aiMessagesRef.current),
             }
             assistant = { id: randomUUID(), role: 'assistant', content: '', createdAt: userMessage.createdAt + 1, pending: true, modelName: 'Hanasand GPT' }
+            const saveToLibrary = attachments.length && /^(?:please )?(?:add|save|upload|legg til|lagre|last opp) (?:these |the |my |disse |de )?(?:images|photos|pictures|them|bildene|bilder|dem) (?:to|in|til|i) (?:my |the )?(?:library|gallery|images|biblioteket|galleriet|bildebiblioteket)(?: mitt)?[.!]?$/i.test(trimmed)
+            if (saveToLibrary) {
+                // Private CDN images already belong to the owner's library. Avoid a second public upload.
+                assistant.content = settings.language === 'nb' ? 'Bildene er lagret i biblioteket ditt.' : settings.language === 'es' ? 'Fotos guardadas en tu biblioteca.' : 'Saved the photos to your library.'
+                assistant.pending = false
+            }
             await saveMessages([...aiMessagesRef.current, userMessage, assistant])
             setPrompt('')
             setPromptImages([])
+            if (saveToLibrary) return
             const assistantId = assistant.id
             const reply = await runHanasandPrompt(settings, conversation.id, trimmed, context, content => {
                 if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content, pending: true } : item), false)
@@ -808,6 +860,8 @@ export function HomeScreen({
                 void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
             }, onRefreshSession, promptImages, assistantId, userMessageId, attachments)
             if (!controller.signal.aborted) await saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolProgressLabel: undefined, toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries, artifacts: reply.artifacts } : item))
+            const destination = reply.artifacts?.find(item => item.type === 'app_navigation')
+            if (destination && visibleRef.current && !controller.signal.aborted && selectedConversationRef.current === conversation.id) onDestination(destination.data.destination)
         } catch (cause) {
             const content = controller.signal.aborted ? 'The live response connection ended on this device. Refresh the conversation before sending again.' : cause instanceof Error ? cause.message : 'The AI request failed.'
             if (assistant && conversation) {
@@ -830,13 +884,15 @@ export function HomeScreen({
 
     return (
         <>
-            <Screen title='Hanasand AI' subtitle='' scroll={false} showWorkspaceControls={!aiUnavailable} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={aiUnavailable ? null : <View style={{ position: 'relative', flexDirection: 'row', gap: spacing.xs }}>
-                <Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => { if (chatTip === 'history') markChatTipSeen('history'); setHistoryVisible(value => !value) }} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable>
-                <Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable>
-                {chatTip && <ChatOnboardingTip label={historyText(chatTip === 'history' ? 'Chat history' : 'New chat', settings.language)} onPress={() => markChatTipSeen(chatTip)} />}
-            </View>}>
+            <Screen transparent={shortcut} title={shortcut ? '' : 'Hanasand AI'} subtitle='' scroll={false}
+                left={shortcut ? <Pressable accessibilityLabel='Close chat' accessibilityRole='button' onPress={onClose} style={{ padding: 9, backgroundColor: theme.surface, borderRadius: 18 }}><X color={theme.text} size={20} /></Pressable> : undefined}
+                showWorkspaceControls={!shortcut && !aiUnavailable} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={aiUnavailable ? null : <View style={{ position: 'relative', flexDirection: 'row', gap: spacing.xs }}>
+                    <Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => { if (chatTip === 'history') markChatTipSeen('history'); setHistoryVisible(value => !value) }} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable>
+                    <Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable>
+                    {chatTip && <ChatOnboardingTip label={historyText(chatTip === 'history' ? 'Chat history' : 'New chat', settings.language)} onPress={() => markChatTipSeen(chatTip)} />}
+                </View>}>
                 <View style={styles.aiRoot} onLayout={event => setAiRootHeight(event.nativeEvent.layout.height)}>
-                    {showNewChatWelcome && <View pointerEvents='box-none' style={{ position: 'absolute', zIndex: 2, left: spacing.sm, right: spacing.sm, bottom: Math.max(0, (aiRootHeight + promptHeight) / 2) + 14, alignItems: 'center', gap: spacing.sm }}>
+                    {showNewChatWelcome && !shortcut && <View pointerEvents='box-none' style={{ position: 'absolute', zIndex: 2, left: spacing.sm, right: spacing.sm, bottom: Math.max(0, (aiRootHeight + promptHeight) / 2) + 14, alignItems: 'center', gap: spacing.sm }}>
                         <Text style={{ color: theme.text, textAlign: 'center', fontSize: 21, fontWeight: '700' }}>{historyText('What can I help you with?', settings.language)}</Text>
                         {suggestions.length > 0 && <View style={{ width: '100%', gap: 6 }}>
                             {suggestions.map((suggestion, index) => <Pressable key={`${index}-${suggestion}`} accessibilityRole='button' onPress={() => setPrompt(suggestion)} style={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
@@ -908,8 +964,8 @@ export function HomeScreen({
                                         {message.pending && (!message.content.trim() || !!message.toolProgressLabel)
                                             ? <ThinkingIndicator color={theme.textMuted} isLight={theme.isLight} label={message.toolProgressLabel || undefined} />
                                             : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
-                                        {!!message.imageNames?.length && <Text style={[styles.detailText, { marginTop: 5 }]}>{message.imageNames.map(name => `Image · ${name}`).join('  ')}</Text>}
-                                        {!!message.artifacts?.length && message.artifacts.map((artifact, index) => <AiMailArtifactCard key={`${message.id}-artifact-${index}`} artifact={artifact} theme={theme} onOpenMessage={onOpenMailMessage} />)}
+                                        {message.role === 'user' && <ChatPhotos settings={settings} message={message} />}
+                                        {!!message.artifacts?.length && message.artifacts.map((artifact, index) => <AiArtifactCard onDestination={onDestination} key={`${message.id}-artifact-${index}`} artifact={artifact} theme={theme} onOpenMessage={onOpenMailMessage} />)}
                                         {message.role === 'assistant' && !!message.durationMs && (
                                             <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
                                         )}
@@ -960,7 +1016,7 @@ export function HomeScreen({
                                 <VoiceTextInput
                                     value={prompt}
                                     onChangeText={setPrompt}
-                                    placeholder={selectedAgent === 'chatgpt' ? 'Ask ChatGPT…' : 'Ask Hanasand GPT…'}
+                                    placeholder={shortcut ? (settings.language === 'nb' ? 'Hva vil du gjøre?' : settings.language === 'es' ? '¿Qué te gustaría hacer?' : 'What would you like to do?') : selectedAgent === 'chatgpt' ? 'Ask ChatGPT…' : 'Ask Hanasand GPT…'}
                                     placeholderTextColor={theme.textSoft}
                                     style={styles.promptInput}
                                     returnKeyType='send'
@@ -968,7 +1024,7 @@ export function HomeScreen({
                                     onBlur={() => { setPromptFocused(false); setModelMenuOpen(false) }}
                                     onSubmitEditing={() => void submitPrompt()}
                                 />
-                                {prompt.trim() ? (
+                                {prompt.trim() || promptImages.length ? (
                                     <Pressable
                                         disabled={busy || workspaceLoading || readOnly || contextBlocked}
                                         accessibilityRole='button'
@@ -1064,7 +1120,7 @@ function ChatOnboardingTip({ label, onPress }: { label: string; onPress: () => v
 
 function createStyles(theme: ThemePalette) {
     return StyleSheet.create({
-        aiScreen: { flex: 1, paddingBottom: 96, gap: 0 },
+        aiScreen: { flex: 1, paddingBottom: 16, gap: 0 },
         aiScreenKeyboard: { flex: 1, paddingBottom: spacing.sm, gap: 0 },
         aiRoot: { flex: 1, gap: 8 },
         macWindow: {

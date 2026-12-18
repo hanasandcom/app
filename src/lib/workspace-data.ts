@@ -134,7 +134,7 @@ export async function uploadGalleryPhoto(settings: AppSettings, photo: GalleryUp
 export type PrivateChatAttachment = { id: string, name: string, type: string, size: number }
 
 /** Chat photos are private CDN files; only the authenticated owner can fetch previews. */
-export async function uploadPrivateChatAttachment(settings: AppSettings, photo: GalleryUploadPhoto): Promise<PrivateChatAttachment> {
+export async function uploadPrivateChatAttachment(settings: AppSettings, photo: GalleryUploadPhoto, signal?: AbortSignal): Promise<PrivateChatAttachment> {
     if (!/^(file|content):\/\//.test(photo.uri)) throw new Error('Choose a photo available on this device.')
     if (!photo.name.trim() || photo.name.length > 255 || /[\r\n\0]/.test(photo.name)) throw new Error('Choose a photo with a valid file name.')
     if (!Number.isFinite(photo.size) || photo.size <= 0 || photo.size > 20 * 1024 * 1024) throw new Error('Photos must be under 20 MB.')
@@ -148,7 +148,14 @@ export async function uploadPrivateChatAttachment(settings: AppSettings, photo: 
     form.append('name', photo.name)
     form.append('type', type)
     form.append('restorePrivate', 'true')
-    const body = await request(settings, 'cdn', 'files', { method: 'POST', body: form })
+    // Standard CDN uploads share a one-per-second account limit, including Gallery.
+    const send = () => request(settings, 'cdn', 'files', { method: 'POST', body: form, signal })
+    const body = await send().catch(async error => {
+        if (!(error instanceof WorkspaceRequestError) || error.status !== 429) throw error
+        await new Promise(resolve => setTimeout(resolve, 1050))
+        if (signal?.aborted) throw error
+        return send()
+    })
     if (typeof body.id !== 'string' || !body.id || body.owner !== settings.userId) {
         throw new Error('The private attachment could not be confirmed. Please retry.')
     }
