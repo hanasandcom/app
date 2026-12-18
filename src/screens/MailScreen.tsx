@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { ActionSheetIOS, Alert, BackHandler, Image, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
@@ -9,7 +10,7 @@ import * as Print from 'expo-print'
 import { File, Paths } from 'expo-file-system'
 import { WebView } from 'react-native-webview'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import type { AppSettings } from '../types'
+import type { AppSettings, RootTabParamList } from '../types'
 import { addMailFolder, addMailReminder, canSendMail, completeMailReminder, createMailComposer, editMailComposer, hasMailDraftContent, loadMailReminders, loadMailReactions, pickMailAttachments, loadMail, loadMailPage, saveMailAttachment, searchMail, sendMail, setMailReaction, translateMailMessage, updateMail, type MailAction, type MailAttachment, type MailDraft, type MailMessage, type MailOverview, type MailReactionSummary, type MailReminder, type MailScope } from '../lib/mail-api'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { spacing, type ThemePalette } from '../theme/tokens'
@@ -129,6 +130,8 @@ function formatMailDate(value: string) {
 }
 
 export function MailScreen({ settings }: { settings: AppSettings }) {
+    const navigation = useNavigation<NavigationProp<RootTabParamList>>()
+    const route = useRoute<RouteProp<RootTabParamList, 'Mail'>>()
     const theme = useAppTheme()
     const styles = useMemo(() => createStyles(theme), [theme])
     const initialSnapshot = mailListCache.get(mailListCacheKey(settings, {}, ''))
@@ -174,6 +177,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const { draft, idempotencyKey: draftKey } = composer
     const [preparingAttachments, setPreparingAttachments] = useState(false)
     const sequence = useRef(0)
+    const autoOpenedSearch = useRef('')
     const busyRef = useRef(false)
     const authenticated = Boolean(settings.authToken && settings.userId)
     const imageAttachments = useMemo(() => selectedMessage?.attachments.filter(item => item.type.toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(item.name)) || [], [selectedMessage])
@@ -215,6 +219,19 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         setActiveQuery('')
         setShowAccounts(false)
     }, [settings.userId, settings.impersonationToken])
+
+    useEffect(() => {
+        const requestedQuery = route.params?.quickSearch?.trim()
+        if (!requestedQuery || !overview) return
+        const nextScope = { mailboxUser: overview.mailboxUser, mailboxId: overview.selectedMailboxId || undefined }
+        setView('list')
+        setSelectedMessage(null)
+        setScope(nextScope)
+        setQuery(requestedQuery)
+        setSearchOpen(true)
+        setActiveQuery(requestedQuery)
+        navigation.setParams({ quickSearch: undefined })
+    }, [navigation, overview, route.params?.quickSearch])
 
     useEffect(() => { void refresh() }, [scope.mailboxUser, scope.mailboxId, activeQuery, settings.authToken, settings.userId, settings.impersonationToken])
 
@@ -395,6 +412,15 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
             if (requestId === sequence.current) setLoading(false)
         }
     }
+
+    useEffect(() => {
+        if (!activeQuery) { autoOpenedSearch.current = ''; return }
+        if (view !== 'list' || loading || busy || messages.length !== 1 || !overview) return
+        const key = `${activeQuery}:${messages[0].id}`
+        if (autoOpenedSearch.current === key) return
+        autoOpenedSearch.current = key
+        void openMessage(messages[0])
+    }, [activeQuery, busy, loading, messages, overview, view])
 
     async function action(type: MailAction, targetMailboxId?: string, options: { labelName?: string; snoozedUntil?: string } = {}) {
         if (busyRef.current || !selectedMessage || !overview) return

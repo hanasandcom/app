@@ -3,17 +3,20 @@ import { VoiceTextInput } from '../components/VoiceTextInput'
 import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text, TextInput } from '../components/LocalizedText'
 import { randomUUID } from 'expo-crypto'
+import * as ImagePicker from 'expo-image-picker'
+import * as ImageManipulator from 'expo-image-manipulator'
+import * as FileSystem from 'expo-file-system/legacy'
 import { useIsFocused } from '@react-navigation/native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-worklets'
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Mask, Path, Rect, Stop, Text as SvgText } from 'react-native-svg'
-import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
+import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, ImagePlus, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
 import type { AiChatMessage, AiToolTargetSummary, AppSettings, DesktopAgentStatus } from '../types'
 import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
 import { InlineNotice, Screen, useBottomBarScrollReporter } from '../components/ui'
 import { MarkdownView } from '../components/MarkdownView'
-import { createAiConversation, deleteAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, patchAiConversation, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem } from '../lib/ai-workspace'
+import { createAiConversation, deleteAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, patchAiConversation, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem, type AiPromptImage } from '../lib/ai-workspace'
 import { spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
 import { appText, useAppLanguage } from '../lib/localization'
@@ -149,6 +152,7 @@ export function HomeScreen({
     onQuickPromptConsumed,
     onOpenVirtualMachines,
     onAskAssistant,
+    onSearchMail,
 }: {
     settings: AppSettings
     aiMessages: AiChatMessage[]
@@ -158,11 +162,13 @@ export function HomeScreen({
     onQuickPromptConsumed?: () => void
     onOpenVirtualMachines?: () => void
     onAskAssistant?: (prompt: string) => void
+    onSearchMail?: (query: string) => void
 }) {
     const theme = useAppTheme()
     const reportBottomBarScroll = useBottomBarScrollReporter()
     const styles = useMemo(() => createStyles(theme), [theme])
     const [prompt, setPrompt] = useState('')
+    const [promptImages, setPromptImages] = useState<AiPromptImage[]>([])
     const [handoffPending, setHandoffPending] = useState(false)
     const [busy, setBusy] = useState(false)
     const [membership, setMembership] = useState<AiMembershipState>({ scope: '', status: 'loading' })
@@ -450,6 +456,35 @@ export function HomeScreen({
         messageSyncQueue.current = next
         return next
     }
+    async function pickPromptImages() {
+        if (busy || selectedAgent !== 'hanasand') return
+        const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 3, quality: 0.85, base64: true, exif: false })
+        if (picked.canceled) return
+        const next = [...promptImages]
+        let totalBytes = next.reduce((sum, image) => sum + Math.floor(image.dataUrl.length * 0.75), 0)
+        for (const asset of picked.assets) {
+            if (next.length >= 3) break
+            const info = asset.fileSize === undefined ? await FileSystem.getInfoAsync(asset.uri) : null
+            const inputSize = asset.fileSize ?? (info?.exists && 'size' in info ? info.size : 0)
+            if (inputSize > 20 * 1024 * 1024) {
+                Alert.alert('Image too large', 'Each selected photo must be under 20 MB.')
+                continue
+            }
+            const resize = asset.width >= asset.height
+                ? { width: Math.min(asset.width, 2048) }
+                : { height: Math.min(asset.height, 2048) }
+            const prepared = await ImageManipulator.manipulateAsync(asset.uri, [{ resize }], { compress: 0.82, format: ImageManipulator.SaveFormat.JPEG, base64: true })
+            const base64 = prepared.base64 || await FileSystem.readAsStringAsync(prepared.uri, { encoding: FileSystem.EncodingType.Base64 })
+            const size = Math.floor(base64.length * 0.75)
+            if (size > 4 * 1024 * 1024 || totalBytes + size > 6 * 1024 * 1024) {
+                Alert.alert('Images too large', 'Choose up to three photos, each under 4 MB and combined under 6 MB after compression.')
+                continue
+            }
+            next.push({ name: asset.fileName || `image-${next.length + 1}.jpg`, mimeType: 'image/jpeg', dataUrl: `data:image/jpeg;base64,${base64}` })
+            totalBytes += size
+        }
+        setPromptImages(next)
+    }
     function markChatTipSeen(kind: 'new-chat' | 'history') {
         const current = activeChatTips
         if (!current) return
@@ -668,7 +703,10 @@ export function HomeScreen({
         const currentContextReady = aiConversationContextReady(accountScope, id, persistedConversationIds.current.has(id), membership, portalHistory)
         if (submittingRef.current || busy || workspaceLoading || !workspaceCurrent || readOnly || !aiAgentCanSubmit(selectedAgent, currentContextReady, accountScope, membership, portalUncertain)) return
         if (selectedAgent === 'hanasand' && activeConversation?.messages.some(message => message.pending)) { setWorkspaceError('A response is pending in this conversation. Refresh before sending another prompt.'); return }
-        if (!trimmed) { Alert.alert('Empty prompt', 'Type a prompt first.'); return }
+        const mailSearch = trimmed.match(/(?:find|search(?: for)?|look for|show me|find me|finn|søk etter|vis meg)\s+(?:the\s+|en\s+|den\s+)?(?:mail|email|e-mail|message|epost|e-post|melding)\s+(?:about|for|regarding|containing|with|from|om|med|fra|med emne)\s+(.+)$/i)
+        if (mailSearch?.[1]?.trim() && !promptImages.length) { onSearchMail?.(mailSearch[1].trim()); setPrompt(''); return }
+        if (!trimmed && !promptImages.length) { Alert.alert('Empty prompt', 'Type a prompt or attach an image first.'); return }
+        if (promptImages.length && selectedAgent !== 'hanasand') { setWorkspaceError('Image attachments are currently supported with Hanasand GPT.'); return }
         submittingRef.current = true
         setBusy(true)
         setWorkspaceError('')
@@ -699,16 +737,18 @@ export function HomeScreen({
                 }
                 return
             }
-            const userMessage: WorkspaceMessage = { id: randomUUID(), role: 'user', content: trimmed, createdAt: nextAiMessageTimestamp(aiMessagesRef.current) }
+            const imageNames = promptImages.map(image => image.name)
+            const userMessage: WorkspaceMessage = { id: randomUUID(), role: 'user', content: trimmed, imageNames, createdAt: nextAiMessageTimestamp(aiMessagesRef.current) }
             assistant = { id: randomUUID(), role: 'assistant', content: '', createdAt: userMessage.createdAt + 1, pending: true, modelName: 'Hanasand GPT' }
             await saveMessages([...aiMessagesRef.current, userMessage, assistant])
             setPrompt('')
+            setPromptImages([])
             const assistantId = assistant.id
             const reply = await runHanasandPrompt(settings, conversation.id, trimmed, context, content => {
                 if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content, pending: true } : item), false)
             }, controller.signal, toolUses => {
                 if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolUses, pending: true } : item), false)
-            }, onRefreshSession)
+            }, onRefreshSession, promptImages)
             if (!controller.signal.aborted) await saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolUses: reply.toolUses, fileSummaries: reply.fileSummaries } : item))
         } catch (cause) {
             const content = controller.signal.aborted ? 'The live response connection ended on this device. Refresh the conversation before sending again.' : cause instanceof Error ? cause.message : 'The AI request failed.'
@@ -810,6 +850,7 @@ export function HomeScreen({
                                         {message.pending && !message.content.trim()
                                             ? <ThinkingIndicator color={theme.textMuted} isLight={theme.isLight} />
                                             : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
+                                        {!!message.imageNames?.length && <Text style={[styles.detailText, { marginTop: 5 }]}>{message.imageNames.map(name => `Image · ${name}`).join('  ')}</Text>}
                                         {message.role === 'assistant' && !!message.durationMs && (
                                             <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
                                         )}
@@ -863,7 +904,15 @@ export function HomeScreen({
                             </Pressable>
                         </View>}
                         <Animated.View style={{ transform: [{ translateY: promptOffset }] }}>
+                            {!!promptImages.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 6 }}>
+                                {promptImages.map((image, index) => <Pressable key={`${image.name}-${index}`} accessibilityRole='button' accessibilityLabel={`Remove ${image.name}`} onPress={() => setPromptImages(current => current.filter((_, itemIndex) => itemIndex !== index))} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 210, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
+                                    <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11, flexShrink: 1 }}>{image.name}</Text><X size={13} color={theme.textMuted} />
+                                </Pressable>)}
+                            </ScrollView>}
                             <View onLayout={event => setPromptHeight(event.nativeEvent.layout.height)} style={[styles.promptShell, keyboardVisible && { marginBottom: keyboardHeight }]}>
+                                <Pressable accessibilityRole='button' accessibilityLabel='Attach images' accessibilityState={{ disabled: busy || selectedAgent !== 'hanasand' }} disabled={busy || selectedAgent !== 'hanasand'} onPress={() => void pickPromptImages()} style={{ padding: 4, opacity: selectedAgent === 'hanasand' ? 1 : 0.45 }}>
+                                    <ImagePlus color={theme.textMuted} size={17} strokeWidth={2} />
+                                </Pressable>
                                 <Sparkles color={theme.textMuted} size={15} strokeWidth={2.1} />
                                 <VoiceTextInput
                                     value={prompt}

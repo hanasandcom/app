@@ -123,6 +123,8 @@ export default function App() {
         setGenericPressMounted(false)
         setGenericPressDraft('')
         const target = prompt.toLocaleLowerCase()
+        const mailSearch = prompt.match(/(?:find|search(?: for)?|look for|show me|find me|finn|søk etter|vis meg)\s+(?:the\s+|en\s+|den\s+)?(?:mail|email|e-mail|message|epost|e-post|melding)\s+(?:about|for|regarding|containing|with|from|om|med|fra|med emne)\s+(.+)$/i)
+        if (mailSearch?.[1]?.trim()) { navigation.navigate('Mail', { quickSearch: mailSearch[1].trim() }); return }
         const isGoTo = /^(go to|open|show|take me to|gå til|åpne|vis)\s+/.test(target)
         if (isGoTo) {
             if (/\b(images?|bilder|gallery|galleri)\b/.test(target)) { navigation.navigate('Images'); return }
@@ -712,7 +714,7 @@ export default function App() {
                                         {() => <VirtualMachinesScreen settings={settings} onOpenCheckout={openVmCheckout} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Home'>
-                                        {({ route }) => <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages} onRefreshSession={refreshImagesSession} quickPrompt={quickPrompt || route.params?.quickPrompt || ''} onQuickPromptConsumed={() => { setQuickPrompt(''); navigation.setParams({ quickPrompt: undefined }) }} onOpenVirtualMachines={openVms} onAskAssistant={askAssistant} />}
+                                        {({ route }) => <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages} onRefreshSession={refreshImagesSession} quickPrompt={quickPrompt || route.params?.quickPrompt || ''} onQuickPromptConsumed={() => { setQuickPrompt(''); navigation.setParams({ quickPrompt: undefined }) }} onOpenVirtualMachines={openVms} onAskAssistant={askAssistant} onSearchMail={query => navigation.navigate('Mail', { quickSearch: query })} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Profile'>
                                         {({ route }) => <ProfileScreen settings={settings} initialSection={route.params?.section} onLogout={clearSession} onDeleted={clearSession} />}

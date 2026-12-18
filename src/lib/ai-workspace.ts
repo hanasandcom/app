@@ -32,6 +32,7 @@ export type PromptPortalItem = {
     files?: Array<{ id: string; name?: string }>
 }
 export type PromptContextMessage = { role: 'user' | 'assistant'; content: string; modelName?: string; files?: Array<{ itemId: string; fileId: string }> }
+export type AiPromptImage = { name: string; mimeType: string; dataUrl: string }
 
 export type AiMembershipState = { scope: string; status: 'loading' | 'member' | 'nonmember' | 'error'; error?: string }
 export type AiPortalHistoryState = { scope: string; status: 'loading' | 'ready' | 'error' }
@@ -99,6 +100,7 @@ function normalizeMessage(value: Omit<WorkspaceMessage, 'createdAt'> & { created
         thoughtSummary: value.thoughtSummary ?? (typeof value.metadata?.thoughtSummary === 'string' ? value.metadata.thoughtSummary : undefined),
         toolUses: value.toolUses ?? (Array.isArray(value.metadata?.toolUses) ? value.metadata.toolUses as AiChatMessage['toolUses'] : undefined),
         fileSummaries: value.fileSummaries ?? (Array.isArray(value.metadata?.fileSummaries) ? value.metadata.fileSummaries as AiChatMessage['fileSummaries'] : undefined),
+        imageNames: value.imageNames ?? (Array.isArray(value.metadata?.imageNames) ? value.metadata.imageNames as string[] : undefined),
     }
 }
 function normalizeConversation(value: AiConversation): AiConversation {
@@ -177,7 +179,7 @@ export async function persistAiMessage(settings: AppSettings, conversationId: st
         method: 'PUT', body: JSON.stringify({
             ...message, createdAt: new Date(message.createdAt).toISOString(),
             pending: Boolean(message.pending), error: Boolean(message.error), modelName: message.modelName || null,
-            metadata: { ...message.metadata, durationMs: message.durationMs, thoughtSummary: message.thoughtSummary, toolUses: message.toolUses, fileSummaries: message.fileSummaries },
+            metadata: { ...message.metadata, durationMs: message.durationMs, thoughtSummary: message.thoughtSummary, toolUses: message.toolUses, fileSummaries: message.fileSummaries, imageNames: message.imageNames },
         }),
     })
 }
@@ -256,6 +258,7 @@ export async function runHanasandPrompt(
     signal: AbortSignal,
     onToolUpdate?: (tools: AiRunDetails['toolUses']) => void,
     refreshSession?: () => Promise<AppSettings>,
+    images: AiPromptImage[] = [],
 ): Promise<AiRunDetails> {
     const authRefreshWindowMs = 30_000
     let activeSettings = settings
@@ -300,7 +303,10 @@ export async function runHanasandPrompt(
                 if (sent || !authenticated || !snapshotClients) return
                 const client = snapshotClients.slice().sort((a, b) => (b.model?.tps || 0) - (a.model?.tps || 0))[0]
                 if (!client?.name) { finish(new Error('No live model is connected.')); return }
-                socket.send(JSON.stringify({ type: 'prompt_request', conversationId, clientName: client.name, messages: [...context.map(({ role, content }) => ({ role, content })), { role: 'user', content: prompt }], maxTokens: 4096, temperature: 0.35 }))
+                const content = images.length
+                    ? [{ type: 'text', text: prompt || 'Please describe these images.' }, ...images.map(image => ({ type: 'image_url', image_url: { url: image.dataUrl } }))]
+                    : prompt
+                socket.send(JSON.stringify({ type: 'prompt_request', conversationId, clientName: client.name, messages: [...context.map(({ role, content }) => ({ role, content })), { role: 'user', content }], maxTokens: 4096, temperature: 0.35 }))
                 sent = true
                 clearTimeout(timeout)
                 timeout = setTimeout(() => finish(new Error('The live model has not finished this turn. Refresh the conversation before sending again.')), 12 * 60_000)

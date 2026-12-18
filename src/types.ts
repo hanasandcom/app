@@ -10,7 +10,7 @@ export type OrganizationSection = 'Overview' | 'Team' | 'Settings'
 export type RootTabParamList = {
     Home: { quickPrompt?: string } | undefined
     Profile: { section?: 'Profile' | 'Security' | 'Sessions' | 'SSH keys' | 'Support' } | undefined
-    Mail: undefined
+    Mail: { quickSearch?: string } | undefined
     Intelligence: undefined
     Scan: undefined
     Notes: undefined
@@ -142,6 +142,7 @@ export type AiChatMessage = {
     thoughtSummary?: string
     toolUses?: AiToolUseSummary[]
     fileSummaries?: AiFileSummary[]
+    imageNames?: string[]
 }
 
 export type AiToolUseSummary = {
