@@ -157,8 +157,9 @@ export function LoginScreen({
         setStatus('Connecting to SSO')
         try {
             const { verifier, challenge } = await createMobilePkcePair()
-            const startUrl = createHanasandBrowserSignInUrl(settings, 'sso', challenge)
-            const result = await WebBrowser.openAuthSessionAsync(startUrl, 'hanasand://sso')
+            const { challenge: binding } = await createMobilePkcePair()
+            const authorizationUrl = await createHanasandBrowserSignInUrl(settings, 'sso', challenge, binding)
+            const result = await WebBrowser.openAuthSessionAsync(authorizationUrl, 'hanasand://sso')
             if (result.type !== 'success') {
                 setStatus('')
                 return
@@ -185,9 +186,9 @@ export function LoginScreen({
                 throw new Error('Google sign-in is not configured on the server yet.')
             }
             const { verifier, challenge } = await createMobilePkcePair()
-            const startUrl = createHanasandBrowserSignInUrl(settings, 'google', challenge)
+            const authorizationUrl = await createHanasandBrowserSignInUrl(settings, 'google', challenge)
             setStatus('Connecting to Google')
-            const result = await WebBrowser.openAuthSessionAsync(startUrl, 'hanasand://social')
+            const result = await WebBrowser.openAuthSessionAsync(authorizationUrl, 'hanasand://social')
             if (result.type !== 'success') {
                 setStatus('')
                 return

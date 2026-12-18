@@ -102,6 +102,23 @@ afterEach(() => {
 })
 
 describe('refreshHanasandSession error classification', () => {
+    it('validates and refreshes the session directly with Identity in production', async () => {
+        let requestedUrl = ''
+        let requestedHeaders: Headers | undefined
+        const production = { ...settings, apiBaseUrl: 'https://api.hanasand.com/api', siteBaseUrl: 'https://hanasand.com' }
+        mockFetch(async (input, init) => {
+            requestedUrl = String(input)
+            requestedHeaders = new Headers(init?.headers)
+            return Response.json({ id: settings.userId, token: 'refreshed-token' })
+        })
+        await expect(refreshHanasandSession(production)).resolves.toMatchObject({ token: 'refreshed-token' })
+        expect(requestedUrl).toBe('https://identity.hanasand.com/api/auth/token/test-user')
+        expect(requestedHeaders?.get('authorization')).toBe(`Bearer ${settings.authToken}`)
+        expect(requestedHeaders?.get('dpop')).toBe('test-dpop')
+        expect(requestedHeaders?.get('x-device-public-jwk')).toContain('test-x')
+        expect(requestedHeaders?.get('x-device-proof-url')).toBe(requestedUrl)
+    })
+
     it('keeps assigned Identity role IDs and accepts historical role shapes', async () => {
         mockFetch(async () => Response.json({ id: settings.userId, token: 'synthetic-refreshed-token', roles: [
             { role_id: 'analyst', id: 'unrelated-assignment-id' }, 'source_operator', { id: 'system_admin' }, { name: 'legacy-role' }, {},
@@ -239,31 +256,47 @@ describe('native Codex tool route', () => {
 describe('browser sign-in routing', () => {
     const challenge = 'a'.repeat(43)
 
-    it('starts Google on the callback website so its host-only mobile cookie survives', () => {
+    it('starts Google directly through Identity and returns its provider authorization URL', async () => {
+        let requestedUrl = ''
+        let requestBody: unknown
+        mockFetch(async (input, init) => {
+            requestedUrl = String(input)
+            requestBody = JSON.parse(String(init?.body))
+            return Response.json({ url: 'https://accounts.google.com/authorize?state=opaque' })
+        })
         const production = { ...settings, apiBaseUrl: 'https://api.hanasand.com/api' }
-        const url = new URL(createHanasandBrowserSignInUrl(production, 'google', challenge))
-        expect(url.origin).toBe('https://hanasand.com')
-        expect(url.pathname).toBe('/api/auth/social/google/start')
-        expect(url.searchParams.get('mobile_challenge')).toBe(challenge)
+        await expect(createHanasandBrowserSignInUrl(production, 'google', challenge)).resolves.toBe('https://accounts.google.com/authorize?state=opaque')
+        expect(requestedUrl).toBe('https://identity.hanasand.com/api/auth/social/google/start')
+        expect(requestBody).toEqual({ mobileChallenge: challenge })
     })
 
-    it('starts SSO on the website mobile handoff route', () => {
+    it('starts SSO directly through Identity using PKCE and a browser binding', async () => {
+        let requestedUrl = ''
+        let requestBody: unknown
+        mockFetch(async (input, init) => {
+            requestedUrl = String(input)
+            requestBody = JSON.parse(String(init?.body))
+            return Response.json({ url: 'https://sso.example.test/authorize?state=opaque' })
+        })
         const production = { ...settings, apiBaseUrl: 'https://api.hanasand.com/api' }
-        const url = new URL(createHanasandBrowserSignInUrl(production, 'sso', challenge))
-        expect(url.origin).toBe('https://hanasand.com')
-        expect(url.pathname).toBe('/api/auth/mobile/sso/start')
-        expect(url.searchParams.get('code_challenge')).toBe(challenge)
+        await expect(createHanasandBrowserSignInUrl(production, 'sso', challenge, 'b'.repeat(43))).resolves.toBe('https://sso.example.test/authorize?state=opaque')
+        expect(requestedUrl).toBe('https://identity.hanasand.com/api/auth/sso/mobile/start')
+        expect(requestBody).toEqual({ codeChallenge: challenge, binding: 'b'.repeat(43) })
     })
 
-    it('preserves explicitly configured custom authentication endpoints', () => {
-        const url = new URL(createHanasandBrowserSignInUrl(settings, 'google', challenge))
-        expect(url.origin).toBe('https://example.test')
-        expect(url.pathname).toBe('/api/auth/social/google/start')
+    it('preserves explicitly configured custom authentication endpoints', async () => {
+        let requestedUrl = ''
+        mockFetch(async input => {
+            requestedUrl = String(input)
+            return Response.json({ url: 'https://provider.example.test/authorize' })
+        })
+        await createHanasandBrowserSignInUrl(settings, 'google', challenge)
+        expect(requestedUrl).toBe('https://example.test/api/auth/social/google/start')
     })
 })
 
 describe('Google sign-in availability route', () => {
-    it('reads the configured provider state from the website auth proxy', async () => {
+    it('reads the configured provider state directly from Identity', async () => {
         let requestedUrl = ''
         mockFetch(async input => {
             requestedUrl = String(input)
@@ -287,7 +320,7 @@ describe('Google sign-in availability route', () => {
 })
 
 describe('mobile authentication route contracts', () => {
-    it('starts the website-aligned email verification step for account creation', async () => {
+    it('starts Identity email verification for account creation', async () => {
         let requestUrl = ''
         let requestBody: unknown
         mockFetch(async (input, init) => {
@@ -298,11 +331,11 @@ describe('mobile authentication route contracts', () => {
 
         await expect(createHanasandAccount(settings, ' analyst ', ' Analyst ', ' Analyst@Example.test ', 'strong-password'))
             .resolves.toEqual({ verificationRequired: true, challengeId: 'challenge-1' })
-        expect(requestUrl).toBe('https://example.test/api/auth/register')
+        expect(requestUrl).toBe('https://example.test/api/user')
         expect(requestBody).toEqual({ id: 'analyst', name: 'Analyst', email: 'analyst@example.test', password: 'strong-password' })
     })
 
-    it('uses the website signup proxy in production without requiring an existing API session', async () => {
+    it('posts signup directly to Identity in production without requiring an existing API session', async () => {
         let requestUrl = ''
         mockFetch(async input => {
             requestUrl = String(input)
@@ -312,7 +345,7 @@ describe('mobile authentication route contracts', () => {
 
         await expect(createHanasandAccount(production, 'analyst', 'User', 'user@example.test', 'strong-password'))
             .resolves.toMatchObject({ verificationRequired: true, challengeId: 'identity-challenge' })
-        expect(requestUrl).toBe('https://hanasand.com/api/auth/register')
+        expect(requestUrl).toBe('https://identity.hanasand.com/api/user')
     })
 
     it('keeps account creation anonymous when a stale session is saved in app settings', async () => {
@@ -348,22 +381,28 @@ describe('mobile authentication route contracts', () => {
         await expect(createHanasandAccount(settings, 'analyst', 'User', '', 'strong-password')).rejects.toThrow('Enter username, name, email, and password.')
     })
 
-    it('posts password credentials to the API login route and normalizes the session', async () => {
+    it('posts password credentials and the device key directly to Identity', async () => {
         let requestUrl = ''
         let requestBody: unknown
+        let requestHeaders: Headers | undefined
         mockFetch(async (input, init) => {
             requestUrl = String(input)
             requestBody = JSON.parse(String(init?.body))
+            requestHeaders = new Headers(init?.headers)
             return new Response(JSON.stringify({ id: 'user-1', name: 'User', token: 'session-token' }), { status: 200 })
         })
 
-        await expect(loginToHanasand(settings, ' analyst ', 'password'))
+        const production = { ...settings, apiBaseUrl: 'https://api.hanasand.com/api', siteBaseUrl: 'https://hanasand.com' }
+        await expect(loginToHanasand(production, ' analyst ', 'password'))
             .resolves.toMatchObject({ id: 'user-1', token: 'session-token' })
-        expect(requestUrl).toBe('https://example.test/api/auth/mobile/login')
+        expect(requestUrl).toBe('https://identity.hanasand.com/api/auth/mobile/login')
         expect(requestBody).toEqual({ id: 'analyst', password: 'password' })
+        expect(requestHeaders?.get('x-device-public-jwk')).toBe(JSON.stringify({ kty: 'EC', crv: 'P-256', x: 'test-x', y: 'test-y' }))
+        expect(requestHeaders?.get('authorization')).toBeNull()
+        expect(requestHeaders?.get('dpop')).toBeNull()
     })
 
-    it('exchanges the mobile PKCE code through the frontend auth proxy', async () => {
+    it('exchanges the mobile PKCE code directly through Identity', async () => {
         let requestUrl = ''
         let requestMethod = ''
         let requestBody: unknown
@@ -376,12 +415,12 @@ describe('mobile authentication route contracts', () => {
 
         await expect(exchangeHanasandMobileSsoCode(settings, 'a'.repeat(43), 'v'.repeat(43)))
             .resolves.toMatchObject({ id: 'user-1', token: 'session-token' })
-        expect(requestUrl).toBe('https://example.test/api/auth/mobile/sso/exchange')
+        expect(requestUrl).toBe('https://example.test/api/auth/sso/mobile/exchange')
         expect(requestMethod).toBe('POST')
         expect(requestBody).toEqual({ code: 'a'.repeat(43), verifier: 'v'.repeat(43) })
     })
 
-    it('loads passkey options and posts the assertion to the mobile verification proxy', async () => {
+    it('loads passkey options and posts the assertion directly to Identity', async () => {
         const requests: Array<{ url: string, method: string, body: unknown }> = []
         mockFetch(async (input, init) => {
             const url = String(input)
@@ -396,7 +435,7 @@ describe('mobile authentication route contracts', () => {
         await expect(loginWithHanasandPasskey(settings, 'analyst')).resolves.toMatchObject({ id: 'user-1', token: 'session-token' })
         expect(requests).toEqual([
             { url: 'https://example.test/api/auth/passkeys/authenticate/options?username=analyst', method: 'GET', body: undefined },
-            { url: 'https://example.test/api/auth/mobile/passkeys/authenticate/verify', method: 'POST', body: { challengeId: 'challenge-1', credential: passkeyCredential } },
+            { url: 'https://example.test/api/auth/passkeys/authenticate/verify', method: 'POST', body: { challengeId: 'challenge-1', credential: passkeyCredential } },
         ])
         expect(passkeyRequestOptions).toMatchObject({ challenge: 'Y2hhbGxlbmdl', rpId: 'hanasand.com' })
     })

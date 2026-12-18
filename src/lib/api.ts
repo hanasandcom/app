@@ -122,19 +122,28 @@ function joinUrl(base: string, path: string) {
     return next
 }
 
-function identityUrl(settings: AppSettings, path: string) {
+export function identityApiUrl(settings: AppSettings, path: string) {
     const defaultApiBase = process.env.EXPO_PUBLIC_API_BASE_URL || 'https://api.hanasand.com/api'
     const defaultSiteBase = 'https://hanasand.com'
     return baseUrl(settings.apiBaseUrl) === baseUrl(defaultApiBase) && baseUrl(settings.siteBaseUrl) === defaultSiteBase
-        ? joinUrl(settings.siteBaseUrl, `api/${pathPart(path)}`)
+        ? joinUrl(process.env.EXPO_PUBLIC_IDENTITY_API_BASE_URL || 'https://identity.hanasand.com/api', path)
         : joinUrl(settings.apiBaseUrl, path)
 }
 
-export function createHanasandBrowserSignInUrl(settings: AppSettings, provider: 'sso' | 'google', challenge: string) {
-    const path = provider === 'google' ? 'auth/social/google/start' : 'auth/mobile/sso/start'
-    const url = new URL(identityUrl(settings, path))
-    url.searchParams.set(provider === 'google' ? 'mobile_challenge' : 'code_challenge', challenge)
-    return url.toString()
+export async function createHanasandBrowserSignInUrl(settings: AppSettings, provider: 'sso' | 'google', challenge: string, binding?: string) {
+    const path = provider === 'google' ? 'auth/social/google/start' : 'auth/sso/mobile/start'
+    const body = provider === 'google'
+        ? { mobileChallenge: challenge }
+        : { codeChallenge: challenge, binding }
+    const response = await apiFetch(undefined, identityApiUrl(settings, path), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(body),
+    })
+    const payload = asRecord(await readJsonResponse(response))
+    const url = stringValue(payload.url)
+    if (!url) throw new Error('The identity service did not return a sign-in address.')
+    return url
 }
 
 function mailUrl(path: string) {
@@ -556,7 +565,7 @@ export async function loginToHanasand(settings: AppSettings, username: string, p
     // Password sign-in is anonymous; a stale token must not be sent with the new
     // device key being bound to the session returned by Identity.
     const anonymousSettings = { ...settings, authToken: '', userId: '', impersonationToken: '' }
-    const response = await apiFetch(anonymousSettings, identityUrl(settings, 'auth/mobile/login'), {
+    const response = await apiFetch(anonymousSettings, identityApiUrl(settings, 'auth/mobile/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ id, password }),
@@ -578,7 +587,7 @@ export function friendlyPasskeyError(error: unknown): string | null {
 
 export async function loginWithHanasandPasskey(settings: AppSettings, username: string) {
     const { get } = await import('react-native-passkeys')
-    const optionsUrl = new URL(identityUrl(settings, 'auth/passkeys/authenticate/options'))
+    const optionsUrl = new URL(identityApiUrl(settings, 'auth/passkeys/authenticate/options'))
     if (username.trim()) optionsUrl.searchParams.set('username', username.trim())
     const optionsResponse = await apiFetch(undefined, optionsUrl, { headers: { Accept: 'application/json' } })
     const optionsPayload = asRecord(await readJsonResponse(optionsResponse))
@@ -589,7 +598,7 @@ export async function loginWithHanasandPasskey(settings: AppSettings, username: 
 
     const credential = await get(request as Parameters<typeof get>[0])
     if (!credential) throw new Error('Passkey sign-in was canceled.')
-    const response = await apiFetch(undefined, identityUrl(settings, 'auth/mobile/passkeys/authenticate/verify'), {
+    const response = await apiFetch(undefined, identityApiUrl(settings, 'auth/passkeys/authenticate/verify'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ challengeId: optionsPayload.challengeId, credential }),
@@ -598,7 +607,7 @@ export async function loginWithHanasandPasskey(settings: AppSettings, username: 
 }
 
 export async function exchangeHanasandMobileSsoCode(settings: AppSettings, code: string, verifier: string) {
-    const response = await apiFetch(undefined, identityUrl(settings, 'auth/mobile/sso/exchange'), {
+    const response = await apiFetch(undefined, identityApiUrl(settings, 'auth/sso/mobile/exchange'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ code, verifier }),
@@ -607,7 +616,7 @@ export async function exchangeHanasandMobileSsoCode(settings: AppSettings, code:
 }
 
 export async function isHanasandGoogleSignInConfigured(settings: AppSettings) {
-    const response = await apiFetch(undefined, identityUrl(settings, 'auth/social/providers'), {
+    const response = await apiFetch(undefined, identityApiUrl(settings, 'auth/social/providers'), {
         headers: { Accept: 'application/json' },
     })
     const payload = asRecord(await readJsonResponse(response))
@@ -628,7 +637,7 @@ export async function createHanasandAccount(settings: AppSettings, username: str
     // Signup is anonymous. A stale token left in settings must not make Identity reject
     // account creation before it reaches the email-verification handler.
     const anonymousSettings = { ...settings, authToken: '', userId: '', impersonationToken: '' }
-    const response = await apiFetch(anonymousSettings, identityUrl(settings, 'auth/register'), {
+    const response = await apiFetch(anonymousSettings, identityApiUrl(settings, 'user'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ id, name: displayName, email: normalizedEmail, password, ...(verification ? verification : {}) }),
@@ -642,7 +651,7 @@ export async function createHanasandAccount(settings: AppSettings, username: str
 
 export async function refreshHanasandSession(settings: AppSettings) {
     requireAppAuth(settings, 'refresh your login session')
-    const response = await apiFetch(settings, joinUrl(settings.apiBaseUrl, `auth/token/${segment(settings.userId)}`), {
+    const response = await apiFetch(settings, identityApiUrl(settings, `auth/token/${segment(settings.userId)}`), {
         headers: headers(settings),
     })
     return normalizeAuthSession(await readJsonResponse(response))
@@ -651,7 +660,8 @@ export async function refreshHanasandSession(settings: AppSettings) {
 export async function requestPasswordResetCode(settings: AppSettings, username: string) {
     const id = username.trim()
     if (!id) throw new Error('Type your username first.')
-    const response = await apiFetch(settings, joinUrl(settings.apiBaseUrl, 'auth/password-reset/request'), {
+    const anonymousSettings = { ...settings, authToken: '', userId: '', impersonationToken: '' }
+    const response = await apiFetch(anonymousSettings, identityApiUrl(settings, 'auth/password-reset/request'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ id }),
@@ -663,7 +673,8 @@ export async function verifyPasswordResetCode(settings: AppSettings, username: s
     const id = username.trim()
     const resetCode = code.trim()
     if (!id || !/^\d{6}$/.test(resetCode)) throw new Error('Enter the 6 digit code.')
-    const response = await apiFetch(settings, joinUrl(settings.apiBaseUrl, 'auth/password-reset/verify'), {
+    const anonymousSettings = { ...settings, authToken: '', userId: '', impersonationToken: '' }
+    const response = await apiFetch(anonymousSettings, identityApiUrl(settings, 'auth/password-reset/verify'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ id, code: resetCode }),
@@ -677,7 +688,8 @@ export async function verifyPasswordResetCode(settings: AppSettings, username: s
 export async function completePasswordReset(settings: AppSettings, username: string, resetToken: string, password: string) {
     const id = username.trim()
     if (!id || !resetToken || !password) throw new Error('Reset session expired. Send a new code.')
-    const response = await apiFetch(settings, joinUrl(settings.apiBaseUrl, 'auth/password-reset/complete'), {
+    const anonymousSettings = { ...settings, authToken: '', userId: '', impersonationToken: '' }
+    const response = await apiFetch(anonymousSettings, identityApiUrl(settings, 'auth/password-reset/complete'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ id, resetToken, password }),

@@ -1,7 +1,7 @@
 import { Platform } from 'react-native'
 import { create, isSupported } from 'react-native-passkeys'
 import type { AppSettings } from '../types'
-import { apiFetch } from './api'
+import { apiFetch, identityApiUrl } from './api'
 import { organizationListBase } from './organization-endpoint'
 import { supportBase } from './support-endpoint'
 import { headerRecord, setHeader } from './headers'
@@ -78,7 +78,9 @@ export class AccountRequestError extends Error {
 /** Uses the same authenticated transport as the other native account APIs. */
 export async function accountRequest<T>(settings: AppSettings, path: string, init: RequestInit = {}, base = settings.apiBaseUrl): Promise<T> {
     if (!settings.authToken || !settings.userId) throw new Error('Log in again to manage your account.')
-    const url = `${base.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`
+    const url = path.replace(/^\/+/, '').startsWith('auth/')
+        ? identityApiUrl(settings, path)
+        : `${base.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`
     if (new URL(url).protocol !== 'https:') throw new Error('Use HTTPS for account services.')
     const requestHeaders = headerRecord(init.headers)
     setHeader(requestHeaders, 'Content-Type', 'application/json')

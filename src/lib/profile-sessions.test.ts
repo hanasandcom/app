@@ -7,6 +7,7 @@ let response = () => Response.json({ sessions: [] })
 mock.module('react-native', () => ({ Platform: { OS: 'ios' } }))
 mock.module('react-native-passkeys', () => ({ create: async () => null, isSupported: () => false }))
 mock.module('./api', () => ({
+    identityApiUrl: (settings: AppSettings, path: string) => `https://identity.example.test/api/${path.replace(/^\/+/, '')}`,
     apiFetch: async (settings: AppSettings, url: string, init: RequestInit) => {
         calls.push({ settings, url, init })
         return response()
@@ -102,16 +103,22 @@ describe('existing Identity session contracts', () => {
     it('loads the actual session envelope through authenticated managed transport', async () => {
         response = () => Response.json({ sessions: [session({ private_ip: '10.0.0.7' })] })
         expect(await fetchAccountSessions(settings)).toEqual([session({ private_ip: '10.0.0.7' })])
-        expect(calls[0].url).toBe('https://api.example.test/api/auth/sessions')
+        expect(calls[0].url).toBe('https://identity.example.test/api/auth/sessions')
         expect(calls[0].settings).toBe(settings)
         expect(new Headers(calls[0].init.headers).get('authorization')).toBe('Bearer synthetic-token')
         expect(calls[0].init.signal).toBeInstanceOf(AbortSignal)
     })
 
+    it('routes auth session management to Identity instead of the workspace API', async () => {
+        response = () => Response.json({ sessions: [session()] })
+        await fetchAccountSessions(settings)
+        expect(calls[0].url).toBe('https://identity.example.test/api/auth/sessions')
+    })
+
     it('revokes only the selected server token ID', async () => {
         response = () => Response.json({ revoked: true, token_id: 3 })
         await revokeAccountSession(settings, 3)
-        expect(calls[0].url).toBe('https://api.example.test/api/auth/sessions/3')
+        expect(calls[0].url).toBe('https://identity.example.test/api/auth/sessions/3')
         expect(calls[0].init.method).toBe('DELETE')
     })
 
@@ -123,7 +130,7 @@ describe('existing Identity session contracts', () => {
     it('preserves the current device when revoking other sessions', async () => {
         response = () => Response.json({ revoked: 2 })
         await revokeOtherAccountSessions(settings)
-        expect(calls[0].url).toBe('https://api.example.test/api/auth/sessions/revoke')
+        expect(calls[0].url).toBe('https://identity.example.test/api/auth/sessions/revoke')
         expect(calls[0].init.method).toBe('POST')
         expect(JSON.parse(String(calls[0].init.body))).toEqual({ keep_current: true })
     })
@@ -133,7 +140,7 @@ describe('existing Identity session contracts', () => {
         response = () => { expect(cleared).toBe(false); return Response.json({ revoked: true }) }
         const result = await logOutCurrentAccountSession(settings, async () => {
             expect(calls.length).toBe(1)
-            expect(calls[0].url).toBe('https://api.example.test/api/auth/sessions/3')
+            expect(calls[0].url).toBe('https://identity.example.test/api/auth/sessions/3')
             expect(calls[0].init.method).toBe('DELETE')
             cleared = true
         }, session({ current: true }))
@@ -148,8 +155,8 @@ describe('existing Identity session contracts', () => {
             : Response.json({ revoked: true })
         await logOutCurrentAccountSession(settings, async () => { cleared = true })
         expect(calls.map(call => [call.url, call.init.method || 'GET'])).toEqual([
-            ['https://api.example.test/api/auth/sessions', 'GET'],
-            ['https://api.example.test/api/auth/sessions/3', 'DELETE'],
+            ['https://identity.example.test/api/auth/sessions', 'GET'],
+            ['https://identity.example.test/api/auth/sessions/3', 'DELETE'],
         ])
         expect(cleared).toBe(true)
     })
