@@ -1,3 +1,5 @@
+import { DrivePreview } from '../components/DrivePreview'
+import { linkedDriveImages, pruneDriveContainers, removeDriveImageAnchors } from '../lib/mail-drive'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native'
 import { VoiceTextInput } from '../components/VoiceTextInput'
@@ -62,53 +64,11 @@ function safeMailHtml(value: string, textColor: string, autoFit: boolean) {
         .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
         .replace(/(href|src|action)\s*=\s*(["'])\s*(?:javascript|data|file):[\s\S]*?\2/gi, '')
         .replace(/url\s*\([^)]*\)|@import[^;]+;?/gi, 'none')
-    return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=2"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;"><style>html,body{margin:0;padding:0;background:transparent;color:${textColor};font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:${autoFit ? '15px' : '16px'};line-height:1.5;overflow-wrap:anywhere}img{display:none}a{color:inherit;text-decoration:underline}</style></head><body>${body}<script>const report=()=>window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(String(Math.ceil(document.documentElement.scrollHeight)));report();new ResizeObserver(report).observe(document.documentElement);</script></body></html>`
+    return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=2"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;"><style>html,body{margin:0;padding:0;background:transparent;color:${textColor};font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:${autoFit ? '15px' : '16px'};line-height:1.5;overflow-wrap:anywhere}img{display:none}a{color:inherit;text-decoration:underline}</style></head><body>${body}<script>${pruneDriveContainers}const report=()=>window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(String(Math.ceil(document.body.getBoundingClientRect().height)));report();new ResizeObserver(report).observe(document.body);</script></body></html>`
 }
 
 type LinkedMailImage = { key: string; name: string; uri: string }
 type MailPreviewImage = LinkedMailImage & { attachment?: MailAttachment }
-
-function driveFileId(value: string) {
-    try {
-        const url = new URL(value.replace(/[)>.,;]+$/, ''))
-        if (url.protocol !== 'https:' || url.hostname !== 'drive.google.com') return null
-        const pathMatch = url.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]+)/)
-        const id = pathMatch?.[1] || url.searchParams.get('id')
-        return id && /^[A-Za-z0-9_-]{10,}$/.test(id) ? id : null
-    } catch { return null }
-}
-
-function imageFilename(value: string) {
-    return mailExcerpt(value).match(/[\w .()-]+\.(?:png|jpe?g|gif|webp|heic|avif)\b/i)?.[0]?.trim() || ''
-}
-
-function linkedDriveImages(message: MailMessage): LinkedMailImage[] {
-    const found = new Map<string, LinkedMailImage>()
-    const add = (url: string, nameHint: string) => {
-        const id = driveFileId(url)
-        const name = imageFilename(nameHint)
-        if (!id || !name || found.has(id)) return
-        found.set(id, { key: `drive:${id}`, name, uri: `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1200` })
-    }
-    const html = message.htmlBody || ''
-    for (const match of html.matchAll(/<a\b[^>]*href\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a\s*>/gi)) {
-        const url = match[2].replace(/&amp;/gi, '&')
-        if (driveFileId(url) && imageFilename(match[3])) add(url, match[3])
-    }
-    const text = message.textBody || ''
-    for (const match of text.matchAll(/https?:\/\/drive\.google\.com\/[^\s<>"']+/gi)) {
-        const before = text.slice(Math.max(0, match.index! - 180), match.index)
-        add(match[0], before)
-    }
-    return [...found.values()]
-}
-
-function removeDriveImageAnchors(value: string) {
-    return value.replace(/<a\b[^>]*href\s*=\s*(["'])(.*?)\1[^>]*>[\s\S]*?<\/a\s*>/gi, (anchor, _quote: string, href: string) => {
-        const decodedHref = href.replace(/&amp;/gi, '&')
-        return driveFileId(decodedHref) && imageFilename(anchor) ? '' : anchor
-    })
-}
 
 function estimateMailHtmlHeight(value: string) {
     const visibleText = mailExcerpt(removeDriveImageAnchors(value))
@@ -181,11 +141,13 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const busyRef = useRef(false)
     const authenticated = Boolean(settings.authToken && settings.userId)
     const imageAttachments = useMemo(() => selectedMessage?.attachments.filter(item => item.type.toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(item.name)) || [], [selectedMessage])
+    const [driveStatus, setDriveStatus] = useState<Record<string, string>>({})
     const linkedImages = useMemo(() => selectedMessage ? linkedDriveImages(selectedMessage) : [], [selectedMessage])
     const previewImages = useMemo<MailPreviewImage[]>(() => [
         ...imageAttachments.map(item => ({ key: `attachment:${item.blobId}`, name: item.name, uri: '', attachment: item })),
         ...linkedImages,
     ], [imageAttachments, linkedImages])
+    const activeDriveImage = linkedImages.find(item => item.key === previewAttachment?.key)
     const previewIndex = previewAttachment ? previewImages.findIndex(item => item.key === previewAttachment.key) : -1
     const previewPanResponder = useMemo(() => PanResponder.create({
         onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 35 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
@@ -766,7 +728,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                         <Pressable accessibilityRole='button' onPress={() => { setSelectingAttachments(value => !value); setAttachmentSelection([]) }} style={styles.attachmentControl}><Text style={styles.attachmentControlLabel}>{selectingAttachments ? 'Done' : 'Select'}</Text></Pressable>
                         <Pressable accessibilityRole='button' accessibilityLabel={attachmentsCollapsed ? 'Show attachments' : 'Hide attachments'} onPress={() => setAttachmentsCollapsed(value => !value)} style={styles.collapseAttachments}><ChevronDown color={theme.textMuted} size={18} style={attachmentsCollapsed ? { transform: [{ rotate: '180deg' }] } : undefined} /></Pressable>
                     </View>
-                    {!attachmentsCollapsed && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.attachmentStrip}>{selectedMessage.attachments.map(item => {
+                    {!attachmentsCollapsed && <ScrollView horizontal removeClippedSubviews={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.attachmentStrip}>{selectedMessage.attachments.map(item => {
                         const key = `attachment:${item.blobId}`
                         const selected = attachmentSelection.includes(key)
                         const isImage = item.type.toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(item.name)
@@ -778,8 +740,8 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                         </Pressable>
                     })}{linkedImages.map(item => {
                         const selected = attachmentSelection.includes(item.key)
-                        return <Pressable key={item.key} accessibilityRole='button' accessibilityLabel={`Preview image ${item.name}`} accessibilityState={{ selected }} onPress={() => selectingAttachments ? setAttachmentSelection(value => selected ? value.filter(id => id !== item.key) : [...value, item.key]) : setPreviewAttachment(item)} style={[styles.attachmentTile, selected && styles.attachmentTileSelected]}>
-                            <Image source={{ uri: item.uri }} resizeMode='cover' style={styles.attachmentThumbnail} />
+                        return <Pressable key={item.key} accessibilityRole='button' accessibilityLabel={`Preview image ${item.name}`} accessibilityValue={{ text: driveStatus[item.key] || 'Loading' }} accessibilityState={{ selected }} onPress={() => selectingAttachments ? setAttachmentSelection(value => selected ? value.filter(id => id !== item.key) : [...value, item.key]) : setPreviewAttachment(item)} style={[styles.attachmentTile, selected && styles.attachmentTileSelected]}>
+                            <DrivePreview key={item.key} item={item} style={styles.attachmentThumbnail} onStatus={status => setDriveStatus(previous => previous[item.key] === status ? previous : { ...previous, [item.key]: status })} />
                             <Text numberOfLines={1} style={styles.attachmentTileName}>{item.name}</Text><Text style={styles.caption}>Google Drive</Text>
                         </Pressable>
                     })}</ScrollView>}
@@ -938,7 +900,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                         <Pressable accessibilityRole='button' accessibilityLabel='Close preview' onPress={() => setPreviewAttachment(null)} style={styles.previewControl}><X color={theme.text} size={22} /></Pressable>
                     </View>
                     <View style={styles.previewImageArea} {...previewPanResponder.panHandlers}>
-                        {previewAttachment && (previewAttachment.attachment ? attachmentPreviews[previewAttachment.attachment.blobId] : previewAttachment.uri) ? <Image source={{ uri: previewAttachment.attachment ? attachmentPreviews[previewAttachment.attachment.blobId] : previewAttachment.uri }} resizeMode='contain' style={styles.previewImage} /> : <View style={styles.previewFileFallback}><Paperclip color={theme.textMuted} size={44} /><Text style={styles.previewFilename}>{previewAttachment?.name}</Text></View>}
+                        {activeDriveImage ? <DrivePreview key={activeDriveImage.key} item={activeDriveImage} expanded style={styles.previewImage} /> : previewAttachment && (previewAttachment.attachment ? attachmentPreviews[previewAttachment.attachment.blobId] : previewAttachment.uri) ? <Image source={{ uri: previewAttachment.attachment ? attachmentPreviews[previewAttachment.attachment.blobId] : previewAttachment.uri }} resizeMode='contain' style={styles.previewImage} /> : <View style={styles.previewFileFallback}><Paperclip color={theme.textMuted} size={44} /><Text style={styles.previewFilename}>{previewAttachment?.name}</Text></View>}
                     </View>
                     <View style={styles.previewNavigation}>
                         <Pressable accessibilityRole='button' accessibilityLabel='Previous image' disabled={previewIndex <= 0} onPress={() => setPreviewAttachment(previewImages[previewIndex - 1])} style={[styles.previewControl, previewIndex <= 0 && styles.previewControlDisabled]}><ArrowLeft color={theme.text} size={22} /></Pressable>
