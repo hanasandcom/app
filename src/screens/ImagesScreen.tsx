@@ -3,7 +3,6 @@ import { VoiceTextInput } from '../components/VoiceTextInput'
 import { Alert, Animated, Dimensions, FlatList, Image, Linking, Modal, PanResponder, Platform, Pressable, RefreshControl, ScrollView, Share as NativeShare, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { ArrowDown, ArrowLeft, ArrowUp, CalendarClock, Check, Clapperboard, Copy, EyeOff, Heart, Info, Laptop, MapPin, MoreHorizontal, Pencil, Search, Share, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react-native'
-import { LinearGradient } from 'expo-linear-gradient'
 import * as ExifReader from 'exifreader'
 import { File as LocalFile } from 'expo-file-system'
 import * as MediaLibrary from 'expo-media-library'
@@ -13,7 +12,7 @@ import type { AppSettings } from '../types'
 import { deleteGalleryFile, favoriteGalleryFile, loadGalleryAlbums, loadGalleryMetadata, loadGalleryPage, updateGalleryFile, uploadGalleryPhoto, workspaceAccountKey, WorkspaceRequestError, type GalleryAlbum, type GalleryFile, type GalleryFilter } from '../lib/workspace-data'
 import { GalleryAlbumImage, GalleryAlbumsScreen, GalleryPhotoSkeleton } from './GalleryAlbumsScreen'
 import { addAlbumPhotos, loadAlbumDetail, loadGalleryAlbumImage, loadRecentGallerySnapshot, saveRecentGallerySnapshot } from '../lib/gallery-albums'
-import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle, useBottomBarScrollReporter } from '../components/ui'
+import { GlassCard, HeaderShade, InlineNotice, PillButton, Screen, SectionTitle, useBottomBarScrollReporter } from '../components/ui'
 import { spacing } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
 import { safeAreaTopInset } from '../lib/safe-area'
@@ -574,7 +573,7 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
                 })}</View>}
         />
         <View pointerEvents='box-none' style={StyleSheet.absoluteFill}>
-            <LinearGradient pointerEvents='none' colors={['rgba(0,0,0,0.34)', 'rgba(0,0,0,0.16)', 'rgba(0,0,0,0)']} locations={[0, 0.58, 1]} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: headerTop + 126, zIndex: 1 }} />
+            <HeaderShade headerTop={headerTop} />
             <View style={{ position: 'absolute', top: headerTop, left: spacing.lg, right: spacing.lg, zIndex: 2, gap: 6 }}>
                 <View style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                     <View style={{ justifyContent: 'center' }}>

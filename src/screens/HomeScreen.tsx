@@ -258,6 +258,7 @@ export function HomeScreen({
     const [renameConversationId, setRenameConversationId] = useState<string | null>(null)
     const [renameDraft, setRenameDraft] = useState('')
     const [tip, setTip] = useState<TipState | null>(null)
+    const [headerHeight, setHeaderHeight] = useState(0)
     const [aiRootHeight, setAiRootHeight] = useState(0)
     const [promptHeight, setPromptHeight] = useState(48)
     const promptOffset = useRef(new Animated.Value(0)).current
@@ -969,11 +970,14 @@ export function HomeScreen({
         void submitPrompt()
     }, [handoffPending, prompt, busy, workspaceLoading, workspaceCurrent, contextBlocked])
 
+    const floatHeader = !shortcut && !!latestMessages.length && !workspaceLoading && !workspaceError &&
+        !historyLoadFailed && contextReady && !readOnly && !portalError && membershipStatus !== 'error' && portalHistory.status !== 'error'
+
     return (
         <>
             {held && isFocused && workspaceCurrent && <ChatMessageActions key={held.id} settings={settings} conversation={activeConversationId} message={held}
                 capture={() => captureMessage(held)} close={() => hold('')} retry={retryPair(held) ? () => void retryAnswer(held, false) : undefined} />}
-            <Screen transparent={shortcut} title={shortcut ? '' : 'Hanasand AI'} subtitle='' scroll={false}
+            <Screen onFloatingHeaderLayout={floatHeader ? setHeaderHeight : undefined} transparent={shortcut} title={shortcut ? '' : 'Hanasand AI'} subtitle='' scroll={false}
                 left={shortcut ? <Pressable accessibilityLabel='Close chat' accessibilityRole='button' onPress={onClose} style={{ padding: 9, backgroundColor: theme.surface, borderRadius: 18 }}><X color={theme.text} size={20} /></Pressable> : undefined}
                 showWorkspaceControls={!shortcut} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={<View style={{ position: 'relative', flexDirection: 'row', gap: spacing.xs }}>
                     {showTip && tip && <ChatOnboardingTip history={!tip.historySeen} label={historyText(tip.historySeen ? 'New chat' : 'Chat history', settings.language)} onPress={() => setTip(null)} />}
@@ -1020,7 +1024,8 @@ export function HomeScreen({
                             <FlatList ref={listRef}
                                 key={activeConversationId}
                                 style={styles.chatScroll}
-                                contentContainerStyle={styles.chatContent}
+                                // The list is inverted, so bottom padding clears the header above the oldest turn.
+                                contentContainerStyle={[styles.chatContent, floatHeader && { paddingBottom: headerHeight + 6 }]}
                                 data={latestMessages.slice().reverse()}
                                 inverted
                                 showsVerticalScrollIndicator={false}

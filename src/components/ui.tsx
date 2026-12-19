@@ -42,6 +42,14 @@ export function useBottomBarRefreshReporter() {
     return useContext(SettingsDrawerContext)?.onRefreshStateChange
 }
 
+export function HeaderShade({ headerTop, backdrop }: { headerTop: number; backdrop?: string }) {
+    return <LinearGradient pointerEvents='none' colors={backdrop
+        ? [backdrop + 'ef', backdrop + 'd9', backdrop + '00']
+        : ['rgba(0,0,0,0.34)', 'rgba(0,0,0,0.16)', 'rgba(0,0,0,0)']}
+    locations={[0, 0.58, 1]}
+    style={{ position: 'absolute', top: 0, left: 0, right: 0, height: headerTop + 126, zIndex: 1 }} />
+}
+
 export function Screen({
     title,
     subtitle,
@@ -58,6 +66,7 @@ export function Screen({
     onRefresh,
     appearance = 'quiet',
     compactHeader = false,
+    onFloatingHeaderLayout,
     showWorkspaceControls = true,
     transparent = false,
 }: {
@@ -76,6 +85,7 @@ export function Screen({
     onRefresh?: () => void
     appearance?: 'ambient' | 'quiet'
     compactHeader?: boolean
+    onFloatingHeaderLayout?: (height: number) => void
     showWorkspaceControls?: boolean
     transparent?: boolean
 }) {
@@ -89,6 +99,7 @@ export function Screen({
         settingsDrawer?.onRefreshStateChange?.(refreshSource, refreshing)
         return () => settingsDrawer?.onRefreshStateChange?.(refreshSource, false)
     }, [settingsDrawer?.onRefreshStateChange, refreshSource, refreshing])
+    const headerTop = Math.max(0, safeAreaTopInset(insets.top, Platform.OS) - spacing.xl) + spacing.sm
     const body = scroll
         ? <ScrollView
             ref={scrollViewRef}
@@ -145,9 +156,12 @@ export function Screen({
                 </View>
             </View>}
             <View style={styles.rootEdges}>
-                <View style={[styles.header, compactHeader && styles.compactHeader, { paddingTop: Math.max(0, safeAreaTopInset(insets.top, Platform.OS) - spacing.xl) + spacing.sm }]}>
+                {!!onFloatingHeaderLayout && <HeaderShade headerTop={headerTop} backdrop={theme.background} />}
+                <View pointerEvents={onFloatingHeaderLayout ? 'box-none' : 'auto'}
+                    onLayout={onFloatingHeaderLayout && (event => onFloatingHeaderLayout(event.nativeEvent.layout.height))}
+                    style={[styles.header, compactHeader && styles.compactHeader, { paddingTop: headerTop }, onFloatingHeaderLayout && styles.floatingHeader]}>
                     {left ? <View style={styles.headerLeft}>{left}</View> : null}
-                    <View style={styles.headerTitleWrap}>
+                    <View pointerEvents='box-none' style={styles.headerTitleWrap}>
                         <Text numberOfLines={1} style={[styles.title, compactHeader && styles.compactTitle]}>{title}</Text>
                         {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
                         {showWorkspaceControls && settingsDrawer?.openWorkspace && <Pressable accessibilityRole='button' accessibilityLabel={`Switch workspace, ${settingsDrawer.workspaceName || 'Personal'}`} onPress={settingsDrawer.openWorkspace} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingTop: 5 }}><Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 12 }}>{settingsDrawer.workspaceName || 'Personal'}</Text><ChevronDown size={12} color={theme.textMuted} /></Pressable>}
@@ -598,6 +612,7 @@ function createStyles(theme: ThemePalette) {
             ...StyleSheet.absoluteFillObject,
             opacity: 0.36,
         },
+        floatingHeader: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2 },
         header: { minHeight: 64, paddingHorizontal: spacing.lg, paddingBottom: spacing.md, gap: 6, flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'flex-start' },
         compactHeader: { paddingBottom: spacing.xs, alignItems: 'center' },
         headerLeft: { marginRight: spacing.xs },
