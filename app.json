@@ -12,7 +12,7 @@
       "**/*"
     ],
     "ios": {
-      "buildNumber": "109",
+      "buildNumber": "110",
       "appleTeamId": "8VBNY258K7",
       "supportsTablet": true,
       "icon": "./assets/icon.png",
@@ -27,7 +27,7 @@
         ]
       },
       "infoPlist": {
-        "UIBackgroundModes": ["audio"],
+        "UIBackgroundModes": ["audio", "voip"],
         "ITSAppUsesNonExemptEncryption": false,
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": false,
@@ -50,6 +50,7 @@
       "./plugins/withIosPodDeploymentTarget",
       "./plugins/withCallModel",
       "@bacons/apple-targets",
+      "expo-background-task",
       "expo-camera",
       "expo-media-library",
       "expo-secure-store",

@@ -37,9 +37,19 @@ struct Layouts: EntityQuery {
         try await suggestedEntities().filter { identifiers.contains($0.id) }
     }
 }
+enum LogRows: String, AppEnum {
+    case none, one, two, three
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Log lines"
+    static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
+        .none: "Off", .one: "1 line", .two: "2 lines", .three: "3 lines"
+    ]
+    var count: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+}
 struct PickVM: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Choose a VM"
     @Parameter(title: "Virtual machine") var machine: MachineChoice?
+    @Parameter(title: "Follow the most urgent issue", default: false) var follow: Bool
+    @Parameter(title: "Recent log lines", default: .three) var logs: LogRows
 }
 struct PickLayout: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Choose a layout"
@@ -50,6 +60,8 @@ struct Entry: TimelineEntry {
     let date = Date()
     let data: Snapshot
     var selection: String?
+    var follow = false
+    var lines = 3
     static let preview = Entry(data: Snapshot(machines: [.init(id: "demo", name: "My VM", status: "running")],
         headlines: [.init(title: "Recent actor activity", detail: "Threat intelligence")],
         layouts: [.init(id: "demo", title: "Quick actions", tiles: [.init(kind: "images", value: nil), .init(kind: "call", value: nil)])]), selection: "demo")
@@ -66,11 +78,15 @@ struct Source: TimelineProvider {
 struct SelectionSource<Choice: WidgetConfigurationIntent>: AppIntentTimelineProvider {
     let selection: (Choice) -> String?
     func placeholder(in context: Context) -> Entry { .preview }
+    func makeEntry(_ choice: Choice) -> Entry {
+        let vm = choice as? PickVM
+        return Entry(data: .read(), selection: selection(choice), follow: vm?.follow ?? false, lines: vm?.logs.count ?? 3)
+    }
     func snapshot(for configuration: Choice, in context: Context) async -> Entry {
-        context.isPreview ? .preview : Entry(data: .read(), selection: selection(configuration))
+        context.isPreview ? .preview : makeEntry(configuration)
     }
     func timeline(for configuration: Choice, in context: Context) async -> Timeline<Entry> {
-        Timeline(entries: [Entry(data: .read(), selection: selection(configuration))], policy: .never)
+        Timeline(entries: [makeEntry(configuration)], policy: .never)
     }
 }
 
@@ -86,7 +102,10 @@ struct Panel: View {
             HStack {
                 Label(title, systemImage: icon).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 0)
-                if entry.data.updated > 0 && tiles.contains(where: { $0.kind == "vm" || $0.kind == "feed" }) {
+                if let diagnostics = entry.data.diagnostics, tiles.contains(where: { $0.kind == "watch" || ($0.lineCount ?? 0) > 0 }) {
+                    Text(Date(timeIntervalSince1970: diagnostics.checkedAt / 1000), style: .relative)
+                        .font(.caption2).foregroundStyle(.secondary)
+                } else if entry.data.updated > 0 && tiles.contains(where: { $0.kind == "vm" || $0.kind == "feed" }) {
                     Text(Date(timeIntervalSince1970: entry.data.updated / 1000), style: .time).font(.caption2).foregroundStyle(.secondary)
                 }
             }
@@ -106,8 +125,12 @@ struct Panel: View {
 
     @ViewBuilder func row(_ tile: Tile) -> some View {
         switch tile.kind {
-        case "vm":
-            if let vm = entry.data.machines.first(where: { $0.id == tile.value }) {
+        case "vm", "watch":
+            let diagnostics = entry.data.diagnostics
+            let automatic = tile.kind == "watch"
+            let selected = automatic ? diagnostics?.worst : tile.value
+            let report = diagnostics?.machines.first { $0.id == selected }
+            if let vm = entry.data.machines.first(where: { $0.id == selected }) {
                 HStack(spacing: 8) {
                     Circle().fill(vm.status == "running" ? Color.green : vm.status == "stopped" ? coral : .gray).frame(width: 7, height: 7)
                     Link(vm.name, destination: URL(string: "hanasand://vms")!).font(.subheadline.bold()).lineLimit(1).privacySensitive()
@@ -119,6 +142,28 @@ struct Panel: View {
                         control("start", vm.id, "Start", "play.fill")
                     }
                 }.frame(minHeight: 37)
+                if let count = tile.lineCount, count > 0 {
+                    if let report, !report.lines.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(report.lines.prefix(count).enumerated()), id: \.offset) { index, line in
+                                Text(line).font(.system(size: 11, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(index == 0 && report.severity == "critical" ? coral :
+                                        index == 0 && report.severity == "warning" ? Color.orange : Color.white.opacity(0.78))
+                                    .lineLimit(1).minimumScaleFactor(0.8)
+                            }
+                        }.privacySensitive()
+                    } else {
+                        Text("No recent log data").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } else if automatic {
+                Link(destination: URL(string: "hanasand://vms")!) {
+                    Label(diagnostics == nil ? "Open Infra to refresh" :
+                        diagnostics?.partial == true ? "No issues found · partial coverage" :
+                        diagnostics?.machines.isEmpty == true ? "No monitored VMs" : "No recent issues",
+                        systemImage: diagnostics == nil || diagnostics?.partial == true ? "clock" : "checkmark.circle")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
             } else {
                 Link("Choose a VM in Edit Widget", destination: URL(string: "hanasand://vms")!).font(.caption)
             }
@@ -182,8 +227,10 @@ struct FeedWidget: Widget {
 struct VMWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: "hanasand.vm", intent: PickVM.self, provider: SelectionSource<PickVM> { $0.machine?.id }) { entry in
-            Panel(entry: entry, title: "Virtual machine", icon: "server.rack", tiles: [Tile(kind: "vm", value: entry.selection)])
-        }.configurationDisplayName("VM controls").description("Choose a VM to start, stop or restart.").supportedFamilies([.systemMedium])
+            Panel(entry: entry, title: entry.follow ? "VM watch" : "Virtual machine",
+                  icon: entry.follow ? "waveform.path.ecg" : "server.rack",
+                  tiles: [Tile(kind: entry.follow ? "watch" : "vm", value: entry.selection, lineCount: entry.lines)])
+        }.configurationDisplayName("VM controls").description("Pin a VM or follow the most urgent issue from the last 15 minutes.").supportedFamilies([.systemMedium])
     }
 }
 struct CustomWidget: Widget {

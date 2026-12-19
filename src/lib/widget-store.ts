@@ -1,3 +1,7 @@
+import * as BackgroundTask from 'expo-background-task'
+import * as TaskManager from 'expo-task-manager'
+import { loadSettings } from './storage'
+import { vmRequest, ownAccount } from '../features/virtual-machines/transport'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto'
 import { requireOptionalNativeModule } from 'expo-modules-core'
@@ -8,9 +12,10 @@ import type { SiteNavigationItem } from '../data/site-navigation'
 import { loadInventory, loadPublicServices, loadVm, power } from '../features/virtual-machines/api'
 import type { Vm } from '../features/virtual-machines/model'
 import { loadActorProfiles, sortActorActivity } from './intelligence'
-import { layoutPrompt, parseLayout, widgetRequest, type Snapshot } from './widgets'
+import { layoutPrompt, parseLayout, widgetDiagnostics, widgetRequest, type Snapshot } from './widgets'
 
 const bridge = requireOptionalNativeModule<{
+    hasMonitor(): Promise<boolean>
     snapshot(): string | null
     publish(json: string | null): void
     consume(): string | null
@@ -24,6 +29,45 @@ function read(scope: string): Snapshot | undefined {
         if (data?.scope === scope) return data
     } catch { return }
 }
+const task = 'hanasand.vm-widget.v1'
+const scopeId = (s: AppSettings) => digest([s.apiBaseUrl, s.userId, s.selectedOrganizationId || 'personal'])
+
+async function refreshMachines(settings: AppSettings, scope: string, signal: AbortSignal, background = false) {
+    const snapshot = read(scope)
+    if (!snapshot || !bridge || !ownAccount(settings)) return
+    const monitor = snapshot.layouts.some(l => l.tiles.some(t => t.kind === 'watch' || t.lineCount)) ||
+        await bridge.hasMonitor().catch(() => false)
+    if (!monitor && background) return
+    const org = settings.selectedOrganizationId && settings.selectedOrganizationId !== 'personal' ? settings.selectedOrganizationId : null
+    const inventory = await loadInventory(settings, signal)
+    const rows = inventory.value.filter(vm => !vm.deleted_at && !vm.delete_after && vm.organization_id === org)
+    const machines = await Promise.all(rows.map(async vm => ({
+        id: await machineId(scope, vm), name: vm.name, status: vm.status?.toLowerCase() || 'unknown',
+    })))
+    const current = read(scope)
+    if (signal.aborted || !current) return
+    const updated = Date.now()
+    let diagnostics: Snapshot['diagnostics']
+    if (monitor && machines.length) {
+        try {
+            const report = await vmRequest(settings, 'vms/widget/diagnostics', 'GET', signal)
+            diagnostics = widgetDiagnostics(report.value, machines)
+        } catch { /* No stale incidents after a failed or unauthorized scan. */ }
+    }
+    const latest = read(scope)
+    if (signal.aborted || !latest || latest.updated > updated) return
+    bridge.publish(JSON.stringify({ ...latest, machines, updated, diagnostics }))
+}
+
+if (bridge) TaskManager.defineTask(task, async () => {
+    try {
+        const settings = await loadSettings()
+        if (ownAccount(settings)) await refreshMachines(settings, await scopeId(settings), new AbortController().signal, true)
+        return BackgroundTask.BackgroundTaskResult.Success
+    } catch { return BackgroundTask.BackgroundTaskResult.Failed }
+})
+
+let refreshMonitor: (() => void) | undefined
 let active = ''
 export function widgetDesign(text: string, routes: SiteNavigationItem[]) {
     if (!active || !/\bwidgets?\w*\b/i.test(text)) return
@@ -44,6 +88,7 @@ export function widgetDesign(text: string, routes: SiteNavigationItem[]) {
             const latest = read(scope)
             if (!latest || active !== scope) return 'Workspace changed. Open the original workspace to see your layout.'
             bridge?.publish(JSON.stringify({ ...latest, layouts }))
+            refreshMonitor?.()
             return existing ? 'Updated “' + layout.title + '”.' : 'Saved “' + layout.title + '”. Add Hanasand → AI layout on your Home Screen, then choose “' + layout.title + '” in Edit Widget.'
         },
     }
@@ -64,6 +109,7 @@ export function useWidgets(settings: AppSettings, ready: boolean, handlers: Hand
         const signal = controller.signal
         let scope = ''
         let busy = false
+        let refreshRequested = false
         let refreshing = false
         let lastRefresh = 0
         function publish(update: Partial<Snapshot>) {
@@ -72,16 +118,12 @@ export function useWidgets(settings: AppSettings, ready: boolean, handlers: Hand
         }
         async function refresh() {
             if (refreshing || signal.aborted || !scope || AppState.currentState !== 'active') return
+            refreshRequested = false
             refreshing = true
             lastRefresh = Date.now()
             await Promise.allSettled([
-                loadInventory(settings, signal).then(async result => {
-                    const org = selectedOrganizationId && selectedOrganizationId !== 'personal' ? selectedOrganizationId : null
-                    const rows = result.value.filter(vm => !vm.deleted_at && !vm.delete_after && vm.organization_id === org)
-                    const machines = await Promise.all(rows.map(async vm => ({
-                        id: await machineId(scope, vm), name: vm.name, status: vm.status?.toLowerCase() || 'unknown',
-                    })))
-                    publish({ machines, updated: Date.now() })
+                refreshMachines(settings, scope, signal).catch(error => {
+                    if ([401, 403].includes(error?.status)) publish({ machines: [], diagnostics: undefined })
                 }),
                 loadActorProfiles(settings, { query: '', page: 1 }, signal).then(result => {
                     publish({ headlines: sortActorActivity(result.items).slice(0, 6).map(actor => ({
@@ -90,6 +132,7 @@ export function useWidgets(settings: AppSettings, ready: boolean, handlers: Hand
                 }),
             ])
             refreshing = false
+            if (refreshRequested) void refresh()
         }
         async function consume() {
             if (!scope || signal.aborted || busy || AppState.currentState !== 'active' || !callbacks.current.ready()) return
@@ -124,7 +167,7 @@ export function useWidgets(settings: AppSettings, ready: boolean, handlers: Hand
             void consume()
             if (Date.now() - lastRefresh > 300000) void refresh()
         }
-        void digest([apiBaseUrl, userId, selectedOrganizationId || 'personal']).then(async id => {
+        void scopeId(settings).then(async id => {
             if (signal.aborted) return
             const cached = read(id)
             if (!cached) bridge.publish(null)
@@ -132,11 +175,16 @@ export function useWidgets(settings: AppSettings, ready: boolean, handlers: Hand
             if (signal.aborted) return
             bridge.publish(JSON.stringify({ scope: id, updated: 0, machines: [], headlines: [], ...cached, layouts }))
             active = scope = id
+            refreshMonitor = () => { refreshRequested = true; void refresh() }
+            void TaskManager.isTaskRegisteredAsync(task).then(registered => {
+                if (!registered && !signal.aborted) return BackgroundTask.registerTaskAsync(task, { minimumInterval: 15 })
+            }).catch(() => {})
             tick()
         }).catch(() => { if (!signal.aborted) bridge.publish(null) })
-        const subscription = AppState.addEventListener('change', state => { if (state === 'active') tick() })
+        const subscription = AppState.addEventListener('change', state => { if (state === 'active') { lastRefresh = 0; tick() } })
         const timer = setInterval(tick, 500)
         return () => {
+            refreshMonitor = undefined
             active = ''
             controller.abort()
             subscription.remove()

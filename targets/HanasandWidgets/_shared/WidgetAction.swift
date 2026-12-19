@@ -8,9 +8,20 @@ struct Machine: Codable {
 struct Headline: Codable {
     let title, detail: String
 }
+struct Incident: Codable {
+    let id, severity: String
+    let lines: [String]
+}
+struct Diagnostics: Codable {
+    let checkedAt: Double
+    let partial: Bool
+    let worst: String?
+    let machines: [Incident]
+}
 struct Tile: Codable {
     let kind: String
     let value: String?
+    var lineCount: Int? = nil
 }
 struct Layout: Codable {
     let id, title: String
@@ -21,6 +32,7 @@ struct Snapshot: Codable {
     var updated = 0.0
     var machines: [Machine] = []
     var headlines: [Headline] = []
+    var diagnostics: Diagnostics? = nil
     var layouts: [Layout] = []
 
     static func read() -> Self {

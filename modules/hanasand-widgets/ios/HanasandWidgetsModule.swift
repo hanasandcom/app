@@ -6,6 +6,12 @@ public final class HanasandWidgetsModule: Module {
 
     public func definition() -> ModuleDefinition {
         Name("HanasandWidgets")
+        AsyncFunction("hasMonitor") { (promise: Promise) in
+            WidgetCenter.shared.getCurrentConfigurations { result in
+                let kinds = (try? result.get())?.map(\.kind) ?? []
+                promise.resolve(kinds.contains("hanasand.vm"))
+            }
+        }
         Function("snapshot") { self.storage?.string(forKey: "snapshot") }
         Function("publish") { (json: String?) in
             if json == nil { self.storage?.removeObject(forKey: "request") }

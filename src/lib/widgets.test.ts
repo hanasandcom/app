@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { layoutPrompt, parseLayout, widgetRequest, type Snapshot } from './widgets'
+import { widgetDiagnostics, layoutPrompt, parseLayout, widgetRequest, type Snapshot } from './widgets'
 
 const data: Snapshot = {
     scope: 'a', updated: 10,
@@ -44,4 +44,22 @@ test('only current headlines, routes and calls can be opened', () => {
     expect(tap('intel', 'Example', 'a', 31999)?.action).toBe('intel')
     expect(tap('page', 'Mail', 'a', 31999)?.action).toBe('page')
     expect(tap('page', 'Other', 'a', 31999)).toBeUndefined()
+})
+
+test('designs an automatic monitor or a pinned VM with a bounded log count', () => {
+    expect(parse({ kind: 'watch' })?.tiles).toEqual([{ kind: 'watch', lineCount: 3 }])
+    expect(parse({ kind: 'vm', value: 'alpha', lineCount: 2 })?.tiles[0]).toEqual({ kind: 'vm', value: 'a-1', lineCount: 2 })
+    expect(parse({ kind: 'watch', value: 'alpha' })).toBeUndefined()
+    for (const lineCount of [4, -1, 1.5, '3']) expect(parse({ kind: 'watch', lineCount })).toBeUndefined()
+})
+test('auto selection follows server priority and cannot introduce unauthorized targets', () => {
+    const machines = data.machines
+    const report = { checkedAt: new Date().toISOString(), partial: false, worst: 'alpha',
+        machines: [{ name: 'alpha', severity: 'critical', lines: ['1', '2', '3', '4'] }, { name: 'beta', severity: 'warning', lines: ['5'] }] }
+    expect(widgetDiagnostics(report, machines)?.worst).toBe('a-1')
+    expect(widgetDiagnostics(report, machines)?.machines[0].lines).toHaveLength(3)
+    expect(widgetDiagnostics({ ...report, worst: 'beta' }, machines)?.worst).toBe('a-2')
+    expect(widgetDiagnostics(report, machines.slice(1))).toMatchObject({ worst: null, partial: true })
+    expect(widgetDiagnostics({ ...report, worst: null }, machines)?.worst).toBeNull()
+    expect(widgetDiagnostics({ ...report, checkedAt: 'invalid' }, machines)).toBeUndefined()
 })

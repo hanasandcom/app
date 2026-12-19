@@ -1,6 +1,8 @@
 import AVFoundation
 import CallKit
 import ExpoModulesCore
+import UIKit
+import OSLog
 
 public final class HanasandCallModule: Module {
     private var call: AgentCall?
@@ -35,7 +37,29 @@ public final class HanasandCallModule: Module {
     }
 }
 
-// All state transitions run on the main queue. CallKit owns audio activation.
+// CallKit may become ready before or after the microphone permission dialog.
+private struct CallStart {
+    enum Path { case waiting, system, inApp, ended }
+    private(set) var path = Path.waiting
+    var providerReady = false
+    var microphoneAllowed = false
+
+    mutating func begin(providerTimedOut: Bool = false) -> Path? {
+        guard path == .waiting, microphoneAllowed, providerReady || providerTimedOut else { return nil }
+        path = providerReady ? .system : .inApp
+        return path
+    }
+
+    mutating func useInAppAudio() -> Bool {
+        guard path == .system else { return false }
+        path = .inApp
+        return true
+    }
+
+    mutating func end() { path = .ended }
+}
+
+// All state transitions run on the main queue. Only the fallback activates audio itself.
 private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizerDelegate, @unchecked Sendable {
     let id: UUID
     private var locale: String
@@ -53,7 +77,11 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
     private var waiting = false
     private var queued: String?
     private var connected = false
-    private var submitted = false
+    private var start = CallStart()
+    private var ending = false
+    private var interruption: NSObjectProtocol?
+    private var background: NSObjectProtocol?
+    private let log = Logger(subsystem: "com.hanasand.app", category: "AgentCall")
 
     init(_ id: UUID, _ locale: String, emit: @escaping (String, String) -> Void) {
         self.id = id
@@ -77,25 +105,94 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
             DispatchQueue.main.async {
                 guard let self, !self.ended else { return }
                 guard allowed else { return self.finish("Allow microphone access in Settings to call Hanasand AI.") }
+                self.start.microphoneAllowed = true
                 self.dial()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    self?.dial(providerTimedOut: true)
+                }
             }
         }
     }
 
-    private func dial() {
+    func providerDidBegin(_ provider: CXProvider) {
+        start.providerReady = true
+        dial()
+    }
 
+    private func dial(providerTimedOut: Bool = false) {
+        #if targetEnvironment(simulator)
+        // Simulator CallKit can accept a transaction and then reset without activating audio.
+        start.providerReady = false
+        guard start.begin(providerTimedOut: true) != nil else { return }
+        return beginInAppAudio()
+        #else
+        guard let path = start.begin(providerTimedOut: providerTimedOut) else { return }
+        guard !controller.callObserver.calls.contains(where: { !$0.hasEnded }) else {
+            return finish("End your other call before calling Hanasand AI.", report: false)
+        }
+        if path == .inApp {
+            log.notice("CallKit provider did not become ready. Starting in-app voice.")
+            return beginInAppAudio()
+        }
         let action = CXStartCallAction(call: id, handle: CXHandle(type: .generic, value: "Hanasand AI"))
-        submitted = true
         controller.request(CXTransaction(action: action)) { [weak self] error in
-            if error != nil { DispatchQueue.main.async { self?.finish("iOS could not start the call.") } }
+            guard let error = error as NSError? else { return }
+            DispatchQueue.main.async { self?.startRejected(error) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
             if self?.connected == false { self?.finish("Call audio could not connect.") }
         }
+        #endif
+    }
+
+    private func startRejected(_ error: NSError) {
+        guard !ending, !connected, start.path == .system else { return }
+        log.error("CallKit start rejected (\(error.domain, privacy: .public), \(error.code))")
+        let transaction = error.domain == CXErrorDomainRequestTransaction
+            ? CXErrorCodeRequestTransactionError.Code(rawValue: error.code) : nil
+        let providerError = error.domain == CXErrorDomain ? CXError.Code(rawValue: error.code) : nil
+        if transaction == .maximumCallGroupsReached || transaction == .callIsProtected {
+            return finish("End your other call before calling Hanasand AI.", report: false)
+        }
+        guard transaction == .unknownCallProvider || transaction == .unentitled || transaction == .unknown ||
+              providerError == .unentitled || providerError == .missingVoIPBackgroundMode else {
+            return finish("iOS declined the call (code \(error.code)). Please try again.", report: false)
+        }
+        if start.useInAppAudio() { beginInAppAudio() }
+    }
+
+    private func beginInAppAudio() {
+        provider.invalidate()
+        guard !controller.callObserver.calls.contains(where: { !$0.hasEnded }),
+              UIApplication.shared.applicationState != .background else {
+            return finish("Open Hanasand after your other call has ended.", report: false)
+        }
+        let audio = AVAudioSession.sharedInstance()
+        do {
+            try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
+            try audio.setActive(true)
+            active = true
+            connected = true
+            // No system call controls in this mode. Stop when the app is no longer visible.
+            background = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                                                 object: nil, queue: .main) { [weak self] _ in
+                self?.finish(report: false)
+            }
+            interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
+                                                                   object: audio, queue: .main) { [weak self] event in
+                if event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
+                    self?.finish(report: false)
+                }
+            }
+            advance()
+        } catch {
+            log.error("In-app call audio activation failed (\((error as NSError).code))")
+            finish("Could not use the microphone. Close any other call and try again.", report: false)
+        }
     }
 
     func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
-        guard !ended, action.callUUID == id else { action.fail(); return }
+        guard start.path == .system, !ending, action.callUUID == id else { action.fail(); return }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
             provider.reportOutgoingCall(with: id, startedConnectingAt: Date())
@@ -107,7 +204,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
     }
 
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
-        guard !ended else { return }
+        guard start.path == .system, !ending else { return }
         active = true
         if !connected {
             connected = true
@@ -125,26 +222,42 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
     }
 
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        guard start.path == .system else { return }
         active = false
         stopListening()
         if speaker.isSpeaking { speaker.pauseSpeaking(at: .immediate) }
     }
 
     func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+        guard start.path == .system, !ending, action.callUUID == id else { action.fail(); return }
         muted = action.isMuted
         if muted { stopListening(); emit("muted", "") } else { advance() }
         action.fulfill()
     }
 
-    func providerDidReset(_ provider: CXProvider) { finish(report: false) }
+    func providerDidReset(_ provider: CXProvider) {
+        // invalidate() may deliver a late reset after switching to in-app voice.
+        start.providerReady = false
+        guard start.path == .system else { return }
+        if !connected && !ending && !ended && start.useInAppAudio() {
+            log.notice("Call provider reset during startup. Starting in-app voice.")
+            beginInAppAudio()
+        } else { finish(report: false) }
+    }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+        guard start.path == .system, action.callUUID == id else { action.fail(); return }
         action.fulfill()
         finish(report: false)
     }
 
     func hangUp() {
-        guard submitted else { return finish(report: false) }
+        guard !ending, !ended else { return }
+        ending = true
+        guard start.path == .system else { return finish(report: false) }
+        active = false
+        stopListening()
+        speaker.stopSpeaking(at: .immediate)
         controller.request(CXTransaction(action: CXEndCallAction(call: id))) { [weak self] error in
             if error != nil { DispatchQueue.main.async { self?.finish() } }
         }
@@ -155,8 +268,17 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         ended = true
         stopListening()
         speaker.stopSpeaking(at: .immediate)
-        if submitted && report { provider.reportCall(with: id, endedAt: Date(), reason: .failed) }
-        provider.invalidate()
+        if let interruption { NotificationCenter.default.removeObserver(interruption) }
+        if let background { NotificationCenter.default.removeObserver(background) }
+        let path = start.path
+        start.end()
+        if path == .inApp {
+            if active { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        } else {
+            if path == .system && report { provider.reportCall(with: id, endedAt: Date(), reason: .failed) }
+            provider.invalidate()
+        }
+        active = false
         emit("ended", error)
     }
 
