@@ -15,7 +15,7 @@ import { DetailPanel } from '../features/virtual-machines/DetailPanel'
 import { defaultVmFilter, filterVms } from '../features/virtual-machines/inventory'
 import { VmField } from '../features/virtual-machines/Field'
 import { VmRow, VmText } from '../features/virtual-machines/ui'
-import { VmResourcePills } from '../features/virtual-machines/ResourcePills'
+import { VmHeading } from '../features/virtual-machines/VmHeading'
 import { InfrastructureHosts } from './InfrastructureHosts'
 import { TerminalSurface } from '../features/terminal/TerminalSurface'
 import { HostDetailsPanel } from '../features/virtual-machines/HostDetailsPanel'
@@ -425,10 +425,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                                             if (canSelect) setSelectedVms(current => isSelected ? current.filter(name => name !== vm.name) : [...current, vm.name])
                                         } else { w.select(g, vm.name); setMode('details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }
                                     }} style={({ pressed }) => ({ flex: 1, gap: 3, opacity: !w.visible || w.ops.writing || !w.snapshot.reads.inventory ? 0.55 : pressed ? 0.76 : 1 })}>
-                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><View accessibilityLabel={vm.status || 'Status unavailable'} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusColor }} /><VmText strong>{names.label(vm.name)}</VmText></View>
-                                            <VmResourcePills cpu={vm.limits_cpu} memory={vm.limits_memory} />
-                                        </View>
+                                        <View style={{ marginTop: 2 }}><VmHeading name={names.label(vm.name)} status={vm.status} color={statusColor} cpu={vm.limits_cpu} memory={vm.limits_memory} /></View>
                                         {scheduledForDeletion && <VmText>{deletionCountdown(vm.delete_after, deletionClock)}</VmText>}
                                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
                                             <VmText>{vm.organization_name || w.snapshot.organizations?.find(organization => organization.id === vm.organization_id)?.name || (vm.organization_id ? 'Organization' : 'Personal')}</VmText>

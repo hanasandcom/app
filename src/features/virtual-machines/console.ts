@@ -1,5 +1,6 @@
 // Protocol source: Core6b handlers/vms/console.ts, consoleSession.ts, lxdConsole.ts and frontend/utils/vms/prepareConsole.ts.
 import type { AppSettings } from '../../types'
+import { consoleTicket } from './consoleTicket'
 import * as api from './api'
 import { name, object, requireCurrent, requireManage, string } from './model'
 import { VmError, utf8Size, vmUrl } from './transport'
@@ -14,6 +15,7 @@ export type ConsoleSocket = {
 }
 export type ConsoleDependencies = {
     loadVm: typeof api.loadVm; loadPublicServices: typeof api.loadPublicServices; power: typeof api.power
+    ticket: typeof consoleTicket
     proof: (token: string, method: string, url: string) => Promise<{ proof: string }>
     socket: (url: string, headers?: Record<string, string>) => ConsoleSocket
 }
@@ -30,6 +32,7 @@ export type VmConsole = {
 let sessionSequence = 0
 const defaults: ConsoleDependencies = {
     loadVm: api.loadVm, loadPublicServices: api.loadPublicServices, power: api.power,
+    ticket: consoleTicket,
     proof: async (...args) => (await import('../../lib/device-proof')).createDeviceProof(...args),
     socket: (url, headers) => {
         // React Native's WebSocket accepts handshake headers in its third argument.
@@ -51,6 +54,7 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
     let socket: ConsoleSocket | undefined, closed = false, accepted = false, sent = false, effect = false, queueBytes = 0, sessionBytes = 0
     let width = 100, height = 30, windowAt = Date.now(), inputBytes = 0, inputs = 0, resizes = 0
     let flushTimer: ReturnType<typeof setTimeout> | undefined, reconnectTimer: ReturnType<typeof setTimeout> | undefined
+    let renewal: ReturnType<typeof setTimeout> | undefined
     let connectSocket: () => Promise<void> = async () => {}
     let resolveOpened: () => void = () => {}, rejectOpened: (error: VmError) => void = () => {}, settled = false
     const opened = new Promise<void>((resolve, reject) => { resolveOpened = resolve; rejectOpened = reject })
@@ -60,6 +64,7 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
     function change(next: typeof state) { state = next; emit(state) }
     function close(message = 'Console closed. Reopen explicitly when ready.') {
         if (closed) return
+        clearTimeout(renewal)
         closed = true; state = { type: 'state', state: 'closed', message }; clearTimeout(prepareTimer); clearTimeout(flushTimer); clearTimeout(reconnectTimer)
         controller.abort(); operation.signal.removeEventListener('abort', abort); removePrivate()
         queue.length = 0; queueBytes = 0
@@ -73,6 +78,7 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
     operation.signal.addEventListener('abort', abort, { once: true })
     const reconnect = () => {
         if (closed || reconnectTimer) return
+        clearTimeout(renewal)
         change({ type: 'state', state: 'connecting', message: 'Connection lost. Reconnecting automatically…' })
         reconnectTimer = setTimeout(() => { reconnectTimer = undefined; void connectSocket().catch(() => close('Console access could not be refreshed. Reopen the console to try again.')) }, 2000)
     }
@@ -162,6 +168,8 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
                 const latest = requireCurrent(s, latestVm); requireManage(s, permission, target)
                 if (latest.deleted_at) throw new VmError('Restore this VM before opening its console.')
             }
+            const workspaceTicket = await dependencies.ticket(s, target, controller.signal)
+            if (!current()) return
             let proofTimer: ReturnType<typeof setTimeout> | undefined
             let abortProof: () => void = () => {}
             const stopped = new Promise<never>((_, reject) => { abortProof = () => reject(new VmError('Console authentication cancelled.')) })
@@ -180,7 +188,15 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
                 if (!current() || sent || socket !== activeSocket) return
                 try { requireManage(s, permission, target) } catch { close('Console permission expired. Refresh VM access before reconnecting.'); return }
                 sent = true
-                send({ type: 'auth', id: s.userId, token: s.authToken, dpop: proof.proof })
+                send({ type: 'auth', id: s.userId, token: s.authToken, dpop: proof.proof, workspaceTicket })
+            }
+            const renew = async () => {
+                const live = () => current() && activeSocket === socket && activeSocket.readyState === 1 && !reconnectTimer
+                if (!live()) return
+                try {
+                    const ticket = await dependencies.ticket(s, target, controller.signal)
+                    if (live() && send({ type: 'workspace-auth', ticket })) renewal = setTimeout(renew, 15000)
+                } catch { if (live()) close('Could not renew console access for this workspace.') }
             }
             activeSocket.onmessage = event => {
                 if (!current()) return
@@ -191,6 +207,8 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
                     const message = object(JSON.parse(event.data))
                     if (message.type === 'ready') {
                         if (message.username !== target) throw new Error()
+                        clearTimeout(renewal)
+                        renewal = setTimeout(renew, 15000)
                         accepted = true
                         change({ type: 'state', state: 'ready', message: 'Console connected' })
                         if (!settled) { settled = true; resolveOpened() }

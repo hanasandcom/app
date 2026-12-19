@@ -1,6 +1,6 @@
 import { captureRef } from 'react-native-view-shot'
 import { ChatMessageActions } from '../components/ChatMessageActions'
-import { resolveVmStart } from '../lib/chat-vm'
+import { visibleVmIds } from '../lib/chat-vm'
 import { AiInfrastructureCard } from '../components/AiInfrastructureCard'
 import { desktopFallback, needsDesktop } from '../lib/desktop-intent'
 import { LiveBrowser, updateBrowsers, type BrowserView } from '../components/LiveBrowser'
@@ -803,18 +803,10 @@ export function HomeScreen({
             }
             if (!valid()) return
             const context = conversationContext(chatRows.slice(0, userIndex), [])
-            const source = chatRows[userIndex - 1]
-            const previousLists = source?.toolActivities?.filter(tool => tool.targets?.length)
-            const resolved = resolveVmStart(user.content, previousLists?.length === 1 ? previousLists[0].targets || [] : [])
-            if (!automatic && resolved !== undefined) {
-                replace(answer)
-                setWorkspaceError('Use the VM controls to retry this action on the intended machine.')
-                return
-            }
             const reply = await runHanasandPrompt(settings, activeConversationId, user.content, context,
                 content => replace({ ...draft, content }), controller.signal,
                 tools => replace({ ...draft, toolProgressLabel: tools?.at(-1)?.name, toolActivities: publicAiToolActivities(tools) }),
-                onRefreshSession, images, answer.id, undefined, files, { recoverResponse: automatic })
+                onRefreshSession, images, answer.id, undefined, files, { recoverResponse: true })
             replace({ ...draft, content: reply.message, pending: false, durationMs: reply.durationMs, artifacts: reply.artifacts,
                 toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries }, true)
         } catch {
@@ -856,11 +848,7 @@ export function HomeScreen({
         if (!trimmed && !promptImages.length) { Alert.alert('Empty prompt', 'Type a prompt or attach an image first.'); return }
         if (promptImages.length && selectedAgent !== 'hanasand') { setWorkspaceError('Image attachments are currently supported with Hanasand GPT.'); return }
         const prior = latestMessages.at(-1)
-        const lists = prior?.toolActivities?.filter(tool => tool.targets?.length)
-        const list = lists?.length === 1 ? lists[0] : undefined
-        const position = selectedAgent === 'hanasand' && !promptImages.length
-            ? resolveVmStart(trimmed, prior?.role === 'assistant' && list ? visibleLists.current.get(prior.id + ':' + (list.id || '')) ?? list.targets ?? [] : []) : undefined
-        if (position === null) { setWorkspaceError('Choose a VM you can manage in the correct power state.'); return }
+        const visibleIds = selectedAgent === 'hanasand' && !promptImages.length ? visibleVmIds(prior, visibleLists.current) : undefined
         submittingRef.current = true
         setBusy(true)
         setWorkspaceError('')
@@ -884,7 +872,7 @@ export function HomeScreen({
         try {
             conversation = await ensureConversation(trimmed)
             if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
-            const context = position ? [] : conversationContext(conversation.messages, portalConversationRef.current === aiPortalHistoryScope(accountScope, conversation.id) ? portalItemsRef.current : [])
+            const context = conversationContext(conversation.messages, portalConversationRef.current === aiPortalHistoryScope(accountScope, conversation.id) ? portalItemsRef.current : [])
             if (selectedAgent === 'chatgpt' && canUseChatGpt) {
                 try {
                     const items = await submitChatGptPrompt(settings, conversation.id, trimmed, context, controller.signal)
@@ -924,7 +912,7 @@ export function HomeScreen({
                 ...(attachments.length ? { metadata: { files: attachments } } : {}),
                 createdAt: nextAiMessageTimestamp(aiMessagesRef.current),
             }
-            assistant = { id: randomUUID(), toolProgressLabel: position?.label, role: 'assistant', content: '', createdAt: userMessage.createdAt + 1, pending: true, modelName: 'Hanasand GPT' }
+            assistant = { id: randomUUID(), role: 'assistant', content: '', createdAt: userMessage.createdAt + 1, pending: true, modelName: 'Hanasand GPT' }
             const saveToLibrary = attachments.length && /^(?:please )?(?:add|save|upload|legg til|lagre|last opp) (?:these |the |my |disse |de )?(?:images|photos|pictures|them|bildene|bilder|dem) (?:to|in|til|i) (?:my |the )?(?:library|gallery|images|biblioteket|galleriet|bildebiblioteket)(?: mitt)?[.!]?$/i.test(trimmed)
             if (saveToLibrary) {
                 // Private CDN images already belong to the owner's library. Avoid a second public upload.
@@ -937,7 +925,7 @@ export function HomeScreen({
             if (saveToLibrary) return
             const assistantId = assistant.id
             localTurn.current = assistantId
-            const reply = await runHanasandPrompt(settings, conversation.id, trimmed, position ? [] : context, content => {
+            const reply = await runHanasandPrompt(settings, conversation.id, trimmed, context, content => {
                 if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content, pending: true } : item), false)
             }, controller.signal, toolUses => {
                 if (controller.signal.aborted) return
@@ -947,7 +935,7 @@ export function HomeScreen({
                 const current = aiMessagesRef.current.find(item => item.id === assistantId)
                 if (current?.toolProgressLabel === progress && JSON.stringify(current?.toolActivities) === JSON.stringify(activities)) return
                 void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
-            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, { resolvedPrompt: position?.prompt })
+            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, { visibleVmIds: visibleIds })
             if (needsDesktop(reply, promptImages.length)) {
                 const stillActive = () => !controller.signal.aborted && currentAccountScope.current === accountScope
                     && selectedConversationRef.current === conversation?.id && !settings.impersonationToken

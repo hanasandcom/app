@@ -15,7 +15,7 @@ import { MetricsPanel } from './MetricsPanel'
 import { CreatePanel } from './CreatePanel'
 import { useAppLanguage } from '../../lib/localization'
 import { formatVmTimestamp } from './format-time'
-import { VmResourcePills } from './ResourcePills'
+import { VmHeading } from './VmHeading'
 import { useAppTheme } from '../../theme/context'
 export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, onMetricsActiveChange, onBindMetricsLoadMore, metricsShortcut }: {
     workspace: VmWorkspace; settings: AppSettings; services: VmServices; onOpenCheckout: (url: string) => void | Promise<void>
@@ -49,11 +49,7 @@ export function DetailPanel({ workspace: w, settings, services, onOpenCheckout, 
         </GlassCard>}
         <GlassCard>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                    <View accessibilityLabel={vm.status || 'Status unavailable'} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: running ? theme.success : stopped ? theme.danger : theme.warning }} />
-                    <VmText strong>{target}</VmText>
-                    <VmResourcePills cpu={vm.limits_cpu} memory={vm.limits_memory} />
-                </View>
+                <View style={{ flex: 1 }}><VmHeading name={target} status={vm.status} color={running ? theme.success : stopped ? theme.danger : theme.warning} cpu={vm.limits_cpu} memory={vm.limits_memory} /></View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Clock size={14} color={theme.textMuted} /><VmText>{formatVmTimestamp(vm.status_checked_at, language, 'relative')}</VmText></View>
             </View>
             <VmText>{vm.organization_name || vm.organization_id || 'Personal'}</VmText>

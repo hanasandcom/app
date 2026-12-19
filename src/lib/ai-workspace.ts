@@ -460,7 +460,7 @@ export async function runHanasandPrompt(
     assistantMessageId?: string,
     userMessageId?: string,
     attachments: AiPromptAttachment[] = [],
-    options?: { recoverResponse?: boolean; resolvedPrompt?: string },
+    options?: { recoverResponse?: boolean; visibleVmIds?: string[] },
 ): Promise<AiRunDetails> {
     const authRefreshWindowMs = 30_000
     let activeSettings = settings
@@ -494,9 +494,10 @@ export async function runHanasandPrompt(
                 if (!client?.name) { finish(new Error('No live model is connected.')); return }
                 const content = images.length
                     ? [{ type: 'text', text: prompt || 'Please describe these images.' }, ...images.map(image => ({ type: 'image_url', image_url: { url: image.dataUrl } }))]
-                    : options?.resolvedPrompt || prompt
+                    : prompt
                 socket.send(JSON.stringify({
                     type: 'prompt_request', conversationId, assistantMessageId, clientName: client.name,
+                    ...(options?.visibleVmIds ? { visibleVmIds: options.visibleVmIds } : {}),
                     ...(options?.recoverResponse ? { recoverResponse: true } : {}),
                     userMessage: userMessageId ? {
                         id: userMessageId,
@@ -504,7 +505,7 @@ export async function runHanasandPrompt(
                         createdAt: new Date().toISOString(),
                         ...(attachments.length ? { files: attachments.map(({ id, name, type }) => ({ id, name, type })) } : {}),
                     } : undefined,
-                    messages: [...(options?.resolvedPrompt ? [] : context).map(({ role, content }) => ({ role, content })), { role: 'user', content }],
+                    messages: [...context.map(({ role, content }) => ({ role, content })), { role: 'user', content }],
                     maxTokens: 4096, temperature: 0.35,
                 }))
                 sent = true

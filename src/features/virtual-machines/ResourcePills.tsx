@@ -40,7 +40,7 @@ export function VmResourcePills({ cpu, memory }: { cpu: string | null | undefine
         return `${amount}GB`
     })()
     const pill = (color: string) => ({ flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8, backgroundColor: `${color}20`, borderWidth: 1, borderColor: `${color}55` })
-    return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+    return <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
         <View accessibilityLabel={`${cpu || 'Unknown'} CPU`} style={pill(cpuColor)}><Cpu size={12} color={cpuColor} /><Text style={{ color: cpuColor, fontSize: 11 }}>{cpu || '?'} CPU</Text></View>
         <View accessibilityLabel={`${memory || 'Unknown'} memory`} style={pill(memoryColor)}><MemoryStick size={12} color={memoryColor} /><Text style={{ color: memoryColor, fontSize: 11 }}>{memoryLabel}</Text></View>
     </View>

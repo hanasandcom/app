@@ -44,6 +44,7 @@ function fixture(options: { status?: string; manage?: boolean; overrides?: Param
         dependencies: {
             loadVm: async () => machine(options.status), loadPublicServices: async () => permission(options.manage),
             power: async (_s, _vm, _p, action) => { starts.push(action); return { status: 200, payload: { accepted: true } } },
+            ticket: async () => 'workspace.ticket',
             proof: async (token, method, url) => { proofs.push([token, method, url]); return { proof: 'synthetic-proof' } },
             socket: (url, headers) => { urls.push(url); socketHeaders.push(headers); return socket },
             ...options.overrides?.dependencies,
@@ -147,7 +148,7 @@ test('console signs the HTTPS API target, uses WSS with the website Origin and s
     expect(f.socketHeaders).toEqual([{ origin: 'https://hanasand.com' }]); expect(f.channel.id).not.toContain(settings.authToken)
     expect(f.channel.input('early')).toBe(false)
     f.socket.open(); f.socket.onopen?.(); expect(f.socket.sent.length).toBe(1)
-    expect(JSON.parse(f.socket.sent[0])).toEqual({ type: 'auth', id: settings.userId, token: settings.authToken, dpop: 'synthetic-proof' })
+    expect(JSON.parse(f.socket.sent[0])).toEqual({ type: 'auth', id: settings.userId, token: settings.authToken, dpop: 'synthetic-proof', workspaceTicket: 'workspace.ticket' })
     f.socket.message({ type: 'ready', username: 'synthetic-vm' }); await f.channel.opened
     const latest: unknown[] = []; const unsubscribe = f.channel.subscribe(event => latest.push(event)); expect(latest[0]).toMatchObject({ type: 'state', state: 'ready' }); unsubscribe()
     expect(f.channel.input('\u0003')).toBe(true); expect(JSON.parse(f.socket.sent.at(-1)!)).toEqual({ type: 'input', data: '\u0003' })
@@ -188,8 +189,10 @@ test('auth rejection/malformed or foreign-ready frames close once, clear private
     }
 })
 test('a transient socket close reconnects automatically with a fresh proof and no shell-input replay', async () => {
+    let tickets = 0
     const sockets: Socket[] = [], proofRequests: string[] = []
     const f = fixture({ overrides: { dependencies: {
+        ticket: async () => 'ticket-' + ++tickets,
         socket: () => { const socket = new Socket(); sockets.push(socket); return socket },
         proof: async (_token, _method, url) => { proofRequests.push(url); return { proof: `proof-${proofRequests.length}` } },
     } } })
@@ -201,6 +204,7 @@ test('a transient socket close reconnects automatically with a fresh proof and n
     await new Promise(resolve => setTimeout(resolve, 2050))
     expect(sockets.length).toBe(2); expect(proofRequests.length).toBe(2)
     sockets[1].open(); expect(JSON.parse(sockets[1].sent[0]).dpop).toBe('proof-2')
+    expect(JSON.parse(sockets[1].sent[0]).workspaceTicket).toBe('ticket-2')
     expect(JSON.stringify(sockets[1].sent)).not.toContain('before-disconnect')
     sockets[1].message({ type: 'ready', username: 'synthetic-vm' })
     expect(f.channel.input('after-reconnect')).toBe(true); f.channel.close()
@@ -281,4 +285,20 @@ test('closed state is synchronously current even for a subscriber installed from
     const f = fixture({ overrides: { onClear: () => { session.current?.subscribe(event => { if (event.type === 'state') states.push(event.state) }) } } })
     session.current = f.channel; await tick(); f.channel.close()
     expect(states).toEqual(['closed'])
+})
+
+test('console tickets bind the website workspace cookie to the active account and omit it for personal VMs', async () => {
+    const { consoleTicket } = await import('./consoleTicket')
+    for (const selectedOrganizationId of ['personal', 'org-one']) {
+        const value = await consoleTicket({ ...settings, selectedOrganizationId }, 'synthetic-vm', new AbortController().signal, async (_, url, init) => {
+            expect(String(url)).toBe('https://hanasand.com/api/vm-console-ticket/synthetic-vm')
+            const cookies = new Headers(init?.headers).get('cookie') || ''
+            expect(cookies).toContain('id=synthetic-user')
+            const encoded = cookies.split('hanasand_workspace=')[1]
+            if (selectedOrganizationId === 'personal') expect(encoded).toBeUndefined()
+            else expect(JSON.parse(decodeURIComponent(encoded))).toMatchObject({ userId: settings.userId, organizationId: selectedOrganizationId })
+            return Response.json({ ticket: 'workspace.ticket' })
+        })
+        expect(value).toBe('workspace.ticket')
+    }
 })
