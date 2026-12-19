@@ -91,10 +91,10 @@ function Letter({ clock, color, silhouette, char, index, count, dust, reduced }:
     </View>
 }
 
-export function ChatOnboardingTip({ label, onPress }: { label: string; onPress: () => void }) {
+export function ChatOnboardingTip({ label, onPress, history }: { label: string; onPress: () => void; history: boolean }) {
     const theme = useAppTheme()
     const size = 46
-    const arrowRight = 19 + 38 + spacing.xs - 5 * size / 24
+    const arrowRight = 19 + (history ? 38 + spacing.xs : 0) - 5 * size / 24
     const arrowTop = -4 * size / 24
     const clock = useSharedValue(0)
     const reduced = useReducedMotion()
@@ -121,7 +121,7 @@ export function ChatOnboardingTip({ label, onPress }: { label: string; onPress: 
     const letters = Array.from(label)
     const scale = Math.min(1, 81 / (width || 1))
     return <Pressable accessibilityRole='button' accessibilityLabel={label + '. Tap to dismiss'} onPress={onPress}
-        style={{ position: 'absolute', zIndex: 50, top: 43, right: 0, width: 186, height: 116 }}>
+        style={{ position: 'absolute', zIndex: 1, top: 43, right: 0, width: 186, height: 116 }}>
         <Animated.View pointerEvents='none' accessibilityElementsHidden style={[StyleSheet.absoluteFill, fade]}>
             <View style={{ position: 'absolute', right: arrowRight, top: arrowTop, width: size, height: size }}>
                 {/* Expand the viewport, keeping the original stroke coordinates and anchor. */}
@@ -136,7 +136,7 @@ export function ChatOnboardingTip({ label, onPress }: { label: string; onPress: 
                 {dust && trace.map(({ x, y, distance }, i) => i % 3 === 0 && <Grain key={i} clock={clock} color={theme.text}
                     seed={i + 200} x={x * size / 24} y={y * size / 24} start={hold + wipe + erase * distance / length} />)}
             </View>
-            <View style={{ position: 'absolute', left: 5, top: 21, flexDirection: 'row', transformOrigin: 'left center', transform: [{ scale }] }}
+            <View style={{ position: 'absolute', left: history ? 5 : 5 + 38 + spacing.xs + 81 - Math.min(width, 81), top: 21, flexDirection: 'row', transformOrigin: 'left center', transform: [{ scale }] }}
                 onLayout={event => setWidth(event.nativeEvent.layout.width)}>
                 {/* Paint all shadows first so adjacent characters never obscure one another. */}
                 {[true, false].map(silhouette => <View key={String(silhouette)} style={[{ flexDirection: 'row' },
