@@ -302,3 +302,26 @@ test('console tickets bind the website workspace cookie to the active account an
         expect(value).toBe('workspace.ticket')
     }
 })
+
+test('an open console renews its single-use ticket and stops refreshing after close', async () => {
+    let calls = 0
+    const f = fixture({ overrides: { dependencies: { ticket: async () => 'fresh.' + ++calls } } })
+    try {
+        await tick()
+        f.socket.open()
+        f.socket.message({ type: 'ready', username: 'synthetic-vm' })
+        await f.channel.opened
+        await new Promise(resolve => setTimeout(resolve, 15500))
+        expect(JSON.parse(f.socket.sent.at(-1)!)).toEqual({ type: 'workspace-auth', ticket: 'fresh.2' })
+        f.channel.close()
+        await new Promise(resolve => setTimeout(resolve, 15500))
+        expect(calls).toBe(2)
+    } finally { f.channel.close() }
+}, 40000)
+
+test('a failed workspace check never sends credentials to a console', async () => {
+    const f = fixture({ overrides: { dependencies: { ticket: async () => { throw new Error('denied') } } } })
+    await expect(f.channel.opened).rejects.toThrow()
+    expect(f.urls).toHaveLength(0)
+    expect(f.socket.sent).toHaveLength(0)
+})
