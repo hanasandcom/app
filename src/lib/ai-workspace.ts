@@ -309,7 +309,7 @@ export function sanitizeAiArtifacts(value: unknown): AiStructuredArtifact[] {
                     ...(typeof entry.hasAttachment === 'boolean' ? { hasAttachment: entry.hasAttachment } : {}),
                 }]
             }) : []
-            safe.push({ type: 'mail_search_results', data: { query: safeArtifactText(data.query, 300), results } })
+            safe.push({ type: 'mail_search_results', data: { query: safeArtifactText(data.query, 300), results, ...(data.searchTruncated === true ? { searchTruncated: true } : {}) } })
         } else if (kind === 'mail_message') {
             const messageId = safeArtifactText(data.messageId, 200)
             const mailboxUser = safeArtifactText(data.mailboxUser, 320)

@@ -1,3 +1,4 @@
+import { desktopControlPromptFromText } from '../lib/desktop-intent'
 import { LiveBrowser, updateBrowsers, type BrowserView } from '../components/LiveBrowser'
 import { shortcutDefault, shortcutRoutes } from '../lib/shortcut-routes'
 import type { SiteNavigationItem } from '../data/site-navigation'
@@ -726,43 +727,6 @@ export function HomeScreen({
         }
     }
 
-    function desktopControlPromptFromText(value: string) {
-        const trimmed = value.trim()
-        const lower = trimmed.toLowerCase()
-        if (lower.startsWith('codex:')) return trimmed.slice('codex:'.length).trim()
-        if (lower.startsWith('codex ')) return trimmed.slice('codex '.length).trim()
-        if (lower.startsWith('mac codex:')) return trimmed.slice('mac codex:'.length).trim()
-        if (lower.includes(' on my pc') || lower.includes(' on this mac') || lower.includes(' on the mac')) return trimmed
-        const actionPrefixes = [
-            'open',
-            'launch',
-            'start',
-            'visit',
-            'go to',
-            'search',
-            'click',
-            'type',
-            'press',
-            'move',
-            'scroll',
-            'close',
-            'switch',
-            'focus',
-            'use',
-            'show',
-        ]
-        const looksLikeDesktopAction = actionPrefixes.some(prefix => lower === prefix || lower.startsWith(`${prefix} `))
-        if (looksLikeDesktopAction) {
-            return [
-                'Use this Mac like a desktop assistant.',
-                'Infer the application, website, shell command, or UI action needed from the user request.',
-                'Do not rely on hard-coded aliases; choose and execute the needed steps from context.',
-                `User request: ${trimmed}`,
-            ].join('\n')
-        }
-        return ''
-    }
-
     async function runDesktopCodexPrompt(value: string) {
         const desktopPrompt = value.trim()
         if (!desktopPrompt) return
@@ -995,6 +959,14 @@ export function HomeScreen({
                 void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
             }, onRefreshSession, promptImages, assistantId, userMessageId, attachments)
             if (!controller.signal.aborted) await saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolProgressLabel: undefined, toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries, artifacts: reply.artifacts } : item))
+            if (controller.signal.aborted || !visibleRef.current || selectedConversationRef.current !== conversation.id) return
+            const searches = reply.artifacts?.filter(item => item.type === 'mail_search_results')
+            const search = searches?.length === 1 ? searches[0].data : undefined
+            if (search && search.results.length === 1 && !search.searchTruncated && /^(?:show|open|find|pull up|vis|åpne|finn)\s/i.test(trimmed)) {
+                const match = search.results[0]
+                onOpenMailMessage?.(match.mailboxUser, match.mailboxId, match.messageId)
+                return
+            }
             const destination = reply.artifacts?.find(item => item.type === 'app_navigation')
             if (destination && visibleRef.current && !controller.signal.aborted && selectedConversationRef.current === conversation.id) onDestination(destination.data.destination)
         } catch (cause) {

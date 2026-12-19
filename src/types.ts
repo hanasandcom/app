@@ -162,7 +162,7 @@ export type AiMailSearchResult = {
 export type AiStructuredArtifact =
     | { type: 'app_navigation'; data: { destination: string; label: string } }
     | { type: 'host_power_preview'; data: { host: { id: string; displayName: string }; action: 'poweroff' | 'reboot'; runningVmCount: number; unverifiedVmCount: number; checkedAt: string } }
-    | { type: 'mail_search_results'; data: { query: string; results: AiMailSearchResult[] } }
+    | { type: 'mail_search_results'; data: { query: string; searchTruncated?: boolean; results: AiMailSearchResult[] } }
     | { type: 'mail_message'; data: { messageId: string; mailboxUser: string; mailboxId?: string; subject: string; from: AiMailAddress[]; to: AiMailAddress[]; receivedAt?: string; text: string; attachments: Array<{ blobId?: string; name: string; type: string; size: number }> } }
 
 export type AiToolUseSummary = {
