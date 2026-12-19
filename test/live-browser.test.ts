@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'bun:test'
 
+mock.module('react-native-svg', () => ({ default: null, Circle: null, Defs: null, LinearGradient: null, Path: null, RadialGradient: null, Stop: null }))
 mock.module('react-native', () => ({ Image: null, KeyboardAvoidingView: null, Modal: null, Pressable: null, TextInput: null, View: null }))
 mock.module('react-native-safe-area-context', () => ({ SafeAreaView: null }))
 mock.module('lucide-react-native', () => ({ ArrowDown: null, ArrowUp: null, CornerDownLeft: null, Globe: null, X: null }))

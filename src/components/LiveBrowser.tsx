@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Image, KeyboardAvoidingView, Modal, Pressable, TextInput, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { ArrowDown, ArrowUp, CornerDownLeft, Globe, X } from 'lucide-react-native'
+import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg'
 import { Text } from './LocalizedText'
 import type { ThemePalette } from '../theme/tokens'
 
@@ -42,11 +43,11 @@ export function LiveBrowser({ row, theme, send, norwegian }: {
     const { browser, conversationId, assistantMessageId, toolId } = row
     const { frame, cursor } = browser
     const input = (value: object) => send({ type: 'browser_input', conversationId, assistantMessageId, toolId, browserId: browser.id, input: value })
-    const viewport = <View pointerEvents='none' style={{ width: '100%', aspectRatio: frame.width / frame.height, borderRadius: 10, overflow: 'hidden' }}>
+    const viewport = (expanded: boolean) => <View pointerEvents='none' style={{ width: '100%', aspectRatio: frame.width / frame.height, borderRadius: 10, overflow: 'hidden' }}>
         <Image style={{ width: '100%', height: '100%' }} source={{ uri: 'data:image/jpeg;base64,' + frame.image }} fadeDuration={0} />
-        {cursor && <View style={{ position: 'absolute', left: `${100 * cursor.x / frame.width}%`, top: `${100 * cursor.y / frame.height}%`,
-            margin: cursor.clicked ? -10 : -5, width: cursor.clicked ? 20 : 10, height: cursor.clicked ? 20 : 10,
-            backgroundColor: cursor.source === 'ai' ? '#5865ef' : '#17996d', borderRadius: 15, borderColor: 'white', borderWidth: 2 }} />}
+        {cursor && Number.isFinite(cursor.x) && Number.isFinite(cursor.y) && <View style={{
+            position: 'absolute', left: `${100 * cursor.x / frame.width}%`, top: `${100 * cursor.y / frame.height}%`,
+        }}><SharedPointer expanded={expanded} clicked={cursor.clicked} /></View>}
     </View>
     const heading = <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
         {browser.favicon && /^data:image\/(png|jpeg|webp);base64,/.test(browser.favicon)
@@ -60,7 +61,7 @@ export function LiveBrowser({ row, theme, send, norwegian }: {
     const displayWidth = Math.min(width, height * frame.width / frame.height)
     return <>
         <Pressable accessibilityRole='button' onPress={() => setOpen(true)} style={{ width: '100%', maxWidth: 324, padding: 11, gap: 10, backgroundColor: theme.surface, borderRadius: 18 }}>
-            {heading}{viewport}
+            {heading}{viewport(false)}
         </Pressable>
         <Modal visible={open} animationType='slide' onRequestClose={() => setOpen(false)}>
             <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
@@ -78,7 +79,7 @@ export function LiveBrowser({ row, theme, send, norwegian }: {
                             last.current = Date.now()
                             input({ type: 'move', x: nativeEvent.locationX * frame.width / displayWidth, y: nativeEvent.locationY * frame.width / displayWidth })
                         }} onPress={({ nativeEvent }) => input({ type: 'click', x: nativeEvent.locationX * frame.width / displayWidth, y: nativeEvent.locationY * frame.width / displayWidth })}>
-                            {viewport}
+                            {viewport(true)}
                         </Pressable>}
                     </View>
                     <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center' }}>
@@ -94,4 +95,26 @@ export function LiveBrowser({ row, theme, send, norwegian }: {
             </SafeAreaView>
         </Modal>
     </>
+}
+
+const pointer = 'M2 3 Q1 0.7 3.5 1.6 L21 9.2 Q23.6 10.4 20.8 11.7 L13 14.6 L9.7 23 Q8.6 25.5 7.6 22.8 Z'
+
+function SharedPointer({ expanded, clicked }: { expanded: boolean; clicked: boolean }) {
+    const scale = expanded ? 1 : 20 / 24
+    return <Svg width={96} height={96} viewBox='0 0 96 96' style={{ position: 'absolute', left: -40, top: -40 }}>
+        <Defs>
+            <LinearGradient id='graphite' x1='0%' y1='0%' x2='70%' y2='100%'>
+                <Stop offset='0' stopColor='#494947' /><Stop offset='1' stopColor='#171719' />
+            </LinearGradient>
+            <RadialGradient id='halo' cx='50%' cy='50%' rx='50%' ry='50%'>
+                <Stop offset='0' stopColor='#fffaf0' stopOpacity={0.46} />
+                <Stop offset='0.45' stopColor='#fff4ce' stopOpacity={0.16} />
+                <Stop offset='1' stopColor='#fff4ce' stopOpacity={0} />
+            </RadialGradient>
+        </Defs>
+        <Circle cx={48} cy={49} r={36} fill='url(#halo)' />
+        {clicked && <Circle cx={40} cy={40} r={12} fill='none' stroke='#fffaf0' strokeWidth={1.5} opacity={0.85} />}
+        <Path d={pointer} transform={`translate(${40 - 2 * scale} ${42 - 2 * scale}) scale(${scale})`} stroke='black' strokeWidth={3} opacity={0.16} />
+        <Path d={pointer} transform={`translate(${40 - 2 * scale} ${40 - 2 * scale}) scale(${scale})`} fill='url(#graphite)' stroke='#fffaf0' strokeWidth={1.4} />
+    </Svg>
 }
