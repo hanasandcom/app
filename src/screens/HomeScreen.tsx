@@ -198,6 +198,7 @@ function ThinkingIndicator({ color, isLight, label: labelOverride }: { color: st
 }
 
 import { observeAiWorkspace } from '../lib/ai-workspace'
+import { ConversationUpdates } from '../lib/conversation-updates'
 import { mergeObserverTurn } from '../lib/ai-observer'
 import { previewRows, uploadInOrder, updateImageBatches, type ImageBatch, type ImageNotice } from '../lib/ai-image-slots'
 
@@ -334,6 +335,7 @@ export function HomeScreen({
         .sort((left, right) => Number(Boolean(right.workspaceMeta?.sidebarPinnedAt)) - Number(Boolean(left.workspaceMeta?.sidebarPinnedAt)) || Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
     const [browsers, setBrowsers] = useState<BrowserView[]>([])
     const [imageBatches, setImageBatches] = useState<ImageBatch[]>([])
+    const conversationUpdates = useMemo(() => new ConversationUpdates(), [accountScope])
     const observer = useRef<ReturnType<typeof observeAiWorkspace> | null>(null)
     const localTurn = useRef('')
     const chatRows = activeConversation?.messages || []
@@ -428,7 +430,7 @@ export function HomeScreen({
             try {
                 const remote = await fetchAiWorkspaceWithRetry(settings, controller.signal)
                 if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
-                const byId = new Map(remote.map(chat => [chat.id, chat]))
+                const byId = new Map(remote.map(chat => [chat.id, conversationUpdates.reconcile(chat)]))
                 const local = conversationsRef.current.map(chat => {
                     const server = byId.get(chat.id)
                     if (!server) return chat
@@ -442,10 +444,12 @@ export function HomeScreen({
                         rows.set(row.id, row)
                         changed = true
                     }
-                    if (!changed) return chat
+                    const header = { ...chat, title: server.title, archivedAt: server.archivedAt, updatedAt: server.updatedAt,
+                        workspaceMeta: { ...chat.workspaceMeta, sidebarPinnedAt: server.workspaceMeta?.sidebarPinnedAt ?? null } }
+                    if (!changed) return header
                     const messages = [...rows.values()].sort((a, b) => a.createdAt - b.createdAt)
                     if (selectedConversationRef.current === chat.id) aiMessagesRef.current = messages
-                    return { ...chat, messages, updatedAt: server.updatedAt }
+                    return { ...header, messages }
                 })
                 for (const id of byId.keys()) persistedConversationIds.current.add(id)
                 updateConversations([...local, ...byId.values()])
@@ -454,6 +458,12 @@ export function HomeScreen({
         }
         const stream = observeAiWorkspace(settings, event => {
             if (currentAccountScope.current !== accountScope || typeof event.conversationId !== 'string') return
+            if (event.type === 'conversation_updated') {
+                const current = conversationsRef.current
+                const next = conversationUpdates.receive(current, event)
+                if (next !== current) updateConversations(next)
+                return
+            }
             if (event.type === 'prompt_browser' || event.type === 'prompt_complete' || event.type === 'prompt_error') {
                 setBrowsers(rows => updateBrowsers(rows, event))
                 if (event.type === 'prompt_browser') return
@@ -525,6 +535,7 @@ export function HomeScreen({
         void fetchAiWorkspaceWithRetry(settings, controller.signal).then(async values => {
             const savedId = await AsyncStorage.getItem(preferenceKey).catch(() => '')
             if (controller.signal.aborted) return
+            values = values.map(chat => conversationUpdates.reconcile(chat))
             persistedConversationIds.current = new Set(values.map(item => item.id))
             for (const pending of pendingMessageSync.current.values()) {
                 const conversation = values.find(item => item.id === pending.conversationId)
@@ -694,7 +705,7 @@ export function HomeScreen({
             await patchAiConversation(settings, current, patch)
             return true
         } catch (cause) {
-            updateConversations(conversationsRef.current.map(item => item.id === id ? current : item))
+            updateConversations(conversationsRef.current.map(item => item === updated ? current : item))
             setWorkspaceError(cause instanceof Error ? cause.message : 'Could not update this conversation.')
             return false
         }
