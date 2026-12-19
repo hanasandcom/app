@@ -3,7 +3,7 @@ import type { AppSettings } from '../types'
 import type { SupportTicket } from './profile-api'
 let calls: Array<{ url: string; init: RequestInit }> = []
 let respond = () => Response.json({ tickets: [] })
-mock.module('react-native', () => ({ Platform: { OS: 'ios' }, Alert: {}, Text: 'Text', TextInput: 'TextInput', View: 'View' }))
+mock.module('react-native', () => ({ Platform: { OS: 'ios' }, Alert: {}, Image: 'Image', Text: 'Text', TextInput: 'TextInput', View: 'View' }))
 mock.module('react-native-passkeys', () => ({ create: async () => null, isSupported: () => false }))
 mock.module('./api', () => ({
     identityApiUrl: () => { throw new Error('Support must not use Identity routes.') },

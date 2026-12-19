@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, AppState, View, type ScrollView } from 'react-native'
+import { Image, Alert, AppState, View, type ScrollView } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import { randomUUID } from 'expo-crypto'
@@ -212,7 +212,7 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
                 <PillButton label={ticket.status === 'closed' ? 'Reopen' : 'Resolve conversation'} disabled={!writable} onPress={status} />
                 {messages.map(item => <View key={item.id} style={{ gap: 5, paddingVertical: 8, borderTopWidth: 1, borderColor: theme.surfaceBorderSoft }}>
                     <Text style={{ color: theme.text, fontWeight: '700' }}>{item.sender_name}</Text>
-                    <Text selectable style={{ color: theme.text, lineHeight: 22 }}>{item.body}</Text>
+                    <Text selectable style={{ color: theme.text, lineHeight: 22 }}>{item.body}</Text>{!!item.screenshot_jpeg && <Image resizeMode='contain' source={{ uri: 'data:image/jpeg;base64,' + item.screenshot_jpeg }} style={{ width: '100%', height: 360 }} />}
                     <Text style={meta}>{date(item.created_at)}</Text>
                 </View>)}
                 {!messages.length && !loading && <Text style={meta}>No messages returned.</Text>}

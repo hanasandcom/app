@@ -105,7 +105,7 @@ export async function loadDeskMessages(settings: AppSettings, id: string, signal
     return data.messages.map(value => {
         const row = record(value)
         if (typeof row.id !== 'string' || typeof row.body !== 'string' || typeof row.created_at !== 'string') throw new SupportDeskError('Support returned an invalid message.')
-        return { id: row.id, body: row.body, created_at: row.created_at,
+        return { id: row.id, body: row.body, ...(typeof row.screenshot_jpeg === 'string' ? { screenshot_jpeg: row.screenshot_jpeg } : {}), created_at: row.created_at,
             sender_id: typeof row.sender_id === 'string' ? row.sender_id : null,
             sender_name: typeof row.sender_name === 'string' ? row.sender_name : 'Unknown sender' } as SupportMessage
     })

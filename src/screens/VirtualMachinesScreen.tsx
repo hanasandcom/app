@@ -1,3 +1,4 @@
+import { useVmDisplayNames } from '../features/virtual-machines/displayNames'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { Activity, ArrowLeft, CheckCircle2, Circle, MoreHorizontal, Pause, Play, Plus, RotateCw, Search, Terminal, Trash2, RotateCcw, UserRound, X } from 'lucide-react-native'
@@ -44,6 +45,7 @@ export function VirtualMachinesScreen(props: VirtualMachinesScreenProps) { retur
 function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: VirtualMachinesScreenProps) {
     const theme = useAppTheme()
     const services = useMemo(() => injected || vmServices, [injected])
+    const names = useVmDisplayNames(settings)
     const w = useVmWorkspace(settings, services)
     const scrollViewRef = useRef<ScrollView>(null)
     const workspaceRef = useRef(w); workspaceRef.current = w
@@ -424,7 +426,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                                         } else { w.select(g, vm.name); setMode('details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }
                                     }} style={({ pressed }) => ({ flex: 1, gap: 3, opacity: !w.visible || w.ops.writing || !w.snapshot.reads.inventory ? 0.55 : pressed ? 0.76 : 1 })}>
                                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><View accessibilityLabel={vm.status || 'Status unavailable'} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusColor }} /><VmText strong>{vm.name}</VmText></View>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><View accessibilityLabel={vm.status || 'Status unavailable'} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusColor }} /><VmText strong>{names.label(vm.name)}</VmText></View>
                                             <VmResourcePills cpu={vm.limits_cpu} memory={vm.limits_memory} />
                                         </View>
                                         {scheduledForDeletion && <VmText>{deletionCountdown(vm.delete_after, deletionClock)}</VmText>}

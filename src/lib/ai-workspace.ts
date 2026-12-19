@@ -232,7 +232,7 @@ export function portalMessages(items: PromptPortalItem[]): WorkspaceMessage[] {
 // skew and reconciliation before releasing an orphaned assistant placeholder.
 export const turnExpiryMs = 13 * 60_000
 export function expiredTurn(message: WorkspaceMessage, now: number) {
-    return message.role === 'assistant' && message.pending && !message.metadata?.promptPortalId && now - message.createdAt >= turnExpiryMs
+    return message.role === 'assistant' && message.pending && !message.metadata?.promptPortalId && now - Number(message.metadata?.retryStartedAt || message.createdAt) >= turnExpiryMs
 }
 export function workspaceMessages(messages: WorkspaceMessage[], portal: PromptPortalItem[], now = Date.now()): WorkspaceMessage[] {
     return [...messages, ...portalMessages(portal)]
@@ -460,6 +460,7 @@ export async function runHanasandPrompt(
     assistantMessageId?: string,
     userMessageId?: string,
     attachments: AiPromptAttachment[] = [],
+    options?: { recoverResponse?: boolean; resolvedPrompt?: string },
 ): Promise<AiRunDetails> {
     const authRefreshWindowMs = 30_000
     let activeSettings = settings
@@ -493,16 +494,17 @@ export async function runHanasandPrompt(
                 if (!client?.name) { finish(new Error('No live model is connected.')); return }
                 const content = images.length
                     ? [{ type: 'text', text: prompt || 'Please describe these images.' }, ...images.map(image => ({ type: 'image_url', image_url: { url: image.dataUrl } }))]
-                    : prompt
+                    : options?.resolvedPrompt || prompt
                 socket.send(JSON.stringify({
                     type: 'prompt_request', conversationId, assistantMessageId, clientName: client.name,
+                    ...(options?.recoverResponse ? { recoverResponse: true } : {}),
                     userMessage: userMessageId ? {
                         id: userMessageId,
                         content: prompt,
                         createdAt: new Date().toISOString(),
                         ...(attachments.length ? { files: attachments.map(({ id, name, type }) => ({ id, name, type })) } : {}),
                     } : undefined,
-                    messages: [...context.map(({ role, content }) => ({ role, content })), { role: 'user', content }],
+                    messages: [...(options?.resolvedPrompt ? [] : context).map(({ role, content }) => ({ role, content })), { role: 'user', content }],
                     maxTokens: 4096, temperature: 0.35,
                 }))
                 sent = true
@@ -524,7 +526,7 @@ export async function runHanasandPrompt(
                 try {
                     const body = JSON.parse(String(event.data))
                     if (body.type === 'auth_error') { finish(Object.assign(new Error(String(body.error || 'Sign in to use Hanasand AI.')), { authRecovery: true })); return }
-                    if (body.type === 'auth_ok') { clearTimeout(timeout); authenticated = true; submitWhenReady(); return }
+                    if (body.type === 'auth_ok') { authenticated = true; submitWhenReady(); return }
                     if (body.type === 'snapshot' && !sent) {
                         snapshotClients = Array.isArray(body.clients) ? body.clients : []
                         submitWhenReady()

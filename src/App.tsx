@@ -336,11 +336,6 @@ export default function App() {
         if (!sessionTransition.current(sessionIntentVersion, settings, currentSettings.current)) return
         navigation.navigate('VirtualMachines')
     }
-    function askAssistant(prompt: string) {
-        if (!sessionTransition.current(sessionIntentVersion, settings, currentSettings.current)) return
-        setQuickPrompt(prompt)
-        if (!genericPressOpen) navigation.navigate('Home')
-    }
     async function openVmCheckout(url: string) {
         if (!sessionTransition.current(sessionIntentVersion, settings, currentSettings.current)
             || settings?.selectedOrganizationId !== currentSettings.current?.selectedOrganizationId) throw new Error('The account or workspace changed before checkout opened.')
@@ -826,12 +821,12 @@ export default function App() {
                                     opacity: genericPressMounted ? genericPressDim : 1,
                                     transform: [{ scale: genericPressMounted ? genericPressScale : 1 }],
                                 }]}>
-                                <HomeScreen settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
+                                <HomeScreen genericPressGesture={genericPressGesture} settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
                                     visible={genericPressOpen || activeRouteName === 'Home'} shortcut={genericPressMounted}
                                     routeItems={siteNavigation(settings.userId, navigationAccess)} onOpenRoute={item => { minimizeChat(); openPage(item) }}
                                     onClose={dismissGenericPress} onNavigate={navigateFromChat} onDestination={openAssistantDestination}
                                     onRefreshSession={refreshImagesSession} quickPrompt={quickPrompt} onQuickPromptConsumed={() => setQuickPrompt('')}
-                                    onOpenVirtualMachines={() => { minimizeChat(); openVms() }} onAskAssistant={askAssistant}
+                                    onOpenVirtualMachines={() => { minimizeChat(); openVms() }}
                                     onOpenMailMessage={(mailboxUser, mailboxId, messageId) => {
                                         minimizeChat()
                                         navigation.navigate('Mail', { mailboxUser, mailboxId, messageId })

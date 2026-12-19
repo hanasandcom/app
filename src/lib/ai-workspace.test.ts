@@ -334,3 +334,9 @@ it('releases an orphaned placeholder after broker expiry but never expires queue
     expect(api.workspaceMessages([row], [], api.turnExpiryMs + 1)[0]).toMatchObject({ pending: false, interrupted: true })
     expect(api.workspaceMessages([{ ...row, metadata: { promptPortalId: 'queued' } }], [], api.turnExpiryMs + 1)[0].pending).toBeTrue()
 })
+
+it('keeps the original follow-up in history but dispatches only the resolved target', async () => {
+    await api.runHanasandPrompt(settings, 'stable-conversation', 'start den øverste', [{ role: 'assistant', content: 'history'.repeat(10000) }],
+        () => {}, new AbortController().signal, undefined, undefined, [], 'reply', 'question', [], { resolvedPrompt: 'Start den VM example' })
+    expect(FakeSocket.sent[0]).toMatchObject({ messages: [{ role: 'user', content: 'Start den VM example' }], userMessage: { content: 'start den øverste' } })
+})

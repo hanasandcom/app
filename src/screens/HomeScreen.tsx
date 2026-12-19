@@ -1,3 +1,7 @@
+import { captureRef } from 'react-native-view-shot'
+import { ChatMessageActions } from '../components/ChatMessageActions'
+import { resolveVmStart } from '../lib/chat-vm'
+import { AiInfrastructureCard } from '../components/AiInfrastructureCard'
 import { desktopFallback, needsDesktop } from '../lib/desktop-intent'
 import { LiveBrowser, updateBrowsers, type BrowserView } from '../components/LiveBrowser'
 import { shortcutDefault, shortcutRoutes } from '../lib/shortcut-routes'
@@ -16,7 +20,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-worklets'
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Mask, Path, Rect, Stop, Text as SvgText } from 'react-native-svg'
 import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, ImagePlus, Mail, Paperclip, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
-import type { AiChatMessage, AiRunDetails, AiStructuredArtifact, AiToolTargetSummary, AppSettings } from '../types'
+import type { AiChatMessage, AiRunDetails, AiStructuredArtifact, AppSettings } from '../types'
 import { fetchDesktopAgentStatus, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
 import { loadGalleryAlbumImage } from '../lib/gallery-albums'
 import { uploadPrivateChatAttachment } from '../lib/workspace-data'
@@ -42,43 +46,6 @@ function formatDuration(durationMs?: number) {
     if (!durationMs) return ''
     if (durationMs < 1000) return `${Math.round(durationMs)} ms`
     return `${(durationMs / 1000).toFixed(1)} s`
-}
-
-function AiInfrastructureCard({ targets, theme, language, onOpen, onRunAction }: { targets: AiToolTargetSummary[]; theme: ThemePalette; language: AppSettings['language']; onOpen?: () => void; onRunAction?: (prompt: string) => void }) {
-    const [query, setQuery] = useState('')
-    const [actionsFor, setActionsFor] = useState<string | null>(null)
-    const filtered = targets.filter(target => target.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
-    return <View style={{ marginTop: 8, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.background }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 7 }}>
-            <Text style={{ flex: 1, color: theme.text, fontSize: 12, fontWeight: '700' }}>{targets[0]?.type === 'host' ? 'Hosts' : 'Virtual machines'} · {targets.length}</Text>
-            <Pressable accessibilityRole='button' accessibilityLabel='Open infrastructure' onPress={onOpen} style={{ paddingHorizontal: 9, paddingVertical: 5, borderRadius: 12, backgroundColor: theme.surface }}><Text style={{ color: theme.text, fontSize: 11, fontWeight: '600' }}>{historyText('Open Infra', language)}</Text></Pressable>
-        </View>
-        <TextInput accessibilityLabel='Search infrastructure results' value={query} onChangeText={setQuery} placeholder='Search' placeholderTextColor={theme.textSoft} style={{ height: 34, paddingHorizontal: 10, borderRadius: 10, color: theme.text, backgroundColor: theme.surface, marginBottom: 7 }} />
-        <ScrollView nestedScrollEnabled keyboardShouldPersistTaps='handled' style={{ maxHeight: 240 }}>
-            {filtered.map(target => {
-                let detail: Record<string, unknown> = {}
-                try { detail = target.detail ? JSON.parse(target.detail) as Record<string, unknown> : {} } catch { /* Use the safe summary fields when no structured detail exists. */ }
-                const resources = [detail.cpu ? `${detail.cpu} CPU` : '', detail.memory ? String(detail.memory) : ''].filter(Boolean).join(' · ')
-                const running = /running|online/i.test(target.state || '')
-                const choices = running ? ['stop', 'restart'] as const : ['start'] as const
-                return <View key={`${target.type}-${target.id}`} style={{ position: 'relative', paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.surfaceBorder }}>
-                    <Pressable accessibilityRole='button' onPress={onOpen} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: /running|online/i.test(target.state || '') ? theme.success : /starting|stopping|transition/i.test(target.state || '') ? theme.warning : theme.danger }} />
-                        <Text numberOfLines={1} style={{ flex: 1, color: theme.text, fontSize: 13, fontWeight: '600' }}>{target.name}</Text>
-                        {!!target.state && <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11 }}>{target.state}</Text>}
-                    </Pressable>
-                    {!!resources && <Text style={{ marginLeft: 14, marginTop: 2, color: theme.textMuted, fontSize: 11 }}>{resources}</Text>}
-                    {target.type === 'vm' && target.canManage && <>
-                        <Pressable accessibilityRole='button' accessibilityLabel={`${historyText('Actions', language)} for ${target.name}`} accessibilityState={{ expanded: actionsFor === target.id }} onPress={() => setActionsFor(current => current === target.id ? null : target.id)} style={{ position: 'absolute', right: 0, top: 4, width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: theme.surface }}><Ellipsis size={16} color={theme.textMuted} /></Pressable>
-                        {actionsFor === target.id && <View style={{ position: 'absolute', zIndex: 8, top: 32, right: 0, minWidth: 128, padding: 5, borderRadius: 12, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
-                            {choices.map(action => <Pressable key={action} accessibilityRole='button' onPress={() => { setActionsFor(null); onRunAction?.(`${action} vm ${target.name}`) }} style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8 }}><Text style={{ color: theme.text, fontSize: 12 }}>{historyText(action[0].toUpperCase() + action.slice(1), language)}</Text></Pressable>)}
-                        </View>}
-                    </>}
-                </View>
-            })}
-            {!filtered.length && <Text style={{ color: theme.textMuted, paddingVertical: 8, fontSize: 12 }}>No matching results.</Text>}
-        </ScrollView>
-    </View>
 }
 
 function AiArtifactCard({ settings, artifact, theme, onOpenMessage, onDestination }: { settings: AppSettings; onDestination: (destination: string) => void; artifact: AiStructuredArtifact; theme: ThemePalette; onOpenMessage?: (mailboxUser: string, mailboxId: string | undefined, messageId: string) => void }) {
@@ -235,24 +202,24 @@ function ChatPhotos({ settings, message }: { settings: AppSettings; message: Wor
 }
 
 export function HomeScreen({
+    genericPressGesture,
     settings,
     onSaveAiMessages,
     onRefreshSession,
     quickPrompt = '',
     onQuickPromptConsumed,
     onOpenVirtualMachines,
-    onAskAssistant,
     visible: isFocused, shortcut, routeItems, onOpenRoute, onClose, onNavigate, onDestination,
     onOpenMailMessage,
 }: {
     settings: AppSettings
+    genericPressGesture: ReturnType<typeof Gesture.LongPress>
     aiMessages: AiChatMessage[]
     onSaveAiMessages: (messages: AiChatMessage[]) => Promise<void>
     onRefreshSession: () => Promise<AppSettings>
     quickPrompt?: string
     onQuickPromptConsumed?: () => void
     onOpenVirtualMachines?: () => void
-    onAskAssistant?: (prompt: string) => void
     visible: boolean
     shortcut: boolean
     routeItems: SiteNavigationItem[]
@@ -337,21 +304,19 @@ export function HomeScreen({
     const [imageBatches, setImageBatches] = useState<ImageBatch[]>([])
     const conversationUpdates = useMemo(() => new ConversationUpdates(), [accountScope])
     const observer = useRef<ReturnType<typeof observeAiWorkspace> | null>(null)
+    const visibleLists = useRef(new Map<string, import('../types').AiToolTargetSummary[]>())
     const localTurn = useRef('')
     const chatRows = activeConversation?.messages || []
     const [, refreshExpiredTurn] = useState(0)
     const now = Date.now()
-    const pendingUntil = chatRows.find(row => row.role === 'assistant' && row.pending && !expiredTurn(row, now))?.createdAt
+    const pendingRow = chatRows.find(row => row.role === 'assistant' && row.pending && !expiredTurn(row, now))
+    const pendingUntil = pendingRow && Number(pendingRow.metadata?.retryStartedAt || pendingRow.createdAt)
     useEffect(() => {
         if (pendingUntil === undefined || !isFocused) return
         const timer = setTimeout(() => refreshExpiredTurn(value => value + 1), Math.max(0, pendingUntil + turnExpiryMs - Date.now()))
         return () => clearTimeout(timer)
     }, [pendingUntil, isFocused])
     const latestMessages = workspaceMessages([...chatRows, ...previewRows(imageBatches, activeConversationId, chatRows)], portalConversationRef.current === portalScope ? portalItems : [])
-    const restoredPrompt = (reversedIndex: number) => {
-        const previous = latestMessages[latestMessages.length - reversedIndex - 2]
-        return previous?.role === 'user' && !previous.imageNames?.length && !(Array.isArray(previous.metadata?.files) && previous.metadata.files.length) ? previous.content : ''
-    }
     const isNewChat = latestMessages.length === 0
     const suggestions = newChatSuggestions(conversations, activeConversationId)
     const showNewChatWelcome = !workspaceLoading && !workspaceError && isNewChat
@@ -523,6 +488,7 @@ export function HomeScreen({
         if (!preserveDraft && selectedConversationRef.current !== id) setPromptImages([])
         selectedConversationRef.current = id
         aiMessagesRef.current = conversation.messages
+        hold('')
         setActiveConversationId(id)
         setHistoryVisible(false)
         if (!preserveDraft) setPrompt('')
@@ -541,6 +507,8 @@ export function HomeScreen({
             setHistoryLoadFailed(false)
             setPromptImages([])
             workspaceAccountRef.current = account
+            visibleLists.current.clear()
+            hold('')
             pendingMessageSync.current.clear()
             selectedConversationRef.current = ''
             aiMessagesRef.current = []
@@ -647,12 +615,12 @@ export function HomeScreen({
         aiMessagesRef.current = next
         updateConversations(conversationsRef.current.map(item => item.id === id ? { ...item, messages: next, updatedAt: new Date().toISOString() } : item))
         if (!persist) return
-        await saveAiMessagesRef.current(next.filter((message): message is WorkspaceMessage & AiChatMessage => message.role !== 'tool')).catch(() => {})
+        void saveAiMessagesRef.current(next.filter((message): message is WorkspaceMessage & AiChatMessage => message.role !== 'tool')).catch(() => {})
         if (!persistedConversationIds.current.has(id)) return
         const changed = next.filter(message => JSON.stringify(previous.find(item => item.id === message.id)) !== JSON.stringify(message))
         for (const message of changed) pendingMessageSync.current.set(`${id}:${message.id}`, { conversationId: id, message })
         try { await syncPendingMessages() }
-        catch (cause) { if (mountedRef.current) setWorkspaceError(cause instanceof Error ? cause.message : 'Chat history could not be synced.') }
+        catch { if (mountedRef.current) setWorkspaceError('Chat history could not sync. Your answer can still arrive.') }
     }
     function syncPendingMessages() {
         const next = messageSyncQueue.current.catch(() => {}).then(async () => {
@@ -791,6 +759,91 @@ export function HomeScreen({
         setPrompt('')
         onOpenRoute(item)
     }
+    const [heldId, hold] = useState('')
+    const held = latestMessages.find(row => row.id === heldId)
+    const transcript = useRef<View>(null)
+    const captureSize = useRef({ width: 320, height: 460 })
+    const listRef = useRef<FlatList<WorkspaceMessage>>(null)
+    const attempted = useRef(new Set<string>())
+    const retryPair = (message: WorkspaceMessage) => {
+        const index = chatRows.findIndex(row => row.id === message.id)
+        if (index < 0 || message.metadata?.promptPortalId || readOnly || busy || contextBlocked || pendingRow || workspaceLoading) return
+        const userIndex = message.role === 'user' ? index : index - 1
+        const user = chatRows[userIndex], answer = chatRows[userIndex + 1]
+        if (user?.role !== 'user' || answer?.role !== 'assistant') return
+        return { user, answer, userIndex }
+    }
+    async function retryAnswer(message: WorkspaceMessage, automatic: boolean) {
+        const pair = retryPair(message)
+        if (!pair || submittingRef.current || !activeConversationId || selectedConversationRef.current !== activeConversationId) return
+        const { user, answer, userIndex } = pair
+        const controller = new AbortController()
+        runControllerRef.current = controller
+        submittingRef.current = true
+        localTurn.current = answer.id
+        setBusy(true)
+        const metadata = { ...answer.metadata, retryStartedAt: Date.now(), automaticRetryAt: Date.now() }
+        const valid = () => !controller.signal.aborted && mountedRef.current && currentAccountScope.current === accountScope && selectedConversationRef.current === activeConversationId
+        const replace = (next: WorkspaceMessage, persist = false) => {
+            if (valid()) void saveMessages(aiMessagesRef.current.map(item => item.id === answer.id ? next : item), persist)
+        }
+        const draft: WorkspaceMessage = { id: answer.id, role: 'assistant', createdAt: answer.createdAt, modelName: answer.modelName, metadata, content: '', pending: true }
+        replace(draft)
+        try {
+            const files = Array.isArray(user.metadata?.files) ? user.metadata.files : []
+            if (files.length > 25 || (user.imageNames?.length && user.imageNames.length !== files.length)) throw new Error('Missing attachment')
+            const images: AiPromptImage[] = []
+            let bytes = 0
+            for (const file of files) {
+                if (!file || typeof file.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(file.id) || !/^image\//.test(file.type)) throw new Error('Invalid attachment')
+                const dataUrl = await loadGalleryAlbumImage(settings, file.id, false, controller.signal)
+                bytes += dataUrl.length * 0.75
+                if (bytes > 21 * 1024 * 1024) throw new Error('Attachments too large')
+                images.push({ name: file.name, mimeType: file.type, dataUrl })
+            }
+            if (!valid()) return
+            const context = conversationContext(chatRows.slice(0, userIndex), [])
+            const source = chatRows[userIndex - 1]
+            const previousLists = source?.toolActivities?.filter(tool => tool.targets?.length)
+            const resolved = resolveVmStart(user.content, previousLists?.length === 1 ? previousLists[0].targets || [] : [])
+            if (!automatic && resolved !== undefined) {
+                replace(answer)
+                setWorkspaceError('Use the VM controls to retry this action on the intended machine.')
+                return
+            }
+            const reply = await runHanasandPrompt(settings, activeConversationId, user.content, context,
+                content => replace({ ...draft, content }), controller.signal,
+                tools => replace({ ...draft, toolProgressLabel: tools?.at(-1)?.name, toolActivities: publicAiToolActivities(tools) }),
+                onRefreshSession, images, answer.id, undefined, files, { recoverResponse: automatic })
+            replace({ ...draft, content: reply.message, pending: false, durationMs: reply.durationMs, artifacts: reply.artifacts,
+                toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries }, true)
+        } catch {
+            replace({ ...answer, metadata, pending: false }, true)
+            if (!automatic && valid()) setWorkspaceError('Could not regenerate this answer. Try again.')
+        } finally {
+            if (runControllerRef.current === controller) {
+                runControllerRef.current = null
+                localTurn.current = ''
+                submittingRef.current = false
+                if (mountedRef.current) setBusy(false)
+            }
+        }
+    }
+    useEffect(() => {
+        if (!isFocused || !conversationPersisted || !workspaceCurrent || handoffPending || !contextReady || !activeConversationId) return
+        const last = latestMessages.at(-1)
+        if (!last?.interrupted || last.metadata?.automaticRetryAt || attempted.current.has(last.id) || !retryPair(last)) return
+        attempted.current.add(last.id)
+        void retryAnswer(last, true)
+    }, [latestMessages, isFocused, conversationPersisted, workspaceCurrent, contextReady, handoffPending, activeConversationId])
+    async function captureMessage(message: WorkspaceMessage) {
+        const index = latestMessages.length - 1 - latestMessages.findIndex(row => row.id === message.id)
+        if (!transcript.current || !listRef.current || index >= latestMessages.length) throw new Error()
+        listRef.current.scrollToIndex({ index, animated: false, viewPosition: index === 0 ? 0 : 0.5 })
+        await new Promise(resolve => setTimeout(resolve, 180))
+        if (!transcript.current || selectedConversationRef.current !== activeConversationId) throw new Error()
+        return captureRef(transcript, { format: 'jpg', quality: 0.78, ...captureSize.current, result: 'base64' })
+    }
     async function submitPrompt(askAi = false) {
         const trimmed = prompt.trim()
         const direct = shortcutDefault(routes)
@@ -802,6 +855,12 @@ export function HomeScreen({
         if (selectedAgent === 'hanasand' && activeConversation?.messages.some(message => message.role === 'assistant' && message.pending && !expiredTurn(message, Date.now()))) { setWorkspaceError('A response is pending in this conversation. Refresh before sending another prompt.'); return }
         if (!trimmed && !promptImages.length) { Alert.alert('Empty prompt', 'Type a prompt or attach an image first.'); return }
         if (promptImages.length && selectedAgent !== 'hanasand') { setWorkspaceError('Image attachments are currently supported with Hanasand GPT.'); return }
+        const prior = latestMessages.at(-1)
+        const lists = prior?.toolActivities?.filter(tool => tool.targets?.length)
+        const list = lists?.length === 1 ? lists[0] : undefined
+        const position = selectedAgent === 'hanasand' && !promptImages.length
+            ? resolveVmStart(trimmed, prior?.role === 'assistant' && list ? visibleLists.current.get(prior.id + ':' + (list.id || '')) ?? list.targets ?? [] : []) : undefined
+        if (position === null) { setWorkspaceError('Choose a VM you can manage in the correct power state.'); return }
         submittingRef.current = true
         setBusy(true)
         setWorkspaceError('')
@@ -825,7 +884,7 @@ export function HomeScreen({
         try {
             conversation = await ensureConversation(trimmed)
             if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
-            const context = conversationContext(conversation.messages, portalConversationRef.current === aiPortalHistoryScope(accountScope, conversation.id) ? portalItemsRef.current : [])
+            const context = position ? [] : conversationContext(conversation.messages, portalConversationRef.current === aiPortalHistoryScope(accountScope, conversation.id) ? portalItemsRef.current : [])
             if (selectedAgent === 'chatgpt' && canUseChatGpt) {
                 try {
                     const items = await submitChatGptPrompt(settings, conversation.id, trimmed, context, controller.signal)
@@ -865,20 +924,20 @@ export function HomeScreen({
                 ...(attachments.length ? { metadata: { files: attachments } } : {}),
                 createdAt: nextAiMessageTimestamp(aiMessagesRef.current),
             }
-            assistant = { id: randomUUID(), role: 'assistant', content: '', createdAt: userMessage.createdAt + 1, pending: true, modelName: 'Hanasand GPT' }
+            assistant = { id: randomUUID(), toolProgressLabel: position?.label, role: 'assistant', content: '', createdAt: userMessage.createdAt + 1, pending: true, modelName: 'Hanasand GPT' }
             const saveToLibrary = attachments.length && /^(?:please )?(?:add|save|upload|legg til|lagre|last opp) (?:these |the |my |disse |de )?(?:images|photos|pictures|them|bildene|bilder|dem) (?:to|in|til|i) (?:my |the )?(?:library|gallery|images|biblioteket|galleriet|bildebiblioteket)(?: mitt)?[.!]?$/i.test(trimmed)
             if (saveToLibrary) {
                 // Private CDN images already belong to the owner's library. Avoid a second public upload.
                 assistant.content = settings.language === 'nb' ? 'Bildene er lagret i biblioteket ditt.' : settings.language === 'es' ? 'Fotos guardadas en tu biblioteca.' : 'Saved the photos to your library.'
                 assistant.pending = false
             }
-            await saveMessages([...aiMessagesRef.current, userMessage, assistant])
+            void saveMessages([...aiMessagesRef.current, userMessage, assistant])
             setPrompt('')
             setPromptImages([])
             if (saveToLibrary) return
             const assistantId = assistant.id
             localTurn.current = assistantId
-            const reply = await runHanasandPrompt(settings, conversation.id, trimmed, context, content => {
+            const reply = await runHanasandPrompt(settings, conversation.id, trimmed, position ? [] : context, content => {
                 if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content, pending: true } : item), false)
             }, controller.signal, toolUses => {
                 if (controller.signal.aborted) return
@@ -888,7 +947,7 @@ export function HomeScreen({
                 const current = aiMessagesRef.current.find(item => item.id === assistantId)
                 if (current?.toolProgressLabel === progress && JSON.stringify(current?.toolActivities) === JSON.stringify(activities)) return
                 void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
-            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments)
+            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, { resolvedPrompt: position?.prompt })
             if (needsDesktop(reply, promptImages.length)) {
                 const stillActive = () => !controller.signal.aborted && currentAccountScope.current === accountScope
                     && selectedConversationRef.current === conversation?.id && !settings.impersonationToken
@@ -898,7 +957,7 @@ export function HomeScreen({
                 )
                 reply.artifacts = []
             }
-            if (!controller.signal.aborted) await saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolProgressLabel: undefined, toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries, artifacts: reply.artifacts } : item))
+            if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolProgressLabel: undefined, toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries, artifacts: reply.artifacts } : item))
             if (controller.signal.aborted || !visibleRef.current || selectedConversationRef.current !== conversation.id) return
             const searches = reply.artifacts?.filter(item => item.type === 'mail_search_results')
             const search = searches?.length === 1 ? searches[0].data : undefined
@@ -912,9 +971,9 @@ export function HomeScreen({
         } catch (cause) {
             const content = controller.signal.aborted ? 'The live response connection ended on this device. Refresh the conversation before sending again.' : cause instanceof Error ? cause.message : 'The AI request failed.'
             if (assistant && conversation) {
-                const interrupted = !!(cause as { interrupted?: boolean })?.interrupted
-                const failed = { ...assistant, content: interrupted ? '' : content, pending: false, error: true }
-                if (mountedRef.current && selectedConversationRef.current === conversation.id) await saveMessages(aiMessagesRef.current.map(item => item.id === assistant!.id ? failed : item))
+                const interrupted = !!(cause as { interrupted?: boolean })?.interrupted || /connection closed|timed out|no final answer/i.test(content)
+                const failed = { ...assistant, toolProgressLabel: undefined, content: interrupted ? '' : content, pending: false, error: true }
+                if (mountedRef.current && selectedConversationRef.current === conversation.id) void saveMessages(aiMessagesRef.current.map(item => item.id === assistant!.id ? failed : item))
                 else await persistAiMessage(settings, conversation.id, failed).catch(() => {})
             } else if (!controller.signal.aborted) setWorkspaceError(content)
         } finally {
@@ -934,6 +993,8 @@ export function HomeScreen({
 
     return (
         <>
+            {held && isFocused && workspaceCurrent && <ChatMessageActions key={held.id} settings={settings} conversation={activeConversationId} message={held}
+                capture={() => captureMessage(held)} close={() => hold('')} retry={retryPair(held) ? () => void retryAnswer(held, false) : undefined} />}
             <Screen transparent={shortcut} title={shortcut ? '' : 'Hanasand AI'} subtitle='' scroll={false}
                 left={shortcut ? <Pressable accessibilityLabel='Close chat' accessibilityRole='button' onPress={onClose} style={{ padding: 9, backgroundColor: theme.surface, borderRadius: 18 }}><X color={theme.text} size={20} /></Pressable> : undefined}
                 showWorkspaceControls={!shortcut} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={<View style={{ position: 'relative', flexDirection: 'row', gap: spacing.xs }}>
@@ -973,71 +1034,71 @@ export function HomeScreen({
                         <InlineNotice message={portalError} />
                     </>}
 
-                    <GestureDetector gesture={historySwipe}>
-                        <FlatList
-                            key={activeConversationId}
-                            style={styles.chatScroll}
-                            contentContainerStyle={styles.chatContent}
-                            data={latestMessages.slice().reverse()}
-                            inverted
-                            showsVerticalScrollIndicator={false}
-                            onScroll={event => reportBottomBarScroll?.(event.nativeEvent.contentOffset.y, true)}
-                            scrollEventThrottle={100}
-                            initialNumToRender={18}
-                            maxToRenderPerBatch={12}
-                            windowSize={7}
-                            keyboardShouldPersistTaps='handled'
-                            keyExtractor={message => message.id}
-                            renderItem={({ item: message, index: reversedIndex }) => (
-                                <View
-                                    style={[
-                                        styles.chatBubble,
-                                        message.role === 'user' ? styles.userBubble : styles.assistantBubble,
-                                        message.error && styles.errorBubble,
-                                    ]}
-                                >
-                                    <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
-                                    {message.interrupted ? <>
-                                        <Text style={styles.detailText}>{settings.language === 'nb' ? 'Svaret ble ikke fullført.' : settings.language === 'es' ? 'La respuesta quedó incompleta.' : 'No final answer was received.'}</Text>
-                                        {!!restoredPrompt(reversedIndex) && !prompt && !promptImages.length && !readOnly && !busy && (
-                                            <Pressable accessibilityRole='button' hitSlop={6} onPress={() => setPrompt(restoredPrompt(reversedIndex))}>
-                                                <Text style={{ color: theme.accentAlt, paddingVertical: 6 }}>{settings.language === 'nb' ? 'Hent spørsmålet' : settings.language === 'es' ? 'Recuperar pregunta' : 'Restore prompt'}</Text>
-                                            </Pressable>
-                                        )}
-                                    </> : message.pending && (!message.content.trim() || !!message.toolProgressLabel)
-                                        ? <ThinkingIndicator color={theme.textMuted} isLight={theme.isLight} label={message.toolProgressLabel || undefined} />
-                                        : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
-                                    {browsers.filter(row => row.assistantMessageId === message.id && row.conversationId === activeConversationId).map(row =>
-                                        <LiveBrowser key={row.toolId + ':' + row.browser.id} row={row} theme={theme} norwegian={settings.language === 'nb'} send={event => observer.current?.input(event)} />)}
-                                    {message.role === 'user' && <ChatPhotos settings={settings} message={message} />}
-                                    {!!message.artifacts?.length && message.artifacts.map((artifact, index) => <AiArtifactCard settings={settings} onDestination={onDestination} key={`${message.id}-artifact-${index}`} artifact={artifact} theme={theme} onOpenMessage={onOpenMailMessage} />)}
-                                    {message.role === 'assistant' && !!message.durationMs && (
-                                        <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
-                                    )}
-                                    {message.role === 'assistant' && !message.pending && !!message.toolActivities?.some(tool => tool.targets?.length) && (
-                                        <View style={styles.detailBox}>
-                                            {message.toolActivities.map((tool, index) => (
-                                                tool.targets?.length ? <AiInfrastructureCard key={tool.id || `result-${index}`} targets={tool.targets} theme={theme} language={settings.language} onOpen={onOpenVirtualMachines} onRunAction={onAskAssistant} /> : null
-                                            ))}
+                    <View ref={transcript} collapsable={false} style={[styles.chatScroll, held ? { backgroundColor: theme.background } : null]} onLayout={({ nativeEvent: { layout } }) => {
+                        const scale = Math.min(350 / layout.width, 720 / layout.height)
+                        captureSize.current = { width: Math.round(layout.width * scale), height: Math.round(layout.height * scale) }
+                    }}>
+                        <GestureDetector gesture={historySwipe}>
+                            <FlatList ref={listRef}
+                                key={activeConversationId}
+                                style={styles.chatScroll}
+                                contentContainerStyle={styles.chatContent}
+                                data={latestMessages.slice().reverse()}
+                                inverted
+                                showsVerticalScrollIndicator={false}
+                                onScroll={event => reportBottomBarScroll?.(event.nativeEvent.contentOffset.y, true)}
+                                scrollEventThrottle={100}
+                                initialNumToRender={18}
+                                maxToRenderPerBatch={12}
+                                windowSize={7}
+                                keyboardShouldPersistTaps='handled'
+                                keyExtractor={message => message.id}
+                                renderItem={({ item: message }) => (
+                                    <GestureDetector gesture={Gesture.LongPress().minDuration(220).blocksExternalGesture(genericPressGesture).runOnJS(true).onStart(() => { Keyboard.dismiss(); hold(message.id) })}>
+                                        <View
+                                            style={[
+                                                styles.chatBubble,
+                                                message.role === 'user' ? styles.userBubble : styles.assistantBubble,
+                                                message.error && styles.errorBubble,
+                                            ]}
+                                        >
+                                            <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
+                                            {message.interrupted ? <Text style={styles.detailText}>{settings.language === 'nb' ? 'Hold inne for å prøve igjen.' : settings.language === 'es' ? 'Mantén pulsado para reintentar.' : 'Hold to retry.'}</Text> : message.pending && (!message.content.trim() || !!message.toolProgressLabel)
+                                                ? <ThinkingIndicator color={theme.textMuted} isLight={theme.isLight} label={message.toolProgressLabel || undefined} />
+                                                : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
+                                            {browsers.filter(row => row.assistantMessageId === message.id && row.conversationId === activeConversationId).map(row =>
+                                                <LiveBrowser key={row.toolId + ':' + row.browser.id} row={row} theme={theme} norwegian={settings.language === 'nb'} send={event => observer.current?.input(event)} />)}
+                                            {message.role === 'user' && <ChatPhotos settings={settings} message={message} />}
+                                            {!!message.artifacts?.length && message.artifacts.map((artifact, index) => <AiArtifactCard settings={settings} onDestination={onDestination} key={`${message.id}-artifact-${index}`} artifact={artifact} theme={theme} onOpenMessage={onOpenMailMessage} />)}
+                                            {message.role === 'assistant' && !!message.durationMs && (
+                                                <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
+                                            )}
+                                            {message.role === 'assistant' && !message.pending && !!message.toolActivities?.some(tool => tool.targets?.length) && (
+                                                <View style={styles.detailBox}>
+                                                    {message.toolActivities.map((tool, index) => (
+                                                        tool.targets?.length ? <AiInfrastructureCard onRows={rows => visibleLists.current.set(message.id + ':' + (tool.id || ''), rows)} key={tool.id || `result-${index}`} targets={tool.targets} theme={theme} onOpen={onOpenVirtualMachines} settings={settings} readOnly={readOnly} /> : null
+                                                    ))}
+                                                </View>
+                                            )}
+                                            {message.role === 'assistant' && !!message.fileSummaries?.length && (
+                                                <View style={styles.detailBox}>
+                                                    <Text style={styles.detailLabel}>Files</Text>
+                                                    {message.fileSummaries.map((file, index) => (
+                                                        <Text key={`${file.path}-${index}`} style={styles.detailText}>
+                                                            {file.path}{typeof file.additions === 'number' || typeof file.deletions === 'number'
+                                                                ? ` +${file.additions || 0} -${file.deletions || 0}`
+                                                                : ''}{file.summary ? `: ${file.summary}` : ''}
+                                                        </Text>
+                                                    ))}
+                                                </View>
+                                            )}
                                         </View>
-                                    )}
-                                    {message.role === 'assistant' && !!message.fileSummaries?.length && (
-                                        <View style={styles.detailBox}>
-                                            <Text style={styles.detailLabel}>Files</Text>
-                                            {message.fileSummaries.map((file, index) => (
-                                                <Text key={`${file.path}-${index}`} style={styles.detailText}>
-                                                    {file.path}{typeof file.additions === 'number' || typeof file.deletions === 'number'
-                                                        ? ` +${file.additions || 0} -${file.deletions || 0}`
-                                                        : ''}{file.summary ? `: ${file.summary}` : ''}
-                                                </Text>
-                                            ))}
-                                        </View>
-                                    )}
-                                </View>
-                            )}
-                            ListEmptyComponent={null}
-                        />
-                    </GestureDetector>
+                                    </GestureDetector>
+                                )}
+                                ListEmptyComponent={null}
+                            />
+                        </GestureDetector>
+                    </View>
 
                     {(promptFocused || modelMenuOpen) && (canUseChatGpt || selectedAgent === 'chatgpt') && <View style={{ position: 'relative', alignSelf: 'flex-start' }}>
                         {modelMenuOpen && <View style={{ position: 'absolute', left: 0, bottom: 42, zIndex: 20, minWidth: 160, padding: 5, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
@@ -1330,7 +1391,7 @@ function createStyles(theme: ThemePalette) {
             paddingVertical: 9,
         },
         assistantBubble: {
-            alignSelf: 'flex-start',
+            alignSelf: 'stretch', width: '100%', maxWidth: '100%',
             backgroundColor: 'transparent',
             borderColor: 'transparent',
         },

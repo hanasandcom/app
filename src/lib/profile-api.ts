@@ -59,7 +59,7 @@ export type AccountSshKey = {
 }
 export type SupportTicket = { id: string; subject: string; status: string; last_message?: string; updated_at: string
     user_id?: string | null; resolution_version?: number; feedback_rating?: number | null; feedback_comment?: string | null }
-export type SupportMessage = { id: string; sender_id: string | null; sender_name: string; body: string; created_at: string }
+export type SupportMessage = { screenshot_jpeg?: string; id: string; sender_id: string | null; sender_name: string; body: string; created_at: string }
 export type Organization = {
     id: string; tenantId?: string; name: string; slug?: string; role?: string; status?: string; lifecycleStatus?: string
     memberCount?: number; ownerCount?: number; activeMemberCount?: number; pendingInviteCount?: number; sharedWatchlistCount?: number
@@ -249,4 +249,12 @@ export const fetchOrganizationInvites = async (settings: AppSettings, id: string
 export async function fetchOrganizationSettings(settings: AppSettings, id: string): Promise<OrganizationSettings> {
     const payload = await accountRequest<{ settings: OrganizationSettings; organization?: Organization }>(settings, organizationPath(id, 'settings'))
     return { ...payload.settings, name: payload.organization?.name ?? payload.settings?.name, slug: payload.organization?.slug ?? payload.settings?.slug }
+}
+
+export async function sendChatFeedback(settings: AppSettings, subject: string, message: string, requestId: string, screenshot?: string) {
+    supportWrite(settings)
+    const response = await accountRequest<{ id?: string; attached?: boolean }>(settings, 'support/tickets', {
+        method: 'POST', credentials: 'omit', body: JSON.stringify({ subject, message, requestId, screenshot }),
+    }, supportBase())
+    if (!response.id || (screenshot && !response.attached)) throw new Error('Could not confirm delivery.')
 }
