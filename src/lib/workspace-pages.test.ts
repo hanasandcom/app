@@ -8,6 +8,8 @@ const requests: Array<{ settings: AppSettings; url: string; init: RequestInit }>
 let response = () => Response.json({ checks: [] })
 mock.module('./api', () => ({ apiFetch: async (settings: AppSettings, url: string, init: RequestInit) => { requests.push({ settings, url, init }); return response() } }))
 mock.module('react-native', () => ({ BackHandler: {}, Pressable: () => null, Text: () => null, TextInput: () => null, View: () => null }))
+mock.module('../components/VoiceTextInput', () => ({ VoiceTextInput: () => null }))
+mock.module('../screens/PublicStatusScreen', () => ({ PublicStatusScreen: () => null }))
 mock.module('../components/ui', () => ({ GlassCard: () => null, InlineNotice: () => null, PillButton: () => null, Screen: () => null, SectionTitle: () => null }))
 mock.module('../theme/context', () => ({ useAppTheme: () => ({}) }))
 const { workspaceRequestUrl, fetchWorkspaceSection, workspaceRows, workspaceChecksNeedingAttention, workspaceSectionNotice, workspaceFieldValue, workspaceDetailRow } = await import('../screens/WorkspacePageScreen')
