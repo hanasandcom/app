@@ -159,19 +159,14 @@ export async function createAiConversation(settings: AppSettings, conversation: 
     return normalizeConversation({ ...body, messages: body.messages || [] })
 }
 export async function patchAiConversation(settings: AppSettings, conversation: AiConversation, patch: Partial<AiConversation>) {
-    const next = { ...conversation, ...patch, workspaceMeta: patch.workspaceMeta ?? conversation.workspaceMeta ?? {} }
+    const next = { ...conversation, ...patch }
+    // PUT preserves omitted fields. A rename must never detach the repo, reset
+    // the selected model, clear shares or overwrite a newer pin from a peer.
     const body = await request<AiConversation>(settings, workspaceUrl(settings, `conversations/${encodeURIComponent(conversation.id)}`), {
         method: 'PUT', body: JSON.stringify({
-            id: next.id,
-            title: next.title,
-            preferredModel: null,
-            activeModel: null,
-            modelStrategy: 'auto',
-            workspaceKind: null,
-            workspaceId: null,
-            shareIds: [],
-            workspaceMeta: next.workspaceMeta,
-            archivedAt: next.archivedAt ?? null,
+            title: patch.title,
+            workspaceMeta: patch.workspaceMeta,
+            archivedAt: patch.archivedAt,
         }),
     })
     return normalizeConversation({ ...next, ...body, messages: next.messages })

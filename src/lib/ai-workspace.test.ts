@@ -293,3 +293,12 @@ describe('shared conversation observer', () => {
         expect(mergeObserverTurn(messages, started, buffers)).toBe(messages)
     })
 })
+
+it('renames and unarchives without resetting repository, model, shares or pins', async () => {
+    const chat = { ...api.newConversation(), workspaceMeta: { repositoryId: 'repo', sidebarPinnedAt: '2026-12-18T10:00:00Z' } }
+    payload = { ...chat, title: 'Renamed' }
+    await api.patchAiConversation(settings, chat, { title: 'Renamed' })
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ title: 'Renamed' })
+    await api.patchAiConversation(settings, chat, { archivedAt: null })
+    expect(JSON.parse(String(calls[1].init.body))).toEqual({ archivedAt: null })
+})
