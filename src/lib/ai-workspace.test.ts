@@ -340,3 +340,12 @@ it('keeps the original follow-up in history and forwards the visible selection',
         () => {}, new AbortController().signal, undefined, undefined, [], 'reply', 'question', [], { visibleVmIds: ['example'] })
     expect(FakeSocket.sent[0]).toMatchObject({ visibleVmIds: ['example'], messages: [{ role: 'user', content: 'start den øverste' }], userMessage: { content: 'start den øverste' } })
 })
+
+it('keeps the displayed order for mail follow-ups without sending bodies or snippets', () => {
+    const results = ['sent', 'inbox'].map(mailboxId => ({ mailboxId, mailboxUser: 'owner', messageId: mailboxId + '-id', subject: 'Private subject', preview: 'Private snippet', from: [] }))
+    const prior = api.conversationContext([{ role: 'assistant', id: 'a', createdAt: 1, content: 'Choose one', artifacts: [{ type: 'mail_search_results', data: { query: 'x', results } }] }], [])
+    expect(prior[0].content).toBe('Choose one\nMail result IDs in display order: ' + JSON.stringify(results.map(({ messageId, mailboxId, mailboxUser }) => ({ messageId, mailboxId, mailboxUser }))))
+    const card = { role: 'assistant' as const, id: 'b', createdAt: 2, content: '', artifacts: [{ type: 'mail_message' as const, data: { ...results[0], to: [], text: 'Private body', attachments: [] } }] }
+    expect(api.workspaceMessages([card], [])[0].interrupted).toBeUndefined()
+    expect(api.conversationContext([card], [])[0].content).not.toContain('Private body')
+})

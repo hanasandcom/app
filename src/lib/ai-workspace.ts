@@ -251,12 +251,22 @@ export function workspaceMessages(messages: WorkspaceMessage[], portal: PromptPo
 }
 export function conversationContext(messages: WorkspaceMessage[], portal: PromptPortalItem[]): PromptContextMessage[] {
     return workspaceMessages(messages, portal)
-        .filter(message => !message.pending && !message.error && message.content.trim())
-        .map(message => {
+        .filter(message => !message.pending && !message.error && (message.content.trim() || message.artifacts?.some(item => item.type === 'mail_message')))
+        .map((message, index, rows) => {
+            let content = message.content
+            if (message.role === 'assistant') {
+                const opened = message.artifacts?.find(item => item.type === 'mail_message')
+                const search = message.artifacts?.find(item => item.type === 'mail_search_results')
+                if (opened && !content.trim()) content = 'Opened email ' + JSON.stringify({ messageId: opened.data.messageId, mailboxId: opened.data.mailboxId, mailboxUser: opened.data.mailboxUser })
+                if (!opened && search && index === rows.length - 1 && search.data.results.length) {
+                    const targets = search.data.results.map(({ messageId, mailboxId, mailboxUser }) => ({ messageId, mailboxId, mailboxUser }))
+                    content += '\nMail result IDs in display order: ' + JSON.stringify(targets)
+                }
+            }
             const itemId = String(message.metadata?.promptPortalId || '')
             const files = itemId && Array.isArray(message.metadata?.files)
                 ? (message.metadata.files as Array<{ id?: string }>).flatMap(file => file.id ? [{ itemId, fileId: file.id }] : []) : []
-            return { role: message.role === 'user' ? 'user' : 'assistant', content: message.content, ...(message.modelName ? { modelName: message.modelName } : {}), ...(files.length ? { files } : {}) }
+            return { role: message.role === 'user' ? 'user' : 'assistant', content, ...(message.modelName ? { modelName: message.modelName } : {}), ...(files.length ? { files } : {}) }
         })
 }
 
@@ -561,7 +571,7 @@ export async function runHanasandPrompt(
                     if (body.type === 'prompt_delta') { content += String(body.delta || ''); onDelta(visibleAiResponse(content)) }
                     if (body.type === 'prompt_complete') {
                         artifacts = sanitizeAiArtifacts(body.artifacts)
-                        finish(undefined, String(body.content || content))
+                        finish(undefined, String(body.content ?? content))
                     }
                     if (body.type === 'prompt_error') finish(new Error(String(body.error || 'The model failed to answer.')))
                 } catch { finish(new Error('The live model returned an invalid response.')) }

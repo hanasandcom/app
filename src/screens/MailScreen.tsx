@@ -164,7 +164,9 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         },
     }), [previewImages, previewAttachment?.key])
 
+    const autoOpenedMessage = useRef('')
     useEffect(() => {
+        autoOpenedMessage.current = ''
         sequence.current += 1
         const cached = mailListCache.get(mailListCacheKey(settings, {}, ''))
         setScope({})
@@ -200,11 +202,11 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         navigation.setParams({ quickSearch: undefined })
     }, [navigation, overview, route.params?.quickSearch])
 
-    const autoOpenedMessage = useRef('')
     useEffect(() => {
         const messageId = route.params?.messageId?.trim()
         const mailboxUser = route.params?.mailboxUser?.trim()
-        if (!messageId || !mailboxUser || !overview) return
+        if (!messageId || !mailboxUser) { autoOpenedMessage.current = ''; return }
+        if (!overview) return
         const requestKey = `${mailboxUser}\u0000${route.params?.mailboxId || ''}\u0000${messageId}`
         if (autoOpenedMessage.current === requestKey) return
         autoOpenedMessage.current = requestKey
@@ -217,14 +219,23 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         const requestId = ++sequence.current
         const targetScope = { mailboxUser, ...(route.params?.mailboxId ? { mailboxId: route.params.mailboxId } : {}) }
         setView('message')
+        setSenderDetailsOpen(false)
+        setQuickReactionsOpen(false)
+        setReactions(undefined)
+        setTranslatedBody('')
+        setTranslationOpen(true)
         setSelectedMessage(null)
         setLoading(true)
         setError('')
         void loadMail(settings, targetScope, messageId).then(result => {
             if (requestId !== sequence.current) return
-            if (!result.selectedMessage) throw new Error('This email is no longer available.')
+            if (result.selectedMessage?.id !== messageId) throw new Error('This email is no longer available.')
             setOverview(result)
             setScope(targetScope)
+            setQuery('')
+            setActiveQuery('')
+            setMessages(result.messages)
+            setCursor(result.nextCursor)
             setSelectedMessage(result.selectedMessage)
             setView('message')
         }).catch(cause => {
@@ -233,6 +244,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                 setView('list')
             }
         }).finally(() => {
+            if (autoOpenedMessage.current !== requestKey) return
             if (requestId === sequence.current) setLoading(false)
             navigation.setParams({ mailboxUser: undefined, mailboxId: undefined, messageId: undefined })
         })
@@ -299,6 +311,8 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     }
 
     async function refresh(after?: string, pull = false) {
+        // A focus refresh must not supersede an in-flight exact-message request.
+        if (autoOpenedMessage.current && route.params?.messageId) return
         const requestId = ++sequence.current
         if (!authenticated) { setLoading(false); return }
         const cacheKey = mailListCacheKey(settings, scope, activeQuery)

@@ -45,7 +45,7 @@ export function mergeObserverTurn(messages: WorkspaceMessage[], event: Record<st
         next.pending = false
         next.toolProgressLabel = undefined
         next.error = event.type === 'prompt_error'
-        next.content = next.error ? 'The model failed to answer.' : visibleAiResponse(String(event.content || assistant.content))
+        next.content = next.error ? 'The model failed to answer.' : visibleAiResponse(String(event.content ?? assistant.content))
         next.artifacts = sanitizeAiArtifacts(event.artifacts)
         buffers.delete(key)
     } else return messages

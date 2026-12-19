@@ -948,7 +948,7 @@ export function HomeScreen({
             if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolProgressLabel: undefined, toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries, artifacts: reply.artifacts } : item))
             if (controller.signal.aborted || !visibleRef.current || selectedConversationRef.current !== conversation.id) return
             const searches = reply.artifacts?.filter(item => item.type === 'mail_search_results')
-            const search = searches?.length === 1 ? searches[0].data : undefined
+            const search = !reply.artifacts?.some(item => item.type === 'mail_message') && searches?.length === 1 ? searches[0].data : undefined
             if (search && search.results.length === 1 && !search.searchTruncated && /^(?:show|open|find|pull up|vis|åpne|finn)\s/i.test(trimmed)) {
                 const match = search.results[0]
                 onOpenMailMessage?.(match.mailboxUser, match.mailboxId, match.messageId)
@@ -1201,11 +1201,11 @@ function HistoryAction({ label, icon, onPress, theme, danger = false }: { label:
 }
 
 function ChatOnboardingTip({ label, onPress, history }: { label: string; onPress: () => void; history: boolean }) {
-    // Place the tip (19, 4) two points below the center of the button’s lower edge.
+    // Position the SVG tip (19, 4) independently of the fixed label.
     const size = history ? 46 : 72
     const centerFromRight = 19 + (history ? 38 + spacing.xs : 0)
     const arrowRight = centerFromRight - (24 - 19) * size / 24
-    const arrowTop = 38 + 2 - 43 - 4 * size / 24
+    const arrowTop = 38 + 2 - 43 - 4 * size / 24 + (history ? 3 : 0)
     const drawProgress = useRef(new Animated.Value(60.2)).current
     const theme = useAppTheme()
     const arrowPath = 'M2 20 C8 20 14 16 14 12 C14 8 8 8 8 12 C8 18 19 19 19 4 L16.5 6.5 L19 4 L21.5 6.5'
