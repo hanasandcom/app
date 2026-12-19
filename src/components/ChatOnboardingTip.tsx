@@ -7,6 +7,11 @@ import { useAppTheme } from '../theme/context'
 import { spacing } from '../theme/tokens'
 
 const styles = StyleSheet.create({ glyph: { fontSize: 13, fontWeight: '700', lineHeight: 18 } })
+// Two soft edges around the actual glyph contours, leaving the rest of the header clear.
+const shadowOffsets = Array.from({ length: 8 }, (_, i) => {
+    const angle = Math.PI * i / 4
+    return { left: 2.35 * Math.cos(angle), top: 2.75 * Math.sin(angle) }
+})
 const StrokeGroup = Animated.createAnimatedComponent(G)
 const path = 'M2 20 C8 20 14 16 14 12 C14 8 8 8 8 12 C8 18 19 19 19 4 L16.5 6.5 L19 4 L21.5 6.5'
 const hold = 3000
@@ -16,7 +21,7 @@ const lifetime = 480
 
 // Concentric copies of the exact animated stroke approximate a Gaussian falloff
 // on both platforms, with no rectangular filter bounds around the loop.
-const halo = [[9, 0.025], [7.5, 0.05], [6.25, 0.09], [5, 0.25], [4, 0.42], [3, 0.56], [2, 0.58], [1, 0.88]]
+const halo = [[11, 0.03], [9, 0.075], [7.5, 0.15], [6, 0.28], [5, 0.42], [4, 0.62], [3, 0.72], [2, 0.58], [1, 0.88]]
 
 function fraction(value: number) {
     'worklet'
@@ -72,13 +77,13 @@ function Letter({ clock, color, silhouette, char, index, count, dust, reduced }:
     const start = hold + wipe * index / count
     const style = useAnimatedStyle(() => {
         const t = reduced ? 0 : fraction((clock.value - start) / 105)
-        return { opacity: 1 - t, transform: [{ translateY: -1.8 * t }, { scale: (silhouette ? 1.17 : 1) * (1 - 0.25 * t) }] }
+        return { opacity: 1 - t, transform: [{ translateY: -1.8 * t }, { scale: (silhouette ? 1.22 : 1) * (1 - 0.25 * t) }] }
     })
     return <View>
         <Animated.View style={style}>
-            {silhouette && char !== ' ' && [[-1.6, 0], [1.6, 0], [0, -1.6], [0, 1.6]].map(([left, top]) =>
-                <Animated.Text key={left + ':' + top} allowFontScaling={false} style={[styles.glyph, { color, position: 'absolute', left, top,
-                    textShadowColor: color, textShadowRadius: 3, textShadowOffset: { width: 0, height: 0 } }]}>{char}</Animated.Text>)}
+            {silhouette && char !== ' ' && shadowOffsets.map(({ left, top }, i) =>
+                <Animated.Text key={i} allowFontScaling={false} style={[styles.glyph, { color, position: 'absolute', left, top,
+                    textShadowColor: color, textShadowRadius: 4.5, textShadowOffset: { width: 0, height: 0 } }]}>{char}</Animated.Text>)}
             <Animated.Text allowFontScaling={false} style={[styles.glyph, { color }]}>{char}</Animated.Text>
         </Animated.View>
         {dust && char !== ' ' && Array.from({ length: 7 }, (_, i) => <Grain key={i} clock={clock} color={color} seed={index * 7 + i}
@@ -118,7 +123,7 @@ export function ChatOnboardingTip({ label, onPress }: { label: string; onPress: 
     return <Pressable accessibilityRole='button' accessibilityLabel={label + '. Tap to dismiss'} onPress={onPress}
         style={{ position: 'absolute', zIndex: 50, top: 43, right: 0, width: 186, height: 116 }}>
         <Animated.View pointerEvents='none' accessibilityElementsHidden style={[StyleSheet.absoluteFill, fade]}>
-            <View style={{ position: 'absolute', right: arrowRight, top: arrowTop, zIndex: 1, width: size, height: size }}>
+            <View style={{ position: 'absolute', right: arrowRight, top: arrowTop, width: size, height: size }}>
                 {/* Expand the viewport, keeping the original stroke coordinates and anchor. */}
                 <Svg width={size + 24} height={size + 24} style={{ left: -12, top: -12 }}
                     viewBox={[-288 / size, -288 / size, 24 + 576 / size, 24 + 576 / size].join(' ')}>
@@ -136,7 +141,7 @@ export function ChatOnboardingTip({ label, onPress }: { label: string; onPress: 
                 {/* Paint all shadows first so adjacent characters never obscure one another. */}
                 {[true, false].map(silhouette => <View key={String(silhouette)} style={[{ flexDirection: 'row' },
                     silhouette && { position: 'absolute', left: 0, top: 0, shadowColor: theme.background, shadowOpacity: 1,
-                        shadowRadius: 3, shadowOffset: { width: 0, height: 0 } }]}>
+                        shadowRadius: 4.5, shadowOffset: { width: 0, height: 0 } }]}>
                     {letters.map((char, i) => <Letter silhouette={silhouette} reduced={reduced} key={i} char={char} index={i}
                         count={letters.length} color={silhouette ? theme.background : theme.text} clock={clock} dust={!silhouette && dust} />)}
                 </View>)}
