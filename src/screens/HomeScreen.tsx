@@ -1,4 +1,4 @@
-import { desktopControlPromptFromText } from '../lib/desktop-intent'
+import { desktopFallback, needsDesktop } from '../lib/desktop-intent'
 import { LiveBrowser, updateBrowsers, type BrowserView } from '../components/LiveBrowser'
 import { shortcutDefault, shortcutRoutes } from '../lib/shortcut-routes'
 import type { SiteNavigationItem } from '../data/site-navigation'
@@ -16,8 +16,8 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-worklets'
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Mask, Path, Rect, Stop, Text as SvgText } from 'react-native-svg'
 import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, ImagePlus, Mail, Paperclip, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
-import type { AiChatMessage, AiRunDetails, AiStructuredArtifact, AiToolTargetSummary, AppSettings, DesktopAgentStatus } from '../types'
-import { fetchDesktopAgentStatus, fetchDesktopScreenshot, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
+import type { AiChatMessage, AiRunDetails, AiStructuredArtifact, AiToolTargetSummary, AppSettings } from '../types'
+import { fetchDesktopAgentStatus, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
 import { loadGalleryAlbumImage } from '../lib/gallery-albums'
 import { uploadPrivateChatAttachment } from '../lib/workspace-data'
 import { InlineNotice, Screen, useBottomBarScrollReporter } from '../components/ui'
@@ -83,6 +83,7 @@ function AiInfrastructureCard({ targets, theme, language, onOpen, onRunAction }:
 
 function AiArtifactCard({ settings, artifact, theme, onOpenMessage, onDestination }: { settings: AppSettings; onDestination: (destination: string) => void; artifact: AiStructuredArtifact; theme: ThemePalette; onOpenMessage?: (mailboxUser: string, mailboxId: string | undefined, messageId: string) => void }) {
     const labelColor = theme.accentAlt
+    if (artifact.type === 'desktop_required') return null
     if (artifact.type === 'app_navigation') return <Pressable accessibilityRole='button' onPress={() => onDestination(artifact.data.destination)} style={{ paddingVertical: 12 }}>
         <Text style={{ color: labelColor }}>Open {artifact.data.label}</Text>
     </Pressable>
@@ -298,10 +299,6 @@ export function HomeScreen({
     const [portalUncertain, setPortalUncertain] = useState(false)
     const [portalHistory, setPortalHistory] = useState<AiPortalHistoryState>({ scope: '', status: 'loading' })
     const [portalRevision, setPortalRevision] = useState(0)
-    const [desktopStatus, setDesktopStatus] = useState<DesktopAgentStatus | null>(null)
-    const [, setDesktopIssue] = useState('')
-    const [desktopScreenshotUri, setDesktopScreenshotUri] = useState('')
-    const [screenPreviewSize, setScreenPreviewSize] = useState({ width: 1, height: 1 })
     const aiMessagesRef = useRef<WorkspaceMessage[]>([])
     const saveAiMessagesRef = useRef(onSaveAiMessages)
     const conversationsRef = useRef<AiConversation[]>([])
@@ -391,7 +388,6 @@ export function HomeScreen({
         setHandoffPending(true)
         onQuickPromptConsumed?.()
     }, [quickPrompt, onQuickPromptConsumed])
-    useEffect(() => { void refreshDesktopStatus(true) }, [settings.desktopAgentBaseUrl])
     useEffect(() => {
         const controller = new AbortController()
         membershipRequestInFlight.current = true
@@ -689,91 +685,6 @@ export function HomeScreen({
         selectConversation(conversation.id)
     }
 
-    async function refreshDesktopStatus(explicit = false) {
-        setDesktopIssue('')
-        try {
-            setDesktopStatus(await fetchDesktopAgentStatus(settings))
-        } catch (cause) {
-            setDesktopStatus(null)
-            if (explicit) {
-                const message = cause instanceof Error ? cause.message : 'Desktop connection failed.'
-                setDesktopIssue(/timed out|timeout/i.test(message)
-                    ? 'Desktop agent did not respond. Open Hanasand on your Mac, then try again.'
-                    : message)
-            }
-        }
-    }
-
-    async function runRemoteDesktopCommand(command: string, label: string) {
-        setDesktopIssue('')
-        try {
-            const status = await runDesktopAgentCommand(settings, command)
-            setDesktopStatus(status)
-            await saveMessages([
-                ...aiMessagesRef.current,
-                {
-                    id: `${Date.now()}-assistant`,
-                    role: 'assistant',
-                    content: `${label} sent to this Mac. ${status.message || 'Open Hanasand Desktop to see the reflected state.'}`,
-                    createdAt: nextAiMessageTimestamp(aiMessagesRef.current),
-                },
-            ])
-            if (desktopScreenshotUri) {
-                setTimeout(() => void refreshDesktopScreenshot(), 350)
-            }
-        } catch (cause) {
-            const message = cause instanceof Error ? cause.message : `${label} failed.`
-            setDesktopIssue(message)
-        }
-    }
-
-    async function runDesktopCodexPrompt(value: string) {
-        const desktopPrompt = value.trim()
-        if (!desktopPrompt) return
-        setDesktopIssue('')
-        try {
-            const status = await runDesktopAgentCommand(settings, `codex_prompt:${encodeURIComponent(desktopPrompt)}`)
-            setDesktopStatus(status)
-            const message = status.message || 'Codex prompt queued on this Mac.'
-            await saveMessages([
-                ...aiMessagesRef.current,
-                {
-                    id: `${Date.now()}-assistant`,
-                    role: 'assistant',
-                    content: `Mac Codex: ${message}`,
-                    createdAt: nextAiMessageTimestamp(aiMessagesRef.current),
-                },
-            ])
-        } catch (cause) {
-            const message = cause instanceof Error ? cause.message : 'Mac Codex prompt failed.'
-            setDesktopIssue(message)
-            await saveMessages([
-                ...aiMessagesRef.current,
-                { id: `${Date.now()}-assistant`, role: 'assistant', content: message, createdAt: nextAiMessageTimestamp(aiMessagesRef.current), error: true },
-            ])
-        }
-    }
-
-    async function refreshDesktopScreenshot() {
-        setDesktopIssue('')
-        try {
-            const screenshot = await fetchDesktopScreenshot(settings)
-            setDesktopScreenshotUri(`data:${screenshot.mimeType || 'image/png'};base64,${screenshot.imageBase64}`)
-        } catch (cause) {
-            const message = cause instanceof Error ? cause.message : 'Mac screen capture failed.'
-            setDesktopIssue(message)
-        }
-    }
-
-    async function clickDesktopPreview(locationX: number, locationY: number) {
-        const width = Math.max(screenPreviewSize.width, 1)
-        const height = Math.max(screenPreviewSize.height, 1)
-        const x = Math.min(Math.max(locationX / width, 0), 1).toFixed(4)
-        const y = Math.min(Math.max(locationY / height, 0), 1).toFixed(4)
-        await runRemoteDesktopCommand(`mac_control_pointer_click_at:${x}:${y}`, 'Preview click')
-        await refreshDesktopScreenshot()
-    }
-
     async function saveConversationPatch(id: string, patch: Partial<AiConversation>) {
         const current = conversationsRef.current.find(item => item.id === id)
         if (!current) return false
@@ -888,13 +799,6 @@ export function HomeScreen({
             conversation = await ensureConversation(trimmed)
             if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
             const context = conversationContext(conversation.messages, portalConversationRef.current === aiPortalHistoryScope(accountScope, conversation.id) ? portalItemsRef.current : [])
-            const desktopCodexPrompt = desktopControlPromptFromText(trimmed)
-            if (desktopCodexPrompt && !promptImages.length) {
-                await saveMessages([...aiMessagesRef.current, { id: randomUUID(), role: 'user', content: trimmed, createdAt: nextAiMessageTimestamp(aiMessagesRef.current) }])
-                setPrompt('')
-                await runDesktopCodexPrompt(desktopCodexPrompt)
-                return
-            }
             if (selectedAgent === 'chatgpt' && canUseChatGpt) {
                 try {
                     const items = await submitChatGptPrompt(settings, conversation.id, trimmed, context, controller.signal)
@@ -958,6 +862,15 @@ export function HomeScreen({
                 if (current?.toolProgressLabel === progress && JSON.stringify(current?.toolActivities) === JSON.stringify(activities)) return
                 void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
             }, onRefreshSession, promptImages, assistantId, userMessageId, attachments)
+            if (needsDesktop(reply, promptImages.length)) {
+                const stillActive = () => !controller.signal.aborted && currentAccountScope.current === accountScope
+                    && selectedConversationRef.current === conversation?.id && !settings.impersonationToken
+                reply.message = await desktopFallback(
+                    () => fetchDesktopAgentStatus(settings), stillActive,
+                    () => runDesktopAgentCommand(settings, `codex_prompt:${encodeURIComponent(trimmed)}`), settings.language === 'nb',
+                )
+                reply.artifacts = []
+            }
             if (!controller.signal.aborted) await saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolProgressLabel: undefined, toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries, artifacts: reply.artifacts } : item))
             if (controller.signal.aborted || !visibleRef.current || selectedConversationRef.current !== conversation.id) return
             const searches = reply.artifacts?.filter(item => item.type === 'mail_search_results')
@@ -1017,34 +930,6 @@ export function HomeScreen({
                         {canUseChatGpt && (selectedAgent === 'chatgpt' || portalItems.length > 0 || !!portalError) && <>
                             <InlineNotice message={portalError} />
                         </>}
-
-                        {!!desktopScreenshotUri && <Pressable
-                            accessibilityRole='button'
-                            accessibilityLabel='Tap Mac screen preview to click the Mac'
-                            onLayout={event => setScreenPreviewSize(event.nativeEvent.layout)}
-                            onPress={event => void clickDesktopPreview(event.nativeEvent.locationX, event.nativeEvent.locationY)}
-                            style={({ pressed }) => [styles.macWindow, pressed && desktopScreenshotUri && styles.pressed]}
-                        >
-                            <Image source={{ uri: desktopScreenshotUri }} style={styles.macPreview} resizeMode='contain' />
-                        </Pressable>}
-
-                        {desktopStatus?.ok && (desktopStatus.screenCaptureAllowed === false || desktopStatus.accessibilityAllowed === false) && (
-                            <Pressable
-                                accessibilityRole='button'
-                                accessibilityLabel='Open Mac remote-control privacy permissions'
-                                onPress={() => void runRemoteDesktopCommand('mac_control_authorize', 'Authorize Mac')}
-                                style={({ pressed }) => [styles.permissionLine, pressed && styles.pressed]}
-                            >
-                                <Text style={styles.permissionText} numberOfLines={1}>
-                                    {desktopStatus.screenCaptureAllowed === false && desktopStatus.accessibilityAllowed === false
-                                        ? 'Needs Screen Recording + Accessibility'
-                                        : desktopStatus.screenCaptureAllowed === false
-                                            ? 'Needs Screen Recording'
-                                            : 'Needs Accessibility'}
-                                </Text>
-                                <Text style={styles.remoteMiniButtonText}>Open</Text>
-                            </Pressable>
-                        )}
 
                         <GestureDetector gesture={historySwipe}>
                             <FlatList

@@ -275,7 +275,12 @@ export function sanitizeAiArtifacts(value: unknown): AiStructuredArtifact[] {
         const artifact = item as Record<string, unknown>
         const data = artifact.data && typeof artifact.data === 'object' ? artifact.data as Record<string, unknown> : {}
         const kind = artifact.kind ?? artifact.type
-        if (kind === 'app_navigation') {
+        if (kind === 'desktop_required') {
+            const capability = data.capability
+            if (capability === 'native_app' || capability === 'local_file' || capability === 'screen_control') {
+                safe.push({ type: kind, data: { capability } })
+            }
+        } else if (kind === 'app_navigation') {
             const destination = safeArtifactText(data.destination, 40)
             if (['chat', 'control', 'dashboard', 'workspace', 'ide', 'mail', 'documents', 'images', 'infrastructure', 'updates', 'settings'].includes(destination)) {
                 safe.push({ type: kind, data: { destination, label: safeArtifactText(data.label, 100) || destination } })

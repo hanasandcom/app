@@ -481,6 +481,10 @@ function runDesktopAgentTrafficSlot() {
 }
 
 export function startDesktopAgentCoverTraffic(settings: AppSettings) {
+    if (!settings.desktopAgentBaseUrl || settings.impersonationToken) {
+        stopDesktopAgentCoverTraffic()
+        return
+    }
     desktopAgentTrafficSettings = settings
     scheduleDesktopAgentTrafficSlot()
 }

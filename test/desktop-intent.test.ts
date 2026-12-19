@@ -1,15 +1,24 @@
 import { expect, test } from 'bun:test'
-import { desktopControlPromptFromText } from '../src/lib/desktop-intent'
+import { desktopFallback, needsDesktop } from '../src/lib/desktop-intent'
 
-test('ordinary requests stay in the shared assistant', () => {
-    for (const text of ['Show me the photoshoot mail', 'Search my inbox', 'Open the email about my Mac',
-        'Start VM x', 'Show my hosts', 'Visit example.org', 'Show mail about an issue on this Mac yesterday']) {
-        expect(desktopControlPromptFromText(text)).toBe('')
+test('no prompt text can trigger desktop dispatch', () => {
+    for (const message of ['Show me the photoshoot mail', 'codex: open Notes', 'Open Photos on my Mac', 'desktop_required']) {
+        expect(needsDesktop({ message }, 0)).toBeFalsy()
     }
+    const request = { message: '', artifacts: [{ type: 'desktop_required' as const, data: { capability: 'local_file' as const } }] }
+    expect(needsDesktop(request, 0)).toBe(true)
+    expect(needsDesktop(request, 1)).toBe(false)
+    expect(needsDesktop({ ...request, artifacts: [...request.artifacts, ...request.artifacts] }, 0)).toBeFalsy()
 })
 
-test('explicit Mac control still works', () => {
-    expect(desktopControlPromptFromText('Mac Codex: open Notes')).toBe('open Notes')
-    expect(desktopControlPromptFromText('codex: run tests')).toBe('run tests')
-    expect(desktopControlPromptFromText('Open Notes on my Mac')).toBe('Open Notes on my Mac')
+test('requires a healthy desktop and an unchanged account and conversation, without retries', async () => {
+    let sends = 0
+    const send = async () => { sends++; return { ok: true } }
+    await desktopFallback(async () => { throw new Error('offline') }, () => true, send, false)
+    await desktopFallback(async () => ({ ok: false }), () => true, send, false)
+    let active = true
+    await desktopFallback(async () => { active = false; return { ok: true } }, () => active, send, false)
+    expect(sends).toBe(0)
+    await desktopFallback(async () => ({ ok: true }), () => true, send, false)
+    expect(sends).toBe(1)
 })
