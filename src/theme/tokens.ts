@@ -1,5 +1,6 @@
 export const themeVariants = {
     obsidian: {
+        cursor: { start: '#494947', end: '#171719', edge: '#fffaf0', glow: '#ffefce' },
         isLight: false,
         background: '#0b0c0b',
         backgroundAlt: '#121311',
@@ -24,6 +25,7 @@ export const themeVariants = {
         shadow: 'rgba(0,0,0,0.42)',
     },
     graphite: {
+        cursor: { start: '#505967', end: '#171b23', edge: '#f3f5f8', glow: '#c7deff' },
         isLight: false,
         background: '#101112',
         backgroundAlt: '#17181a',
@@ -48,6 +50,7 @@ export const themeVariants = {
         shadow: 'rgba(0,0,0,0.42)',
     },
     light: {
+        cursor: { start: '#ffffff', end: '#e3e5e7', edge: '#24262a', glow: '#fff4d6' },
         isLight: true,
         background: '#e3e5e7',
         backgroundAlt: '#e9ebed',
