@@ -1,3 +1,4 @@
+import { LiveBrowser, updateBrowsers, type BrowserView } from '../components/LiveBrowser'
 import { shortcutDefault, shortcutRoutes } from '../lib/shortcut-routes'
 import type { SiteNavigationItem } from '../data/site-navigation'
 import { HostPowerControls } from '../features/virtual-machines/HostPowerControls'
@@ -333,6 +334,7 @@ export function HomeScreen({
         .filter(item => historyShowArchived ? Boolean(item.archivedAt) : !item.archivedAt)
         .slice()
         .sort((left, right) => Number(Boolean(right.workspaceMeta?.sidebarPinnedAt)) - Number(Boolean(left.workspaceMeta?.sidebarPinnedAt)) || Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
+    const [browsers, setBrowsers] = useState<BrowserView[]>([])
     const [imageBatches, setImageBatches] = useState<ImageBatch[]>([])
     const observer = useRef<ReturnType<typeof observeAiWorkspace> | null>(null)
     const localTurn = useRef('')
@@ -418,6 +420,7 @@ export function HomeScreen({
         if (mountedRef.current) setConversations(next)
     }
     useEffect(() => {
+        setBrowsers([])
         setImageBatches([])
         const buffers = new Map<string, string>()
         const controller = new AbortController()
@@ -454,6 +457,10 @@ export function HomeScreen({
         }
         const stream = observeAiWorkspace(settings, event => {
             if (currentAccountScope.current !== accountScope || typeof event.conversationId !== 'string') return
+            if (event.type === 'prompt_browser' || event.type === 'prompt_complete' || event.type === 'prompt_error') {
+                setBrowsers(rows => updateBrowsers(rows, event))
+                if (event.type === 'prompt_browser') return
+            }
             if (event.type === 'image_slots' || event.type === 'image_preview' || event.type === 'image_ready') {
                 setImageBatches(previous => updateImageBatches(previous, event as ImageNotice))
                 // A Gallery-only upload can complete without a model turn.
@@ -1094,6 +1101,8 @@ export function HomeScreen({
                                         {message.pending && (!message.content.trim() || !!message.toolProgressLabel)
                                             ? <ThinkingIndicator color={theme.textMuted} isLight={theme.isLight} label={message.toolProgressLabel || undefined} />
                                             : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
+                                        {browsers.filter(row => row.assistantMessageId === message.id && row.conversationId === activeConversationId).map(row =>
+                                            <LiveBrowser key={row.toolId + ':' + row.browser.id} row={row} theme={theme} norwegian={settings.language === 'nb'} send={event => observer.current?.input(event)} />)}
                                         {message.role === 'user' && <ChatPhotos settings={settings} message={message} />}
                                         {!!message.artifacts?.length && message.artifacts.map((artifact, index) => <AiArtifactCard settings={settings} onDestination={onDestination} key={`${message.id}-artifact-${index}`} artifact={artifact} theme={theme} onOpenMessage={onOpenMailMessage} />)}
                                         {message.role === 'assistant' && !!message.durationMs && (

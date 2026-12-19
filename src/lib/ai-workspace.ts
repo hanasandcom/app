@@ -404,6 +404,11 @@ export function observeAiWorkspace(settings: AppSettings, receive: (event: Recor
     }
     void connect()
     return {
+        input(event: object) {
+            if (!controller.signal.aborted && authenticated && active?.readyState === WebSocket.OPEN) {
+                try { active.send(JSON.stringify(event)) } catch { active.close() }
+            }
+        },
         send(notice: import('./ai-image-slots').ImageNotice) {
             if (controller.signal.aborted) return
             const serialized = JSON.stringify(notice)
