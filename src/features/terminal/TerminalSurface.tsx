@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../../components/VoiceTextInput'
 import { AppState, Platform, StyleSheet, View, type GestureResponderEvent, type TextInput } from 'react-native'
 import { Text } from '../../components/LocalizedText'
-import { useAppTheme } from '../../theme/context'
+import { ConnectionIndicator } from './ConnectionIndicator'
 import type { TerminalChannel } from './channel'
 import { CELL_BACKGROUND, type TerminalCell } from './cells'
 import { TerminalInputFence } from './input'
@@ -22,7 +22,6 @@ export interface TerminalSurfaceProps {
 
 /** A fixed cell viewport: output never shares a native host with the keyboard composer. */
 export function TerminalSurface({ channel, active, onFailure, fill = false }: TerminalSurfaceProps) {
-    const theme = useAppTheme()
     const [foreground, setForeground] = useState(AppState.currentState === 'active')
     const [snapshot, setSnapshot] = useState<TerminalSnapshot | null>(null)
     const [draft, setDraft] = useState('')
@@ -146,8 +145,7 @@ export function TerminalSurface({ channel, active, onFailure, fill = false }: Te
     const frame = visible && engine.current?.matches(channel) ? snapshot?.frame : null
 
     return (
-        <View style={[styles.container, fill && { flex: 1, minHeight: 0 }]}>
-            <Text style={{ color: theme.textMuted }}>{snapshot?.state === 'ready' ? 'Connected' : snapshot?.state === 'closed' ? 'Closed' : 'Connecting'}{snapshot?.message ? ` · ${snapshot.message}` : ''}</Text>
+        <View style={fill ? { flex: 1, minHeight: 0 } : undefined}>
             <Text
                 pointerEvents='none'
                 allowFontScaling={false}
@@ -160,7 +158,7 @@ export function TerminalSurface({ channel, active, onFailure, fill = false }: Te
             <View
                 key={`viewport:${context}`}
                 accessibilityLabel='Terminal output. Tap to type; swipe to scroll history.'
-                style={[styles.viewport, fill && { flex: 1, height: undefined, minHeight: 240 }]}
+                style={[styles.viewport, fill && { flex: 1, height: undefined, minHeight: 0 }]}
                 onLayout={event => setBounds({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
                 onStartShouldSetResponder={() => !!owned()}
                 onMoveShouldSetResponder={() => !!owned()}
@@ -208,6 +206,7 @@ export function TerminalSurface({ channel, active, onFailure, fill = false }: Te
                     snapshot.cursorStyle === 'underline' && { transform: [{ translateY: LINE_HEIGHT - 2 }] },
                 ]} />}
             </View>
+            {visible && snapshot?.state === 'connecting' && <ConnectionIndicator channel={channel} />}
             <VoiceTextInput
                 voiceInput={false}
                 key={`keyboard:${host}:${visible}`}
@@ -248,7 +247,6 @@ function Cell({ cell, width, blink }: { cell: TerminalCell; width: number; blink
 }
 
 const styles = StyleSheet.create({
-    container: { gap: 10 },
     viewport: { height: 360, width: '100%', backgroundColor: CELL_BACKGROUND, overflow: 'hidden' },
     measure: { position: 'absolute', opacity: 0, fontFamily: MONOSPACE, fontSize: FONT_SIZE, lineHeight: LINE_HEIGHT, alignSelf: 'flex-start' },
     cursor: { position: 'absolute', borderWidth: 1, borderColor: '#e5e5e5', backgroundColor: '#e5e5e533' },

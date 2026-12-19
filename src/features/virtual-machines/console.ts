@@ -26,10 +26,14 @@ export type ConsoleOptions = {
 }
 export type VmConsole = {
     id: string; opened: Promise<void>
+    readonly startupEstimate?: number
+    readonly reconnecting?: boolean
     subscribe(listener: (event: ConsoleEvent) => void): () => void
     input(data: string): boolean; resize(cols: number, rows: number): void; close(): void
 }
 let sessionSequence = 0
+// Time to first interactive console. Only timings are retained for this app session.
+const bootTimes = new Map<string, number>()
 const defaults: ConsoleDependencies = {
     loadVm: api.loadVm, loadPublicServices: api.loadPublicServices, power: api.power,
     ticket: consoleTicket,
@@ -52,6 +56,8 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
     const listeners = new Set<(event: ConsoleEvent) => void>(), queue: string[] = []
     let state: ConsoleEvent & { type: 'state' } = { type: 'state', state: 'connecting', message: 'Checking current VM access…' }
     let socket: ConsoleSocket | undefined, closed = false, accepted = false, sent = false, effect = false, queueBytes = 0, sessionBytes = 0
+    const timingKey = JSON.stringify([s.apiBaseUrl, s.userId, s.impersonatingUserId, s.selectedOrganizationId, target])
+    let startedAt = 0, retrying = false
     let width = 100, height = 30, windowAt = Date.now(), inputBytes = 0, inputs = 0, resizes = 0
     let flushTimer: ReturnType<typeof setTimeout> | undefined, reconnectTimer: ReturnType<typeof setTimeout> | undefined
     let renewal: ReturnType<typeof setTimeout> | undefined
@@ -79,6 +85,7 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
     const reconnect = () => {
         if (closed || reconnectTimer) return
         clearTimeout(renewal)
+        retrying = true
         change({ type: 'state', state: 'connecting', message: 'Connection lost. Reconnecting automatically…' })
         reconnectTimer = setTimeout(() => { reconnectTimer = undefined; void connectSocket().catch(() => close('Console access could not be refreshed. Reopen the console to try again.')) }, 2000)
     }
@@ -116,8 +123,13 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
         if (!current()) return
         const value = requireCurrent(s, vm); requireManage(s, permission, target)
         if (value.deleted_at) throw new VmError('Restore this VM before opening its console.')
-        if (value.status?.toLowerCase() === 'stopped') {
-            effect = true; change({ type: 'state', state: 'connecting', message: 'Starting VM...' })
+        const status = value.status?.toLowerCase() || ''
+        if (['stopped', 'starting', 'provisioning', 'restarting'].includes(status)) {
+            startedAt = Date.now()
+            change({ type: 'state', state: 'connecting', message: 'Starting VM...' })
+        }
+        if (status === 'stopped') {
+            effect = true
             let timeout: ReturnType<typeof setTimeout> | undefined
             const startController = new AbortController()
             let timedOut = false
@@ -209,6 +221,12 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
                         if (message.username !== target) throw new Error()
                         clearTimeout(renewal)
                         renewal = setTimeout(renew, 15000)
+                        if (startedAt && status === 'stopped') {
+                            const duration = Math.max(1000, Math.min(120000, Date.now() - startedAt))
+                            bootTimes.set(timingKey, Math.round(((bootTimes.get(timingKey) ?? duration) + duration) / 2))
+                        }
+                        startedAt = 0
+                        retrying = false
                         accepted = true
                         change({ type: 'state', state: 'ready', message: 'Console connected' })
                         if (!settled) { settled = true; resolveOpened() }
@@ -232,6 +250,8 @@ export function openVmConsole(settings: AppSettings, ops: VmController, operatio
         await connectSocket()
     })().catch(error => close(error instanceof VmError ? error.message : 'The console could not be opened. Refresh the VM and try again.'))
     return {
+        get startupEstimate() { return startedAt ? startedAt + (bootTimes.get(timingKey) ?? 15000) : undefined },
+        get reconnecting() { return retrying && !startedAt },
         id: `${nonce}:${++sessionSequence}:${target}`, opened,
         subscribe(listener) { try { listener(state) } catch { close('Console display failed. Reopen manually.'); return () => {} } if (closed) return () => {}; listeners.add(listener); if (queue.length && !flushTimer) flushTimer = setTimeout(flush, 0); return () => { listeners.delete(listener) } },
         input(data) {

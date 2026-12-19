@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useVmDisplayNames } from '../features/virtual-machines/displayNames'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
@@ -44,6 +45,7 @@ function deletionCountdown(deleteAfter: string | null, now: number) {
 export function VirtualMachinesScreen(props: VirtualMachinesScreenProps) { return <VmWorkspaceScreen key={vmScope(props.settings)} {...props} /> }
 function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: VirtualMachinesScreenProps) {
     const theme = useAppTheme()
+    const insets = useSafeAreaInsets()
     const services = useMemo(() => injected || vmServices, [injected])
     const names = useVmDisplayNames(settings)
     const w = useVmWorkspace(settings, services)
@@ -460,9 +462,6 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                                 {powerProgress?.target === vm.name && <View style={{ gap: 3, paddingTop: 2 }}>{powerProgress.lines.slice(-5).map((line, index) => <VmText key={`${index}-${line}`}>{line}</VmText>)}</View>}
                                 {consoleInline && w.channel && <View style={{ gap: 8 }}>
                                     <Text style={{ color: theme.text, fontWeight: '700' }}>{vm.name} console</Text>
-                                    {starting && <VmText strong>Starting VM...</VmText>}
-                                    {starting && !!w.bootStatus && <VmText>{w.bootStatus}</VmText>}
-                                    {starting && !!w.boot && <VmText>{w.boot}</VmText>}
                                     <TerminalSurface key={w.channel.id} channel={w.channel} active={w.visible} onFailure={() => { w.dismissPrivate(); setConsoleTarget('') }} />
                                 </View>}
                             </GlassCard>
@@ -485,9 +484,9 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
             </View>
         </Modal>
         <Modal visible={consoleModalOpen && !!consoleTarget && !!w.channel} animationType='slide' presentationStyle='fullScreen' onRequestClose={() => { w.dismissPrivate(); setConsoleTarget(''); setConsoleModalOpen(false) }}>
-            <View style={{ flex: 1, padding: 16, paddingTop: 54, paddingBottom: 28, backgroundColor: theme.background }}>
-                <GlassCard style={{ flex: 1, minHeight: 0, gap: 12, padding: 14, backgroundColor: theme.backgroundAlt }}>
-                    <View style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <View style={{ flex: 1, paddingHorizontal: 8, paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: theme.background }}>
+                <GlassCard style={{ flex: 1, minHeight: 0, gap: 6, padding: 8, backgroundColor: theme.backgroundAlt }}>
+                    <View style={{ minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                         <Text accessibilityRole='header' style={{ flex: 1, color: theme.text, fontSize: 18, fontWeight: '700' }}>{consoleTarget} console</Text>
                         <Pressable accessibilityRole='button' accessibilityLabel='Close console' onPress={() => { w.dismissPrivate(); setConsoleTarget(''); setConsoleModalOpen(false) }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><X size={18} color={theme.text} /></Pressable>
                     </View>

@@ -325,3 +325,28 @@ test('a failed workspace check never sends credentials to a console', async () =
     expect(f.urls).toHaveLength(0)
     expect(f.socket.sent).toHaveLength(0)
 })
+
+test('a boot keeps its estimate through transient retries, then clears it at first ready', async () => {
+    const f = fixture({ status: 'Stopped' })
+    await tick()
+    const eta = f.channel.startupEstimate
+    expect(eta).toBeGreaterThan(Date.now())
+    f.socket.open()
+    f.socket.message({ type: 'status', message: 'Waiting for console' })
+    expect(f.channel.startupEstimate).toBe(eta)
+    f.socket.onerror?.()
+    expect(f.channel.startupEstimate).toBe(eta)
+    expect(f.channel.reconnecting).toBe(false)
+    f.channel.close()
+    const ready = fixture({ status: 'Starting' })
+    await tick()
+    expect(ready.starts).toEqual([])
+    expect(ready.channel.startupEstimate).toBeGreaterThan(Date.now())
+    ready.socket.open()
+    ready.socket.message({ type: 'ready', username: 'synthetic-vm' })
+    await ready.channel.opened
+    expect(ready.channel.startupEstimate).toBeUndefined()
+    ready.socket.onerror?.()
+    expect(ready.channel.reconnecting).toBe(true)
+    ready.channel.close()
+})
