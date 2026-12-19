@@ -69,7 +69,8 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
     private let speaker = AVSpeechSynthesizer()
     private let engine = AVAudioEngine()
     private var listening = false
-    private var cuePlaying = false
+    // Querying isSpeaking synchronously can deadlock the UI against the TTS worker.
+    private var currentSpeech: AVSpeechUtterance?
     private var generation = 0
     private var active = false
     private var ended = false
@@ -217,7 +218,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
             update.supportsDTMF = false
             provider.reportCall(with: id, updated: update)
         }
-        if speaker.isPaused { speaker.continueSpeaking() }
+        if currentSpeech != nil { speaker.continueSpeaking() }
         advance()
     }
 
@@ -225,7 +226,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         guard start.path == .system else { return }
         active = false
         stopListening()
-        if speaker.isSpeaking { speaker.pauseSpeaking(at: .immediate) }
+        if currentSpeech != nil { speaker.pauseSpeaking(at: .immediate) }
     }
 
     func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
@@ -257,7 +258,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         guard start.path == .system else { return finish(report: false) }
         active = false
         stopListening()
-        speaker.stopSpeaking(at: .immediate)
+        if currentSpeech != nil { currentSpeech = nil; speaker.stopSpeaking(at: .immediate) }
         controller.request(CXTransaction(action: CXEndCallAction(call: id))) { [weak self] error in
             if error != nil { DispatchQueue.main.async { self?.finish() } }
         }
@@ -267,7 +268,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         guard !ended else { return }
         ended = true
         stopListening()
-        speaker.stopSpeaking(at: .immediate)
+        if currentSpeech != nil { currentSpeech = nil; speaker.stopSpeaking(at: .immediate) }
         if let interruption { NotificationCenter.default.removeObserver(interruption) }
         if let background { NotificationCenter.default.removeObserver(background) }
         let path = start.path
@@ -291,12 +292,13 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
     }
 
     private func advance() {
-        guard active, !ended, !waiting, !speaker.isSpeaking, !listening else { return }
+        guard active, !ended, !waiting, currentSpeech == nil, !listening else { return }
         if let text = queued {
             queued = nil
             let utterance = AVSpeechUtterance(string: text)
             utterance.voice = AVSpeechSynthesisVoice(language: locale)
             emit("speaking", "")
+            currentSpeech = utterance
             speaker.speak(utterance)
             return
         }
@@ -328,11 +330,11 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
     }
 
     func cue(_ language: String) {
-        guard waiting, active, !ended, !speaker.isSpeaking else { return }
+        guard waiting, active, !ended, currentSpeech == nil else { return }
         let text = ["nb": "Et øyeblikk.", "no": "Et øyeblikk.", "en": "One moment.", "es": "Un momento."][language] ?? "Hmm."
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice(language)
-        cuePlaying = true
+        currentSpeech = utterance
         speaker.speak(utterance)
     }
 
@@ -341,17 +343,18 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         waiting = false
         if let selected = voice(language) { locale = selected.language }
         queued = text.isEmpty ? nil : text
-        if cuePlaying { speaker.stopSpeaking(at: .immediate) }
-        cuePlaying = false
+        // If the short cue is still playing, its delegate delivers the queued reply.
         advance()
     }
 
-    private func resume() {
+    private func resume(after utterance: AVSpeechUtterance) {
+        guard currentSpeech === utterance else { return }
+        currentSpeech = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.advance() }
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { resume() }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { resume() }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { resume(after: utterance) }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { resume(after: utterance) }
 }
 
 // Each tap owns one utterance. Keep a short pre-roll so initial consonants survive.
