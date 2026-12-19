@@ -264,7 +264,7 @@ test('replacing the keyed native target rejects a delayed old event through curr
     dispatch(corrected, 'Corrected retained draft')
     expect(prompt).toBe('Corrected retained draft')
     const component = await Bun.file(new URL('../components/AiMetricsPrompt.tsx', import.meta.url)).text()
-    expect(component).toContain('<TextInput key={inputGeneration}')
+    expect(component).toContain('<VoiceTextInput key={inputGeneration}')
     expect(component).toContain('value={prompt} onChangeText={value => edit(value, inputGeneration)}')
     const edit = component.slice(component.indexOf('function edit('), component.indexOf('function review('))
     expect(edit).not.toContain('generation.current++')

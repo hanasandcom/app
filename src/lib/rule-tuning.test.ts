@@ -367,7 +367,7 @@ test('acknowledgement target from a prior preview cannot acknowledge a refreshed
 test('native host replacements are wired at operation, clear and context boundaries, not each keystroke', async () => {
     const editor = await Bun.file(new URL('../components/RuleTuningEditor.tsx', import.meta.url)).text()
     const panel = await Bun.file(new URL('../components/RuleReprocessPanel.tsx', import.meta.url)).text()
-    expect(editor).toContain('<TextInput key={`text:${nativeKey}`}')
+    expect(editor).toContain('<VoiceTextInput key={`text:${nativeKey}`}')
     expect(editor).toContain('context.current.signal !== signal || context.current.scope !== scope')
     expect(editor).toContain('useTuningHostBoundary(signal, access.scope)')
     expect(editor).toContain('if (value === null || current.current.json === null) { inputGeneration.current++; renewHosts() }')

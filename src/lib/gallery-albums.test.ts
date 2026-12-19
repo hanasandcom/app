@@ -7,6 +7,10 @@ let reply: unknown
 let status = 200
 let image: Response | null = null
 let pendingImage: (() => Promise<Response>) | null = null
+// Exercise authenticated fetches with an empty on-device thumbnail cache.
+mock.module('expo-crypto', () => ({ CryptoDigestAlgorithm: { SHA256: 'SHA-256' }, digestStringAsync: async (_algorithm: string, value: string) => value }))
+mock.module('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null } }))
+mock.module('expo-file-system', () => ({ Directory: class {}, File: class {}, Paths: {} }))
 mock.module('./api', () => ({ apiFetch: async (settings: AppSettings, url: string, init: RequestInit) => {
     calls.push({ settings, url, init })
     if (pendingImage) return pendingImage()

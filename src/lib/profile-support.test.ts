@@ -5,7 +5,10 @@ let calls: Array<{ url: string; init: RequestInit }> = []
 let respond = () => Response.json({ tickets: [] })
 mock.module('react-native', () => ({ Platform: { OS: 'ios' }, Alert: {}, Text: 'Text', TextInput: 'TextInput', View: 'View' }))
 mock.module('react-native-passkeys', () => ({ create: async () => null, isSupported: () => false }))
-mock.module('./api', () => ({ apiFetch: async (_settings: AppSettings, url: string, init: RequestInit) => { calls.push({ url, init }); return respond() } }))
+mock.module('./api', () => ({
+    identityApiUrl: () => { throw new Error('Support must not use Identity routes.') },
+    apiFetch: async (_settings: AppSettings, url: string, init: RequestInit) => { calls.push({ url, init }); return respond() },
+}))
 const { AccountRequestError, fetchAccountSupportTickets, fetchSupportMessages, sendSupportMessage, sendSupportFeedback, supportTicketAccess, supportAccountScope } = await import('./profile-api')
 const settings = { apiBaseUrl: 'https://api.example.test/api', userId: 'synthetic-owner', authToken: 'synthetic-session', impersonationToken: '', impersonatingUserId: '', selectedOrganizationId: 'unrelated-org' } as AppSettings
 const id = '11111111-1111-4111-8111-111111111111'
@@ -154,6 +157,7 @@ test('ticket paths accept UUID versions1–8 instead of artificially rejecting v
 // The navigation transition is the same state used by the panel's conditional
 // list/conversation/composer rendering. GUI coverage uses the100-ticket fixture.
 mock.module('expo-crypto', () => ({ randomUUID: () => id }))
+mock.module('../components/VoiceTextInput', () => ({ VoiceTextInput: () => null }))
 mock.module('../components/ui', () => ({ GlassCard: 'GlassCard', InlineNotice: 'InlineNotice', PillButton: 'PillButton', SectionTitle: 'SectionTitle' }))
 mock.module('../theme/context', () => ({ useAppTheme: () => ({}) }))
 const { supportNavigation } = await import('../components/ProfileSupportPanel')
@@ -211,7 +215,7 @@ test('customer Support native targets cannot restore cleared text or retarget an
     for (const change of [{ mounted: false }, { writing: true }, { locked: true }, { generation: state.generation + 1 }, { selection: 'third' }])
         expect(canEditCustomerSupportInput({ ...state, ...change }, state.generation, state.selection)).toBe(false)
     const source = await Bun.file(new URL('../components/ProfileSupportPanel.tsx', import.meta.url)).text()
-    expect(source).toContain('<TextInput key={`support:${nativeKey}`}')
+    expect(source).toContain('<VoiceTextInput key={`support:${nativeKey}`}')
     expect(source).toContain('generation: inputGeneration.current, selection: selectedId.current }, capturedGeneration, ticketId)')
     expect(source).toContain('submitting.current = true; renewInputs()')
     expect(source).toContain('finally { submitting.current = false; if (mounted.current) { renewInputs(); setBusy(false) } }')

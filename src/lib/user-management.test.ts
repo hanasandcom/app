@@ -140,7 +140,9 @@ test('screen binds native targets/lifecycle and exposes incompatible impersonati
     expect(detail).toContain('key={`user-detail:${boundary}:${user.id}`}')
     expect(detail).toContain('label=\'Impersonation unavailable\' disabled')
     expect(detail).not.toContain('startMobileImpersonation'); expect(screen).not.toContain('startMobileImpersonation')
-    expect(screen).not.toContain('setInterval'); expect(screen).not.toContain('AsyncStorage')
+    expect(screen).toContain('if (visible() && !operations.current.pending) void refresh(false)')
+    expect(screen).toContain('clearInterval(timer)')
+    expect(screen).not.toContain('AsyncStorage')
 })
 
 

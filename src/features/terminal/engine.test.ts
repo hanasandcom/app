@@ -117,7 +117,7 @@ describe('actual xterm parser and channel lifecycle', () => {
         const source = readFileSync(`${import.meta.dir}/TerminalSurface.tsx`, 'utf8')
         expect(source).toContain('engine.current?.dispose(); engine.current = null')
         expect(source).toContain('current.current.visible = false')
-        expect(source).toContain('key={`composer:${host}:${visible}`}')
+        expect(source).toContain('key={`keyboard:${host}:${visible}`}')
         expect(source).toContain('key={`viewport:${context}`}')
         expect(source).toContain('current.current.host = \'retired\'')
         expect(source).toContain('live.context === context')
