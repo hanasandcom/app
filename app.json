@@ -12,7 +12,7 @@
       "**/*"
     ],
     "ios": {
-      "buildNumber": "107",
+      "buildNumber": "108",
       "supportsTablet": true,
       "icon": "./assets/icon.png",
       "bundleIdentifier": "com.hanasand.app",
@@ -25,6 +25,7 @@
         ]
       },
       "infoPlist": {
+        "UIBackgroundModes": ["audio"],
         "ITSAppUsesNonExemptEncryption": false,
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": false,
@@ -45,6 +46,7 @@
         }
       ],
       "./plugins/withIosPodDeploymentTarget",
+      "./plugins/withCallModel",
       "expo-camera",
       "expo-media-library",
       "expo-secure-store",

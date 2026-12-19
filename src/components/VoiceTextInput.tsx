@@ -12,6 +12,10 @@ type VoiceContextValue = { activeId: string; toggle: (target: VoiceInputRequest)
 type VoiceTextInputProps = TextInputProps & { voiceInput?: boolean }
 const VoiceInputContext = createContext<VoiceContextValue | null>(null)
 
+export function useDictating() {
+    return !!useContext(VoiceInputContext)?.activeId
+}
+
 function combineSpeech(base: string, transcript: string) {
     if (!base) return transcript
     if (!transcript) return base

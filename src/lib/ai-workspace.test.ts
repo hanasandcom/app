@@ -349,3 +349,14 @@ it('keeps the displayed order for mail follow-ups without sending bodies or snip
     expect(api.workspaceMessages([card], [])[0].interrupted).toBeUndefined()
     expect(api.conversationContext([card], [])[0].content).not.toContain('Private body')
 })
+
+it('keeps call instructions out of the synced transcript and preserves tool selection', async () => {
+    await api.runHanasandPrompt(settings, 'voice-chat', 'start den øverste', [],
+        () => {}, new AbortController().signal, undefined, undefined, [], 'reply', 'spoken', [], { voiceLanguage: 'nb', visibleVmIds: ['example'] })
+    expect(FakeSocket.sent[0]).toMatchObject({
+        userMessage: { id: 'spoken', content: 'start den øverste' },
+        visibleVmIds: ['example'],
+        priority: 'instant',
+        messages: [{ role: 'system', content: expect.stringContaining('Live voice call') }, { role: 'user', content: 'start den øverste' }],
+    })
+})

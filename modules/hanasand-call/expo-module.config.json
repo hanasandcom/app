@@ -1,0 +1,7 @@
+{
+  "platforms": ["apple"],
+  "apple": {
+    "modules": ["HanasandCallModule"],
+    "podspecPath": "ios/HanasandCall.podspec"
+  }
+}

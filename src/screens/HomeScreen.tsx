@@ -9,7 +9,9 @@ import { shortcutDefault, shortcutRoutes } from '../lib/shortcut-routes'
 import type { SiteNavigationItem } from '../data/site-navigation'
 import { HostPowerControls } from '../features/virtual-machines/HostPowerControls'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { VoiceTextInput } from '../components/VoiceTextInput'
+import { spokenReply } from '../lib/call-reply'
+import { useAgentCall } from '../components/useAgentCall'
+import { useDictating, VoiceTextInput } from '../components/VoiceTextInput'
 import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text, TextInput } from '../components/LocalizedText'
 import { randomUUID } from 'expo-crypto'
@@ -20,7 +22,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-worklets'
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Mask, Path, Rect, Stop, Text as SvgText } from 'react-native-svg'
-import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, ImagePlus, Mail, Paperclip, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
+import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, ImagePlus, Mail, Paperclip, Pencil, Phone, PhoneOff, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
 import type { AiChatMessage, AiRunDetails, AiStructuredArtifact, AppSettings } from '../types'
 import { fetchDesktopAgentStatus, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
 import { loadGalleryAlbumImage } from '../lib/gallery-albums'
@@ -327,13 +329,18 @@ export function HomeScreen({
     const tipEligible = !shortcut && isFocused && hasExistingChats && !!settings.userId
     const showTip = tipEligible && tip?.userId === settings.userId && (!tip.historySeen || !tip.newChatSeen)
     const readOnly = activeConversation?.collaboration?.role === 'reviewer'
+    const dictating = useDictating()
+    const call = useAgentCall(JSON.stringify([workspaceScope, activeConversationId]), settings.language, async (text, lang) => {
+        const result = await submitPrompt(true, text, lang)
+        return typeof result === 'string' ? result : undefined
+    })
     const historySwipe = useMemo(() => Gesture.Pan()
         .activeOffsetX(20)
         .failOffsetY([-14, 14])
-        .enabled(!busy && !workspaceLoading && conversations.some(item => !item.archivedAt))
+        .enabled(!call.active && !busy && !workspaceLoading && conversations.some(item => !item.archivedAt))
         .onEnd(event => {
             if (event.translationX > 80) runOnJS(setHistoryVisible)(true)
-        }), [busy, conversations, workspaceLoading])
+        }), [busy, call.active, conversations, workspaceLoading])
 
     useEffect(() => {
         Animated.spring(promptOffset, {
@@ -360,12 +367,12 @@ export function HomeScreen({
     }, [])
     useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; runControllerRef.current?.abort() } }, [])
     useEffect(() => {
-        if (!quickPrompt.trim()) return
+        if (call.active || !quickPrompt.trim()) return
         setSelectedAgent('hanasand')
         setPrompt(quickPrompt)
         setHandoffPending(true)
         onQuickPromptConsumed?.()
-    }, [quickPrompt, onQuickPromptConsumed])
+    }, [call.active, quickPrompt, onQuickPromptConsumed])
     useEffect(() => {
         const controller = new AbortController()
         membershipRequestInFlight.current = true
@@ -827,8 +834,10 @@ export function HomeScreen({
         if (!transcript.current || selectedConversationRef.current !== activeConversationId) throw new Error()
         return captureRef(transcript, { format: 'jpg', quality: 0.78, ...captureSize.current, result: 'base64' })
     }
-    async function submitPrompt(askAi = false) {
-        const trimmed = prompt.trim()
+    async function submitPrompt(askAi = false, transcript?: string, voiceLanguage?: string) {
+        const voiceCall = transcript !== undefined
+        if (call.active && !voiceCall) return
+        const trimmed = (transcript ?? prompt).trim()
         const direct = shortcutDefault(routes)
         if (!askAi && direct) return selectRoute(direct)
         if (!askAi && !promptImages.length && onNavigate(trimmed)) { setPrompt(''); return }
@@ -926,7 +935,7 @@ export function HomeScreen({
                 const current = aiMessagesRef.current.find(item => item.id === assistantId)
                 if (current?.toolProgressLabel === progress && JSON.stringify(current?.toolActivities) === JSON.stringify(activities)) return
                 void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
-            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, { visibleVmIds: visibleIds })
+            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, { visibleVmIds: visibleIds, voiceLanguage })
             if (needsDesktop(reply, promptImages.length)) {
                 const stillActive = () => !controller.signal.aborted && currentAccountScope.current === accountScope
                     && selectedConversationRef.current === conversation?.id && !settings.impersonationToken
@@ -937,6 +946,7 @@ export function HomeScreen({
                 reply.artifacts = []
             }
             if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content: reply.message, pending: false, durationMs: reply.durationMs, thoughtSummary: reply.thoughtSummary, toolProgressLabel: undefined, toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries, artifacts: reply.artifacts } : item))
+            if (voiceCall && !controller.signal.aborted) return spokenReply(reply, voiceLanguage === 'nb' || voiceLanguage === 'es' ? voiceLanguage : 'en')
             if (controller.signal.aborted || !visibleRef.current || selectedConversationRef.current !== conversation.id) return
             const searches = reply.artifacts?.filter(item => item.type === 'mail_search_results')
             const search = !reply.artifacts?.some(item => item.type === 'mail_message') && searches?.length === 1 ? searches[0].data : undefined
@@ -981,8 +991,8 @@ export function HomeScreen({
                 left={shortcut ? <Pressable accessibilityLabel='Close chat' accessibilityRole='button' onPress={onClose} style={{ padding: 9, backgroundColor: theme.surface, borderRadius: 18 }}><X color={theme.text} size={20} /></Pressable> : undefined}
                 showWorkspaceControls={!shortcut} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={<View style={{ position: 'relative', flexDirection: 'row', gap: spacing.xs }}>
                     {showTip && tip && <ChatOnboardingTip history={!tip.historySeen} label={historyText(tip.historySeen ? 'New chat' : 'Chat history', settings.language)} onPress={() => setTip(null)} />}
-                    <Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => { setTip(null); setHistoryVisible(value => !value) }} disabled={busy || workspaceLoading} style={{ zIndex: 2, width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable>
-                    <Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ zIndex: 2, width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable>
+                    <Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => { setTip(null); setHistoryVisible(value => !value) }} disabled={call.active || busy || workspaceLoading} style={{ zIndex: 2, width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable>
+                    <Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={call.active || busy || workspaceLoading} style={{ zIndex: 2, width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable>
                 </View>}>
                 <View style={styles.aiRoot} onLayout={event => setAiRootHeight(event.nativeEvent.layout.height)}>
                     {showNewChatWelcome && !shortcut && <View pointerEvents='box-none' style={{ position: 'absolute', zIndex: 2, left: spacing.sm, right: spacing.sm, bottom: Math.max(0, (aiRootHeight + promptHeight) / 2) + 14, alignItems: 'center', gap: spacing.sm }}>
@@ -1087,7 +1097,7 @@ export function HomeScreen({
                         {modelMenuOpen && <View style={{ position: 'absolute', left: 0, bottom: 42, zIndex: 20, minWidth: 160, padding: 5, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
                             {([['hanasand', 'Hanasand GPT'], ['chatgpt', 'ChatGPT']] as const).map(([agent, label]) => <Pressable key={agent} accessibilityRole='button' accessibilityState={{ selected: selectedAgent === agent, disabled: agent === 'chatgpt' && !canUseChatGpt }} disabled={busy || agent === 'chatgpt' && !canUseChatGpt} onPress={() => { setSelectedAgent(agent); setModelMenuOpen(false) }} style={{ paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, opacity: agent === 'chatgpt' && !canUseChatGpt ? 0.45 : 1 }}><Text style={{ color: selectedAgent === agent ? theme.accent : theme.text, fontWeight: '600' }}>{label}</Text></Pressable>)}
                         </View>}
-                        <Pressable accessibilityRole='button' accessibilityLabel='Choose AI model' accessibilityState={{ expanded: modelMenuOpen }} disabled={busy} onPress={() => setModelMenuOpen(value => !value)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5 }}>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Choose AI model' accessibilityState={{ expanded: modelMenuOpen }} disabled={busy || call.active} onPress={() => setModelMenuOpen(value => !value)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5 }}>
                             <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>{selectedAgent === 'chatgpt' ? 'ChatGPT' : 'Hanasand GPT'}</Text><ChevronDown size={14} color={theme.textMuted} />
                         </Pressable>
                     </View>}
@@ -1107,12 +1117,14 @@ export function HomeScreen({
                             </Pressable>)}
                         </ScrollView>}
                         <View onLayout={event => setPromptHeight(event.nativeEvent.layout.height)} style={[styles.promptShell, keyboardVisible && { marginBottom: keyboardHeight }]}>
-                            <Pressable accessibilityRole='button' accessibilityLabel='Attach images' accessibilityState={{ disabled: busy || selectedAgent !== 'hanasand' }} disabled={busy || selectedAgent !== 'hanasand'} onPress={() => void pickPromptImages()} style={{ padding: 4, opacity: selectedAgent === 'hanasand' ? 1 : 0.45 }}>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Attach images' accessibilityState={{ disabled: call.active || busy || selectedAgent !== 'hanasand' }} disabled={call.active || busy || selectedAgent !== 'hanasand'} onPress={() => void pickPromptImages()} style={{ padding: 4, opacity: selectedAgent === 'hanasand' ? 1 : 0.45 }}>
                                 <ImagePlus color={theme.textMuted} size={17} strokeWidth={2} />
                             </Pressable>
                             <Sparkles color={theme.textMuted} size={15} strokeWidth={2.1} />
                             <VoiceTextInput
-                                value={prompt}
+                                editable={!call.active}
+                                voiceInput={!call.active}
+                                value={call.label || prompt}
                                 onChangeText={setPrompt}
                                 placeholder={shortcut ? (settings.language === 'nb' ? 'Hva vil du gjøre?' : settings.language === 'es' ? '¿Qué te gustaría hacer?' : 'What would you like to do?') : selectedAgent === 'chatgpt' ? 'Ask ChatGPT…' : 'Ask Hanasand GPT…'}
                                 placeholderTextColor={theme.textSoft}
@@ -1122,6 +1134,13 @@ export function HomeScreen({
                                 onBlur={() => { setPromptFocused(false); setModelMenuOpen(false) }}
                                 onSubmitEditing={() => void submitPrompt()}
                             />
+                            {call.available && (call.active || (selectedAgent === 'hanasand' && !prompt && !promptImages.length && !dictating)) && <Pressable
+                                accessibilityRole='button' accessibilityLabel={call.active ? 'End call' : 'Call Hanasand AI'}
+                                disabled={!call.active && (busy || workspaceLoading || readOnly || contextBlocked)}
+                                hitSlop={5} onPress={() => { setModelMenuOpen(false); void call.toggle() }}
+                                style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: call.active ? theme.danger : 'transparent' }}>
+                                {call.active ? <PhoneOff size={16} color='#fff' /> : <Phone size={17} color={theme.textMuted} />}
+                            </Pressable>}
                             {prompt.trim() || promptImages.length ? (
                                 <Pressable
                                     disabled={busy || workspaceLoading || readOnly || contextBlocked}

@@ -470,7 +470,7 @@ export async function runHanasandPrompt(
     assistantMessageId?: string,
     userMessageId?: string,
     attachments: AiPromptAttachment[] = [],
-    options?: { recoverResponse?: boolean; visibleVmIds?: string[] },
+    options?: { recoverResponse?: boolean; visibleVmIds?: string[]; voiceLanguage?: string },
 ): Promise<AiRunDetails> {
     const authRefreshWindowMs = 30_000
     let activeSettings = settings
@@ -502,6 +502,9 @@ export async function runHanasandPrompt(
                 if (sent || !authenticated || !snapshotClients) return
                 const client = snapshotClients.slice().sort((a, b) => (b.model?.tps || 0) - (a.model?.tps || 0))[0]
                 if (!client?.name) { finish(new Error('No live model is connected.')); return }
+                const call = options?.voiceLanguage
+                    ? [{ role: 'system', content: 'Live voice call. Respond in the spoken language (' + options.voiceLanguage + '). Prefer one or two short sentences. Leave details in chat cards. No markdown or URLs.' }]
+                    : []
                 const content = images.length
                     ? [{ type: 'text', text: prompt || 'Please describe these images.' }, ...images.map(image => ({ type: 'image_url', image_url: { url: image.dataUrl } }))]
                     : prompt
@@ -515,7 +518,8 @@ export async function runHanasandPrompt(
                         createdAt: new Date().toISOString(),
                         ...(attachments.length ? { files: attachments.map(({ id, name, type }) => ({ id, name, type })) } : {}),
                     } : undefined,
-                    messages: [...context.map(({ role, content }) => ({ role, content })), { role: 'user', content }],
+                    ...(call.length ? { priority: 'instant' } : {}),
+                    messages: [...call, ...context.map(({ role, content }) => ({ role, content })), { role: 'user', content }],
                     maxTokens: 4096, temperature: 0.35,
                 }))
                 sent = true

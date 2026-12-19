@@ -24,3 +24,7 @@ ios/
 !/modules/hanasand-pinned-https/android/
 !/modules/hanasand-pinned-https/android/**
 /modules/hanasand-pinned-https/android/build/
+
+!/modules/hanasand-call/ios/
+!/modules/hanasand-call/ios/**
+/modules/hanasand-call/ios/call-base.bin
