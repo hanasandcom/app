@@ -302,3 +302,35 @@ it('renames and unarchives without resetting repository, model, shares or pins',
     await api.patchAiConversation(settings, chat, { archivedAt: null })
     expect(JSON.parse(String(calls[1].init.body))).toEqual({ archivedAt: null })
 })
+
+describe('public transcript', () => {
+    const trace = ['Checking the project.', '', '**Tool Call: List Directory**', 'Status: Completed', '', '# Files in /workspace/quickstart', 'No files found.', '', '**Tool Call: Terminal**', 'Status: Completed', '', 'Terminal:', '```', 'root private output', '```'].join('\n')
+    const row = { role: 'assistant' as const, id: 'a', createdAt: 1, content: trace }
+    it('marks the saved directory and terminal turn as incomplete without sending it back to the model', () => {
+        expect(api.workspaceMessages([row], [])[0]).toMatchObject({ content: '', interrupted: true })
+        expect(api.conversationContext([row], [])).toEqual([])
+        expect(row.content).toBe(trace)
+    })
+    it('keeps final prose and code and never leaks an unfinished terminal block', () => {
+        const answer = 'Here is your answer.\n```js\nreturn 1\n```'
+        expect(api.visibleAiResponse(trace + '\n\n' + answer)).toBe(answer)
+        expect(api.visibleAiResponse(trace.slice(0, -5))).toBe('')
+        expect(api.visibleAiResponse('Hello <tool_ca')).toBe('Hello ')
+        expect(api.workspaceMessages([{ ...row, pending: true }], [], 2)[0].interrupted).toBeUndefined()
+    })
+    it('keeps user text and structured results, hides internal rows', () => {
+        const messages = api.workspaceMessages([{ ...row, role: 'user' }, { ...row, role: 'tool' },
+            { ...row, toolActivities: [{ id: '1', label: 'Checking VM access', state: 'completed', targets: [{ id: '1', name: 'VM', type: 'vm' }] }] }], [])
+        expect(messages).toHaveLength(2)
+        expect(messages[0].content).toBe(trace)
+        expect(messages[1].interrupted).toBeUndefined()
+        expect(messages[1].toolActivities?.[0].targets).toHaveLength(1)
+    })
+})
+
+it('releases an orphaned placeholder after broker expiry but never expires queued portal work', () => {
+    const row = { id: 'a', role: 'assistant' as const, content: 'checking', createdAt: 1, pending: true }
+    expect(api.workspaceMessages([row], [], api.turnExpiryMs)[0].pending).toBeTrue()
+    expect(api.workspaceMessages([row], [], api.turnExpiryMs + 1)[0]).toMatchObject({ pending: false, interrupted: true })
+    expect(api.workspaceMessages([{ ...row, metadata: { promptPortalId: 'queued' } }], [], api.turnExpiryMs + 1)[0].pending).toBeTrue()
+})

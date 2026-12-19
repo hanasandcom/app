@@ -1,3 +1,4 @@
+import { publicAnswer } from './ai-transcript'
 import * as Crypto from 'expo-crypto'
 import type { AiChatMessage, AiRunDetails, AiStructuredArtifact, AppSettings } from '../types'
 import { apiFetch } from './api'
@@ -8,6 +9,7 @@ export type WorkspaceMessage = Omit<AiChatMessage, 'role'> & {
     role: 'user' | 'assistant' | 'tool'
     modelName?: string | null
     metadata?: Record<string, unknown>
+    interrupted?: boolean
     previewImages?: string[]
     previewSlots?: import('./ai-image-slots').ImageBatch['files']
 }
@@ -226,8 +228,26 @@ export function portalMessages(items: PromptPortalItem[]): WorkspaceMessage[] {
         ]
     })
 }
-export function workspaceMessages(messages: WorkspaceMessage[], portal: PromptPortalItem[]): WorkspaceMessage[] {
-    return [...messages, ...portalMessages(portal)].sort((left, right) => left.createdAt - right.createdAt)
+// The broker expires a live request in 12 minutes. Allow a minute for clock
+// skew and reconciliation before releasing an orphaned assistant placeholder.
+export const turnExpiryMs = 13 * 60_000
+export function expiredTurn(message: WorkspaceMessage, now: number) {
+    return message.role === 'assistant' && message.pending && !message.metadata?.promptPortalId && now - message.createdAt >= turnExpiryMs
+}
+export function workspaceMessages(messages: WorkspaceMessage[], portal: PromptPortalItem[], now = Date.now()): WorkspaceMessage[] {
+    return [...messages, ...portalMessages(portal)]
+        .filter(message => message.role !== 'tool')
+        .map(message => {
+            if (message.role !== 'assistant') return message
+            const { content, incomplete } = publicAnswer(message.content)
+            const hasResult = message.artifacts?.length || message.toolActivities?.some(tool => tool.targets?.length)
+            if (expiredTurn(message, now)) return { ...message, content: '', pending: false, interrupted: true, error: true }
+            if (!message.pending && !hasResult && (incomplete || !content.trim())) {
+                return { ...message, content: '', interrupted: true, error: true }
+            }
+            return content === message.content ? message : { ...message, content }
+        })
+        .sort((left, right) => left.createdAt - right.createdAt)
 }
 export function conversationContext(messages: WorkspaceMessage[], portal: PromptPortalItem[]): PromptContextMessage[] {
     return workspaceMessages(messages, portal)
@@ -241,11 +261,9 @@ export function conversationContext(messages: WorkspaceMessage[], portal: Prompt
 }
 
 export function visibleAiResponse(content: string) {
-    return content.replace(/<tool_call\b[^>]*>[\s\S]*?<\/tool_call>/gi, '')
-        .replace(/<tool_call\b[^>]*>[\s\S]*$/gi, '')
-        .replace(/<function=[a-z0-9_]+>[\s\S]*?<\/function>/gi, '')
-        .replace(/<function=[a-z0-9_]+>[\s\S]*$/gi, '')
-        .replace(/\n{3,}/g, '\n\n')
+    return publicAnswer(content).content
+        .replace(/(?:^|\n)\s*\*\*Tool Call:[^\n]*(?:\nStatus:[^\n]*)?$/i, '')
+        .replace(/<(?:t|to|too|tool|tool_|tool_c|tool_ca|tool_cal|tool_call|function)[^>\s]*$/i, '')
 }
 
 function safeArtifactText(value: unknown, limit: number) {
@@ -555,6 +573,6 @@ export async function runHanasandPrompt(
         activeSettings = await refreshSession()
         message = await connectAndRun(activeSettings)
     }
-    if (!message.trim()) throw Object.assign(new Error('The model returned an empty response. Please try again.'), { submitted: true })
+    if (!message.trim() && !artifacts.length && !toolUses.some(tool => tool.targets?.length)) throw Object.assign(new Error('No final answer was received.'), { submitted: true, interrupted: true })
     return { message, ...(toolUses.length ? { toolUses } : {}), ...(artifacts.length ? { artifacts } : {}) }
 }
