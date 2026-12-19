@@ -1,3 +1,6 @@
+import { MailAttachmentIcon } from '../components/MailAttachmentIcon'
+import { attachmentKind } from '../lib/mail-attachment-kind'
+import { openBrowserAsync } from 'expo-web-browser'
 import { DrivePreview } from '../components/DrivePreview'
 import { linkedDriveImages, pruneDriveContainers, removeDriveImageAnchors } from '../lib/mail-drive'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -147,6 +150,8 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         ...imageAttachments.map(item => ({ key: `attachment:${item.blobId}`, name: item.name, uri: '', attachment: item })),
         ...linkedImages,
     ], [imageAttachments, linkedImages])
+    const trayKind = attachmentKind(selectedMessage?.attachments ?? [], linkedImages.length > 0)
+    useEffect(() => { setAttachmentsCollapsed(false) }, [selectedMessage?.id])
     const activeDriveImage = linkedImages.find(item => item.key === previewAttachment?.key)
     const previewIndex = previewAttachment ? previewImages.findIndex(item => item.key === previewAttachment.key) : -1
     const previewPanResponder = useMemo(() => PanResponder.create({
@@ -722,13 +727,13 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                 }} style={styles.headerIconButton}><Search color={theme.text} size={18} /></Pressable>
                 <Pressable accessibilityRole='button' accessibilityLabel='Create message' onPress={() => compose('new')} disabled={!overview || loading || busy || !overview.canSend} style={({ pressed }) => [styles.createButton, pressed && { opacity: 0.82 }]}><Text style={styles.createLabel}>Create</Text></Pressable>
             </View> : undefined} showWorkspaceControls={view !== 'message'} overlay={view === 'message' && selectedMessage ? <View pointerEvents='box-none' style={styles.readerDockOverlay}>
-                {(selectedMessage.attachments.length > 0 || linkedImages.length > 0) && <View style={styles.readerAttachmentDock}>
+                {trayKind && !attachmentsCollapsed && <View style={styles.readerAttachmentDock}>
                     <View style={styles.attachmentControls}>
                         <Pressable accessibilityRole='button' onPress={() => void saveAttachments(selectingAttachments ? selectedMessage.attachments.filter(item => attachmentSelection.includes(`attachment:${item.blobId}`)) : selectedMessage.attachments, selectingAttachments ? linkedImages.filter(item => attachmentSelection.includes(item.key)) : linkedImages)} disabled={busy || selectingAttachments && !attachmentSelection.length} style={styles.attachmentControl}><ArrowDownToLine color={theme.textMuted} size={16} /><Text style={styles.attachmentControlLabel}>Save</Text></Pressable>
                         <Pressable accessibilityRole='button' onPress={() => { setSelectingAttachments(value => !value); setAttachmentSelection([]) }} style={styles.attachmentControl}><Text style={styles.attachmentControlLabel}>{selectingAttachments ? 'Done' : 'Select'}</Text></Pressable>
-                        <Pressable accessibilityRole='button' accessibilityLabel={attachmentsCollapsed ? 'Show attachments' : 'Hide attachments'} onPress={() => setAttachmentsCollapsed(value => !value)} style={styles.collapseAttachments}><ChevronDown color={theme.textMuted} size={18} style={attachmentsCollapsed ? { transform: [{ rotate: '180deg' }] } : undefined} /></Pressable>
+                        <Pressable accessibilityRole='button' accessibilityLabel='Hide attachments' onPress={() => setAttachmentsCollapsed(true)} style={styles.collapseAttachments}><ChevronDown color={theme.textMuted} size={18} /></Pressable>
                     </View>
-                    {!attachmentsCollapsed && <ScrollView horizontal removeClippedSubviews={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.attachmentStrip}>{selectedMessage.attachments.map(item => {
+                    <ScrollView horizontal removeClippedSubviews={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.attachmentStrip}>{selectedMessage.attachments.map(item => {
                         const key = `attachment:${item.blobId}`
                         const selected = attachmentSelection.includes(key)
                         const isImage = item.type.toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(item.name)
@@ -740,11 +745,11 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                         </Pressable>
                     })}{linkedImages.map(item => {
                         const selected = attachmentSelection.includes(item.key)
-                        return <Pressable key={item.key} accessibilityRole='button' accessibilityLabel={`Preview image ${item.name}`} accessibilityValue={{ text: driveStatus[item.key] || 'Loading' }} accessibilityState={{ selected }} onPress={() => selectingAttachments ? setAttachmentSelection(value => selected ? value.filter(id => id !== item.key) : [...value, item.key]) : setPreviewAttachment(item)} style={[styles.attachmentTile, selected && styles.attachmentTileSelected]}>
+                        return <Pressable key={item.key} accessibilityRole='button' accessibilityLabel={`Preview image ${item.name}`} accessibilityValue={{ text: driveStatus[item.key] || 'Loading' }} accessibilityState={{ selected }} onPress={() => selectingAttachments ? setAttachmentSelection(value => selected ? value.filter(id => id !== item.key) : [...value, item.key]) : driveStatus[item.key] === 'Open in Drive' || driveStatus[item.key] === 'Unavailable' ? void openBrowserAsync(item.viewUrl) : setPreviewAttachment(item)} style={[styles.attachmentTile, selected && styles.attachmentTileSelected]}>
                             <DrivePreview key={item.key} item={item} style={styles.attachmentThumbnail} onStatus={status => setDriveStatus(previous => previous[item.key] === status ? previous : { ...previous, [item.key]: status })} />
                             <Text numberOfLines={1} style={styles.attachmentTileName}>{item.name}</Text><Text style={styles.caption}>Google Drive</Text>
                         </Pressable>
-                    })}</ScrollView>}
+                    })}</ScrollView>
                 </View>}
                 {quickReactionsOpen && <View style={styles.readerAttachmentDock}>
                     <Text style={styles.caption}>{reactionLabel} {reactionRecipient}</Text>
@@ -756,9 +761,16 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                     })}</View>
                 </View>}
                 <View style={styles.bottomReplyActions}>
-                    <PillButton label='Reply' icon={<ArrowLeft color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('reply')} />
-                    <PillButton label='Forward' icon={<ArrowRight color={theme.text} size={17} />} disabled={busy || !overview?.canSend} onPress={() => compose('forward')} />
+                    <Pressable accessibilityRole='button' accessibilityLabel='Reply' disabled={busy || !overview?.canSend} onPress={() => compose('reply')} style={[styles.bottomMailButton, (busy || !overview?.canSend) && { opacity: 0.5 }]}>
+                        <ArrowLeft color={theme.text} size={17} /><Text numberOfLines={1} adjustsFontSizeToFit style={styles.bottomMailLabel}>Reply</Text>
+                    </Pressable>
+                    <Pressable accessibilityRole='button' accessibilityLabel='Forward' disabled={busy || !overview?.canSend} onPress={() => compose('forward')} style={[styles.bottomMailButton, (busy || !overview?.canSend) && { opacity: 0.5 }]}>
+                        <ArrowRight color={theme.text} size={17} /><Text numberOfLines={1} adjustsFontSizeToFit style={styles.bottomMailLabel}>Forward</Text>
+                    </Pressable>
                     <Pressable accessibilityRole='button' accessibilityLabel='Add reaction' accessibilityState={{ expanded: quickReactionsOpen }} disabled={busy || !overview?.canSend || !reactionRecipient} onPress={() => setQuickReactionsOpen(value => !value)} style={styles.bottomEmojiButton}><Smile color={theme.text} size={20} /></Pressable>
+                    {attachmentsCollapsed && trayKind && <Pressable accessibilityRole='button' accessibilityLabel='Show attachments' onPress={() => setAttachmentsCollapsed(false)} style={styles.bottomEmojiButton}>
+                        <MailAttachmentIcon kind={trayKind} color={theme.text} />
+                    </Pressable>}
                 </View>
             </View> : undefined} refreshing={pullRefreshing} onRefresh={view === 'list' ? () => { if (!busy && !busyRef.current) void refresh(undefined, true) } : undefined}>
                 {!!error && (view !== 'list' || messages.length > 0) && <InlineNotice message={error} />}
@@ -1023,6 +1035,8 @@ function createStyles(theme: ThemePalette) {
         attachmentTileSelected: { borderColor: theme.accent, backgroundColor: theme.surfaceStrong },
         attachmentTileName: { color: theme.text, fontSize: 12, fontWeight: '500' },
         bottomReplyActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+        bottomMailButton: { flex: 1, minWidth: 0, height: 46, paddingHorizontal: 6, flexDirection: 'row', gap: 5, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: theme.surfaceStrong, borderWidth: 1, borderColor: theme.surfaceBorder },
+        bottomMailLabel: { color: theme.text, fontSize: 14, fontWeight: '600', flexShrink: 1 },
         bottomEmojiButton: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: theme.surfaceStrong, borderWidth: 1, borderColor: theme.surfaceBorderSoft },
         previewScreen: { flex: 1, backgroundColor: theme.background, paddingHorizontal: spacing.lg, paddingTop: 48, paddingBottom: 28, justifyContent: 'space-between' },
         previewToolbar: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8 },

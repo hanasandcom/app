@@ -1,4 +1,4 @@
-export type DriveImage = { key: string; name: string; uri: string; thumbnails: string[] }
+export type DriveImage = { key: string; name: string; uri: string; viewUrl: string; thumbnails: string[] }
 
 function driveFile(value: string) {
     try {
@@ -9,7 +9,7 @@ function driveFile(value: string) {
         const resource = url.searchParams.get('resourcekey')
         const suffix = resource ? '&resourcekey=' + encodeURIComponent(resource) : ''
         const image = (size: number) => 'https://drive.google.com/thumbnail?id=' + id + '&sz=w' + size + suffix
-        return { key: 'drive:' + id, uri: image(1200), thumbnails: [image(320), image(640), image(1200)] }
+        return { key: 'drive:' + id, uri: image(1200), viewUrl: 'https://drive.google.com/file/d/' + id + '/view?usp=sharing' + suffix, thumbnails: [image(320), image(640), image(1200)] }
     } catch { return }
 }
 
@@ -44,7 +44,7 @@ export const pruneDriveContainers = String.raw`
 (() => {
     const markers = document.querySelectorAll('[data-mail-drive-placeholder]')
     const empty = node => !node.textContent.replace(/[\s\u200B-\u200D\uFEFF]/g, '') &&
-        !node.querySelector('a[href],hr,svg,[data-mail-drive-placeholder]')
+        !node.querySelector('hr,svg,[data-mail-drive-placeholder]')
     for (const marker of markers) {
         let node = marker
         let container
