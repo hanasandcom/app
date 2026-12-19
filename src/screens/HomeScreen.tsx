@@ -201,6 +201,8 @@ function ChatPhotos({ settings, message }: { settings: AppSettings; message: Wor
     </ScrollView>
 }
 
+const shownHistoryTips = new Set<string>()
+
 export function HomeScreen({
     genericPressGesture,
     settings,
@@ -254,7 +256,7 @@ export function HomeScreen({
     const [historyActionsFor, setHistoryActionsFor] = useState<string | null>(null)
     const [renameConversationId, setRenameConversationId] = useState<string | null>(null)
     const [renameDraft, setRenameDraft] = useState('')
-    const [chatTips, setChatTips] = useState<{ userId: string; mode: 'fresh' | 'existing'; newChatSeen: boolean; historySeen: boolean } | null>(null)
+    const [tipOwner, setTipOwner] = useState('')
     const [aiRootHeight, setAiRootHeight] = useState(0)
     const [promptHeight, setPromptHeight] = useState(48)
     const promptOffset = useRef(new Animated.Value(0)).current
@@ -280,7 +282,6 @@ export function HomeScreen({
     const pendingMessageSync = useRef(new Map<string, { conversationId: string; message: WorkspaceMessage }>())
     const messageSyncQueue = useRef<Promise<void>>(Promise.resolve())
     const workspaceAccountRef = useRef('')
-    const chatTipsUserRef = useRef('')
     const membershipRequestInFlight = useRef(false)
     const accountScope = aiAccountScope(settings)
     const currentAccountScope = useRef(accountScope)
@@ -321,15 +322,8 @@ export function HomeScreen({
     const suggestions = newChatSuggestions(conversations, activeConversationId)
     const showNewChatWelcome = !workspaceLoading && !workspaceError && isNewChat
     const hasExistingChats = conversations.some(item => item.messages.some(message => message.role === 'user'))
-    const activeChatTips = chatTips?.userId === settings.userId ? chatTips : null
-    // Leave the conversation clear after dismissal. Offer the next tip on a later visit.
-    const [tipDismissed, setTipDismissed] = useState(false)
-    useEffect(() => { setTipDismissed(false) }, [isFocused, settings.userId])
-    const chatTip = shortcut || !isFocused || tipDismissed || !activeChatTips || !hasExistingChats
-        ? null
-        : activeChatTips.mode === 'existing'
-            ? !activeChatTips.historySeen ? 'history' : !activeChatTips.newChatSeen ? 'new-chat' : null
-            : !activeChatTips.newChatSeen ? 'new-chat' : !activeChatTips.historySeen ? 'history' : null
+    const tipEligible = !shortcut && isFocused && hasExistingChats && !!settings.userId
+    const showHistoryTip = tipEligible && tipOwner === settings.userId
     const readOnly = activeConversation?.collaboration?.role === 'reviewer'
     const historySwipe = useMemo(() => Gesture.Pan()
         .activeOffsetX(20)
@@ -541,28 +535,26 @@ export function HomeScreen({
     }, [workspaceScope, workspaceRevision])
 
     useEffect(() => {
-        if (workspaceLoading || !settings.userId || chatTipsUserRef.current === settings.userId) return
-        const userId = settings.userId
-        chatTipsUserRef.current = userId
-        setChatTips(null)
-        const key = `hanasand-mobile/ai-tips/v1/${userId}`
+        setTipOwner('')
+        const id = settings.userId
+        if (!tipEligible || !id || shownHistoryTips.has(id)) return
+        let active = true
+        const key = `hanasand-mobile/ai-tips/v1/${id}`
         void AsyncStorage.getItem(key).then(value => {
-            let next: { userId: string; mode: 'fresh' | 'existing'; newChatSeen: boolean; historySeen: boolean }
-            try {
-                const saved = value ? JSON.parse(value) : null
-                next = saved && (saved.mode === 'fresh' || saved.mode === 'existing')
-                    ? { userId, mode: saved.mode, newChatSeen: Boolean(saved.newChatSeen), historySeen: Boolean(saved.historySeen) }
-                    : { userId, mode: conversations.some(item => item.messages.some(message => message.role === 'user')) ? 'existing' : 'fresh', newChatSeen: false, historySeen: false }
-            } catch {
-                next = { userId, mode: conversations.some(item => item.messages.some(message => message.role === 'user')) ? 'existing' : 'fresh', newChatSeen: false, historySeen: false }
-            }
-            if (chatTipsUserRef.current !== userId) return
-            setChatTips(next)
-            if (!value) void AsyncStorage.setItem(key, JSON.stringify(next)).catch(() => {})
-        }).catch(() => {
-            if (chatTipsUserRef.current === userId) setChatTips({ userId, mode: 'fresh', newChatSeen: false, historySeen: false })
-        })
-    }, [conversations, settings.userId, workspaceLoading])
+            if (!active || shownHistoryTips.has(id)) return
+            const saved = value ? JSON.parse(value) : {}
+            if (!saved?.historySeen) setTipOwner(id)
+        }).catch(() => {})
+        return () => { active = false }
+    }, [tipEligible, settings.userId])
+
+    // Record the first display even when the user navigates away mid-animation.
+    useEffect(() => {
+        if (!showHistoryTip || shownHistoryTips.has(tipOwner)) return
+        shownHistoryTips.add(tipOwner)
+        void AsyncStorage.setItem(`hanasand-mobile/ai-tips/v1/${tipOwner}`,
+            JSON.stringify({ userId: tipOwner, mode: 'existing', historySeen: true, newChatSeen: true })).catch(() => {})
+    }, [showHistoryTip, tipOwner])
 
     function updatePortal(items: PromptPortalItem[]) { portalItemsRef.current = items; setPortalItems(items) }
     useEffect(() => {
@@ -667,17 +659,8 @@ export function HomeScreen({
         }
         setPromptImages(next)
     }
-    function markChatTipSeen(kind: 'new-chat' | 'history') {
-        const current = activeChatTips
-        if (!current) return
-        setTipDismissed(true)
-        const next = kind === 'new-chat' ? { ...current, newChatSeen: true } : { ...current, historySeen: true }
-        setChatTips(next)
-        void AsyncStorage.setItem(`hanasand-mobile/ai-tips/v1/${current.userId}`, JSON.stringify(next)).catch(() => {})
-    }
-
     function startNewConversation() {
-        if (chatTip === 'new-chat') markChatTipSeen('new-chat')
+        setTipOwner('')
         const existing = conversationsRef.current.find(item => !persistedConversationIds.current.has(item.id) && !item.messages.length)
         const conversation = existing || newConversation()
         if (!existing) updateConversations([conversation, ...conversationsRef.current])
@@ -990,9 +973,9 @@ export function HomeScreen({
             <Screen transparent={shortcut} title={shortcut ? '' : 'Hanasand AI'} subtitle='' scroll={false}
                 left={shortcut ? <Pressable accessibilityLabel='Close chat' accessibilityRole='button' onPress={onClose} style={{ padding: 9, backgroundColor: theme.surface, borderRadius: 18 }}><X color={theme.text} size={20} /></Pressable> : undefined}
                 showWorkspaceControls={!shortcut} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={<View style={{ position: 'relative', flexDirection: 'row', gap: spacing.xs }}>
-                    <Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => { if (chatTip === 'history') markChatTipSeen('history'); setHistoryVisible(value => !value) }} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable>
+                    <Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => { setTipOwner(''); setHistoryVisible(value => !value) }} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable>
                     <Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={busy || workspaceLoading} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable>
-                    {chatTip && <ChatOnboardingTip key={chatTip} history={chatTip === 'history'} label={historyText(chatTip === 'history' ? 'Chat history' : 'New chat', settings.language)} onPress={() => markChatTipSeen(chatTip)} />}
+                    {showHistoryTip && <ChatOnboardingTip label={historyText('Chat history', settings.language)} onPress={() => setTipOwner('')} />}
                 </View>}>
                 <View style={styles.aiRoot} onLayout={event => setAiRootHeight(event.nativeEvent.layout.height)}>
                     {showNewChatWelcome && !shortcut && <View pointerEvents='box-none' style={{ position: 'absolute', zIndex: 2, left: spacing.sm, right: spacing.sm, bottom: Math.max(0, (aiRootHeight + promptHeight) / 2) + 14, alignItems: 'center', gap: spacing.sm }}>

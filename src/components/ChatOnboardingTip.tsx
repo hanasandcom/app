@@ -1,18 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
-import { BlurView } from 'expo-blur'
 import Animated, { cancelAnimation, Easing, ReduceMotion, useAnimatedProps, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
-import Svg, { Defs, Path, RadialGradient, Rect, Stop } from 'react-native-svg'
+import Svg, { G, Path } from 'react-native-svg'
 import { useAppTheme } from '../theme/context'
 import { spacing } from '../theme/tokens'
 
-const Stroke = Animated.createAnimatedComponent(Path)
+const styles = StyleSheet.create({ glyph: { fontSize: 13, fontWeight: '700', lineHeight: 18 } })
+const StrokeGroup = Animated.createAnimatedComponent(G)
 const path = 'M2 20 C8 20 14 16 14 12 C14 8 8 8 8 12 C8 18 19 19 19 4 L16.5 6.5 L19 4 L21.5 6.5'
 const hold = 3000
 const wipe = 490
 const erase = 650
 const lifetime = 480
+
+// Concentric copies of the exact animated stroke approximate a Gaussian falloff
+// on both platforms, with no rectangular filter bounds around the loop.
+const halo = [[9, 0.025], [7.5, 0.05], [6.25, 0.09], [5, 0.25], [4, 0.42], [3, 0.56], [2, 0.58], [1, 0.88]]
 
 function fraction(value: number) {
     'worklet'
@@ -64,24 +68,29 @@ function Grain({ clock, color, start, seed, x, y }: Motion & { start: number; se
         width: diameter, height: diameter, borderRadius: diameter, shadowColor: color, shadowOpacity: 0.55, shadowRadius: 1.1, shadowOffset: { width: 0, height: 0 } }, style]} />
 }
 
-function Letter({ clock, color, shadow, char, index, count, dust, reduced }: Motion & { shadow: string; char: string; index: number; count: number; dust: boolean; reduced: boolean }) {
+function Letter({ clock, color, silhouette, char, index, count, dust, reduced }: Motion & { silhouette: boolean; char: string; index: number; count: number; dust: boolean; reduced: boolean }) {
     const start = hold + wipe * index / count
     const style = useAnimatedStyle(() => {
         const t = reduced ? 0 : fraction((clock.value - start) / 105)
-        return { opacity: 1 - t, transform: [{ translateY: -1.8 * t }, { scale: 1 - 0.25 * t }] }
+        return { opacity: 1 - t, transform: [{ translateY: -1.8 * t }, { scale: (silhouette ? 1.17 : 1) * (1 - 0.25 * t) }] }
     })
     return <View>
-        <Animated.Text allowFontScaling={false} style={[{ color, fontSize: 13, fontWeight: '700', lineHeight: 18, textShadowColor: shadow, textShadowRadius: 3 }, style]}>{char}</Animated.Text>
+        <Animated.View style={style}>
+            {silhouette && char !== ' ' && [[-1.6, 0], [1.6, 0], [0, -1.6], [0, 1.6]].map(([left, top]) =>
+                <Animated.Text key={left + ':' + top} allowFontScaling={false} style={[styles.glyph, { color, position: 'absolute', left, top,
+                    textShadowColor: color, textShadowRadius: 3, textShadowOffset: { width: 0, height: 0 } }]}>{char}</Animated.Text>)}
+            <Animated.Text allowFontScaling={false} style={[styles.glyph, { color }]}>{char}</Animated.Text>
+        </Animated.View>
         {dust && char !== ' ' && Array.from({ length: 7 }, (_, i) => <Grain key={i} clock={clock} color={color} seed={index * 7 + i}
             start={start + 12 + i * 7} x={1 + (i * 3 + index) % 6} y={5 + (i * 5 + index) % 9} />)}
     </View>
 }
 
-export function ChatOnboardingTip({ label, onPress, history }: { label: string; onPress: () => void; history: boolean }) {
+export function ChatOnboardingTip({ label, onPress }: { label: string; onPress: () => void }) {
     const theme = useAppTheme()
-    const size = history ? 46 : 72
-    const arrowRight = 19 + (history ? 38 + spacing.xs : 0) - 5 * size / 24
-    const arrowTop = 38 + 2 - 43 - 4 * size / 24 + (history ? 3 : 0)
+    const size = 46
+    const arrowRight = 19 + 38 + spacing.xs - 5 * size / 24
+    const arrowTop = -4 * size / 24
     const clock = useSharedValue(0)
     const reduced = useReducedMotion()
     const [dust, setDust] = useState(false)
@@ -103,36 +112,34 @@ export function ChatOnboardingTip({ label, onPress, history }: { label: string; 
         const remove = fraction((clock.value - hold - wipe) / erase)
         return { strokeDashoffset: reduced ? 0 : length * ((1 - draw) ** 3 - remove), opacity: remove >= 1 && !reduced ? 0 : 1 }
     })
-    const backdrop = useAnimatedStyle(() => ({ opacity: reduced ? 1 : 1 - fraction((clock.value - hold) / (wipe + 100)) }))
     const fade = useAnimatedStyle(() => ({ opacity: reduced ? 1 - fraction((clock.value - hold) / 180) : 1 }))
     const letters = Array.from(label)
-    const scale = Math.min(1, (history ? 81 : 112) / (width || 1))
+    const scale = Math.min(1, 81 / (width || 1))
     return <Pressable accessibilityRole='button' accessibilityLabel={label + '. Tap to dismiss'} onPress={onPress}
         style={{ position: 'absolute', zIndex: 50, top: 43, right: 0, width: 186, height: 116 }}>
         <Animated.View pointerEvents='none' accessibilityElementsHidden style={[StyleSheet.absoluteFill, fade]}>
             <View style={{ position: 'absolute', right: arrowRight, top: arrowTop, zIndex: 1, width: size, height: size }}>
-                <Svg width={size} height={size} viewBox='0 0 24 24'>
-                    <Stroke d={path} fill='none' stroke={theme.text} strokeWidth={history ? 1 : 0.7} strokeLinecap='round' strokeLinejoin='round'
-                        strokeDasharray={[length, length]} animatedProps={stroke} />
+                {/* Expand the viewport, keeping the original stroke coordinates and anchor. */}
+                <Svg width={size + 24} height={size + 24} style={{ left: -12, top: -12 }}
+                    viewBox={[-288 / size, -288 / size, 24 + 576 / size, 24 + 576 / size].join(' ')}>
+                    <StrokeGroup strokeDashoffset={length} animatedProps={stroke} fill='none' strokeLinecap='round' strokeLinejoin='round' strokeDasharray={[length, length]}>
+                        {halo.map(([spread, opacity]) => <Path key={spread} d={path} stroke={theme.background}
+                            strokeOpacity={opacity} strokeWidth={1 + spread * 48 / size} />)}
+                        <Path d={path} stroke={theme.text} strokeWidth={1} />
+                    </StrokeGroup>
                 </Svg>
                 {dust && trace.map(({ x, y, distance }, i) => i % 3 === 0 && <Grain key={i} clock={clock} color={theme.text}
                     seed={i + 200} x={x * size / 24} y={y * size / 24} start={hold + wipe + erase * distance / length} />)}
             </View>
-            <View style={{ position: 'absolute', left: history ? 5 : 10, top: history ? 21 : 18, flexDirection: 'row', transformOrigin: 'left center', transform: [{ scale }] }}
+            <View style={{ position: 'absolute', left: 5, top: 21, flexDirection: 'row', transformOrigin: 'left center', transform: [{ scale }] }}
                 onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-                <Animated.View style={[{ position: 'absolute', left: -16, right: -16, top: -11, bottom: -11 }, backdrop]}>
-                    <BlurView intensity={32} tint={theme.isLight ? 'light' : 'dark'} style={{ position: 'absolute', inset: 11, opacity: 0.34, borderRadius: 9, overflow: 'hidden' }} />
-                    <Svg width='100%' height='100%'>
-                        <Defs><RadialGradient id='shade' cx='50%' cy='50%' rx='50%' ry='50%'>
-                            <Stop offset='0' stopColor={theme.background} stopOpacity={0.98} />
-                            <Stop offset='0.7' stopColor={theme.background} stopOpacity={0.91} />
-                            <Stop offset='0.86' stopColor={theme.background} stopOpacity={0.48} />
-                            <Stop offset='1' stopColor={theme.background} stopOpacity={0} />
-                        </RadialGradient></Defs>
-                        <Rect width='100%' height='100%' fill='url(#shade)' />
-                    </Svg>
-                </Animated.View>
-                {letters.map((char, i) => <Letter shadow={theme.background} reduced={reduced} key={i} char={char} index={i} count={letters.length} color={theme.text} clock={clock} dust={dust} />)}
+                {/* Paint all shadows first so adjacent characters never obscure one another. */}
+                {[true, false].map(silhouette => <View key={String(silhouette)} style={[{ flexDirection: 'row' },
+                    silhouette && { position: 'absolute', left: 0, top: 0, shadowColor: theme.background, shadowOpacity: 1,
+                        shadowRadius: 3, shadowOffset: { width: 0, height: 0 } }]}>
+                    {letters.map((char, i) => <Letter silhouette={silhouette} reduced={reduced} key={i} char={char} index={i}
+                        count={letters.length} color={silhouette ? theme.background : theme.text} clock={clock} dust={!silhouette && dust} />)}
+                </View>)}
             </View>
         </Animated.View>
     </Pressable>
