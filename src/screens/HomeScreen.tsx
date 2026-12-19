@@ -1,3 +1,4 @@
+import { ChatOnboardingTip } from '../components/ChatOnboardingTip'
 import { captureRef } from 'react-native-view-shot'
 import { ChatMessageActions } from '../components/ChatMessageActions'
 import { visibleVmIds } from '../lib/chat-vm'
@@ -110,7 +111,6 @@ function newChatSuggestions(conversations: AiConversation[], activeId: string) {
 }
 
 const AnimatedSvgRect = Animated.createAnimatedComponent(Rect)
-const AnimatedSvgPath = Animated.createAnimatedComponent(Path)
 
 function publicAiToolActivities(toolUses: AiRunDetails['toolUses']): AiChatMessage['toolActivities'] {
     return toolUses?.map(tool => ({
@@ -322,7 +322,10 @@ export function HomeScreen({
     const showNewChatWelcome = !workspaceLoading && !workspaceError && isNewChat
     const hasExistingChats = conversations.some(item => item.messages.some(message => message.role === 'user'))
     const activeChatTips = chatTips?.userId === settings.userId ? chatTips : null
-    const chatTip = shortcut || !isFocused || !activeChatTips || !hasExistingChats
+    // Leave the conversation clear after dismissal. Offer the next tip on a later visit.
+    const [tipDismissed, setTipDismissed] = useState(false)
+    useEffect(() => { setTipDismissed(false) }, [isFocused, settings.userId])
+    const chatTip = shortcut || !isFocused || tipDismissed || !activeChatTips || !hasExistingChats
         ? null
         : activeChatTips.mode === 'existing'
             ? !activeChatTips.historySeen ? 'history' : !activeChatTips.newChatSeen ? 'new-chat' : null
@@ -667,6 +670,7 @@ export function HomeScreen({
     function markChatTipSeen(kind: 'new-chat' | 'history') {
         const current = activeChatTips
         if (!current) return
+        setTipDismissed(true)
         const next = kind === 'new-chat' ? { ...current, newChatSeen: true } : { ...current, historySeen: true }
         setChatTips(next)
         void AsyncStorage.setItem(`hanasand-mobile/ai-tips/v1/${current.userId}`, JSON.stringify(next)).catch(() => {})
@@ -1197,31 +1201,6 @@ export function HomeScreen({
 function HistoryAction({ label, icon, onPress, theme, danger = false }: { label: string; icon: React.ReactNode; onPress: () => void; theme: ThemePalette; danger?: boolean }) {
     return <Pressable accessibilityRole='button' onPress={onPress} style={{ minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }}>
         {icon}<Text style={{ color: danger ? theme.danger : theme.text, fontSize: 12, fontWeight: '600' }}>{label}</Text>
-    </Pressable>
-}
-
-function ChatOnboardingTip({ label, onPress, history }: { label: string; onPress: () => void; history: boolean }) {
-    // Position the SVG tip (19, 4) independently of the fixed label.
-    const size = history ? 46 : 72
-    const centerFromRight = 19 + (history ? 38 + spacing.xs : 0)
-    const arrowRight = centerFromRight - (24 - 19) * size / 24
-    const arrowTop = 38 + 2 - 43 - 4 * size / 24 + (history ? 3 : 0)
-    const drawProgress = useRef(new Animated.Value(60.2)).current
-    const theme = useAppTheme()
-    const arrowPath = 'M2 20 C8 20 14 16 14 12 C14 8 8 8 8 12 C8 18 19 19 19 4 L16.5 6.5 L19 4 L21.5 6.5'
-    useEffect(() => {
-        drawProgress.setValue(60.2)
-        const animation = Animated.timing(drawProgress, { toValue: 0, duration: 1500, easing: Easing.out(Easing.cubic), useNativeDriver: false })
-        animation.start()
-        return () => animation.stop()
-    }, [drawProgress])
-    return <Pressable accessibilityRole='button' accessibilityLabel={`${label}. Tap to dismiss`} onPress={onPress} style={{ position: 'absolute', zIndex: 50, top: 43, right: 0, width: 186, height: 116, backgroundColor: 'transparent' }}>
-        <View pointerEvents='none' style={{ position: 'absolute', left: -4, top: -13, width: 190, height: 105, borderRadius: 28, backgroundColor: 'rgba(0,0,0,0.01)', shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 11, shadowOffset: { width: 0, height: 4 }, elevation: 7 }} />
-        <Svg pointerEvents='none' width={size} height={size} viewBox='0 0 24 24' style={{ position: 'absolute', right: arrowRight, top: arrowTop }} accessibilityElementsHidden>
-            <AnimatedSvgPath d={arrowPath} fill='none' stroke={theme.text} strokeOpacity={0.12} strokeWidth={1.5} strokeLinecap='round' strokeLinejoin='round' strokeDasharray='60.2 60.2' strokeDashoffset={drawProgress} />
-            <AnimatedSvgPath d={arrowPath} fill='none' stroke={theme.text} strokeWidth={history ? 1 : 0.7} strokeLinecap='round' strokeLinejoin='round' strokeDasharray='60.2 60.2' strokeDashoffset={drawProgress} />
-        </Svg>
-        <Text numberOfLines={1} adjustsFontSizeToFit style={{ position: 'absolute', left: history ? 5 : 10, top: history ? 23 : 20, width: history ? 81 : 112, lineHeight: 18, color: theme.text, fontSize: 13, fontWeight: '700', textAlign: 'left', textShadowColor: theme.textMuted, textShadowRadius: 6 }}>{label}</Text>
     </Pressable>
 }
 
