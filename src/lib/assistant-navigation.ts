@@ -15,8 +15,8 @@ const pages: Record<string, Page> = {
 export function assistantNavigation(input: string): { page: Page; query?: string } | undefined {
     const command = input.trim().replace(/[.!?]+$/, '').replace(/^(?:(?:can|could|would) you |kan du )?(?:please )?/i, '')
     const lookup = command.match(/^(?:look up|slå opp|search (?:in )?(?:threat )?intel(?:ligence)?(?: for)?|søk i intel(?: etter)?|buscar en intel)\s+(.{2,200})$/i)
-        || command.match(/^(?:search for|find|søk etter|finn)\s+((?:apt[- ]?\d+|cve-\d{4}-\d+))$/i)
-    if (lookup && !/^(?:(?:the|an?) )?(?:e-?mail|message|vm|host|service)\b/i.test(lookup[1])) {
+        || command.match(/^(?:search for|find|søk etter|finn)\s+(apt[- ]?\d+|cve-\d{4}-\d+)(?: (?:in|on|i) (?:threat )?intel(?:ligence)?)?$/i)
+    if (lookup && (!/^(?:look up|slå opp) /i.test(command) || !/\b(?:(?:e-?)?mails?|messages?|vms?|hosts?|services?|e-post|eposten|meldingen)\b/i.test(lookup[1]))) {
         return { page: 'Intelligence', query: lookup[1].replace(/ (?:in|on|i) (?:threat )?intel(?:ligence)?$/i, '').trim() }
     }
     const destination = command.match(/^(?:go to|open|show(?: me)?|take me to|gå til|åpne|vis|ir a|abre)\s+(?:the |la |el )?(.+?)(?: tab| page| fanen|[- ]?siden|-fanen)?$/i)?.[1].toLowerCase()
