@@ -470,7 +470,7 @@ export async function runHanasandPrompt(
     assistantMessageId?: string,
     userMessageId?: string,
     attachments: AiPromptAttachment[] = [],
-    options?: { recoverResponse?: boolean; visibleVmIds?: string[]; voiceLanguage?: string },
+    options?: { layoutPrompt?: string; recoverResponse?: boolean; visibleVmIds?: string[]; voiceLanguage?: string },
 ): Promise<AiRunDetails> {
     const authRefreshWindowMs = 30_000
     let activeSettings = settings
@@ -511,7 +511,7 @@ export async function runHanasandPrompt(
                 socket.send(JSON.stringify({
                     type: 'prompt_request', conversationId, assistantMessageId, clientName: client.name,
                     ...(options?.visibleVmIds ? { visibleVmIds: options.visibleVmIds } : {}),
-                    ...(options?.recoverResponse ? { recoverResponse: true } : {}),
+                    ...(options?.recoverResponse || options?.layoutPrompt ? { recoverResponse: true } : {}),
                     userMessage: userMessageId ? {
                         id: userMessageId,
                         content: prompt,
@@ -519,7 +519,7 @@ export async function runHanasandPrompt(
                         ...(attachments.length ? { files: attachments.map(({ id, name, type }) => ({ id, name, type })) } : {}),
                     } : undefined,
                     ...(call.length ? { priority: 'instant' } : {}),
-                    messages: [...call, ...context.map(({ role, content }) => ({ role, content })), { role: 'user', content }],
+                    messages: [...call, ...context.map(({ role, content }) => ({ role, content })), { role: 'user', content: options?.layoutPrompt ?? content }],
                     maxTokens: 4096, temperature: 0.35,
                 }))
                 sent = true

@@ -360,3 +360,12 @@ it('keeps call instructions out of the synced transcript and preserves tool sele
         messages: [{ role: 'system', content: expect.stringContaining('Live voice call') }, { role: 'user', content: 'start den øverste' }],
     })
 })
+
+it('sends layout generation without executing power commands or replacing the user turn', async () => {
+    await api.runHanasandPrompt(settings, 'widgets', 'Make a widget to stop alpha', [],
+        () => {}, new AbortController().signal, undefined, undefined, [], 'reply', 'question', [], { layoutPrompt: 'Design only' })
+    expect(FakeSocket.sent[0]).toMatchObject({
+        recoverResponse: true, userMessage: { content: 'Make a widget to stop alpha' },
+        messages: [{ role: 'user', content: 'Design only' }],
+    })
+})

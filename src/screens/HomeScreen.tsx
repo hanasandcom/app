@@ -1,3 +1,4 @@
+import { widgetDesign } from '../lib/widget-store'
 import { ChatOnboardingTip } from '../components/ChatOnboardingTip'
 import { captureRef } from 'react-native-view-shot'
 import { ChatMessageActions } from '../components/ChatMessageActions'
@@ -207,6 +208,7 @@ type TipState = { userId: string; historySeen: boolean; newChatSeen: boolean }
 const seenTips = new Map<string, TipState>()
 
 export function HomeScreen({
+    widgetCall, consumeWidgetCall,
     genericPressGesture,
     settings,
     onSaveAiMessages,
@@ -218,6 +220,8 @@ export function HomeScreen({
     onOpenMailMessage,
 }: {
     settings: AppSettings
+    widgetCall?: number
+    consumeWidgetCall?: () => void
     genericPressGesture: ReturnType<typeof Gesture.LongPress>
     aiMessages: AiChatMessage[]
     onSaveAiMessages: (messages: AiChatMessage[]) => Promise<void>
@@ -334,6 +338,19 @@ export function HomeScreen({
         const result = await submitPrompt(true, text, lang)
         return typeof result === 'string' ? result : undefined
     })
+    const consumedCall = useRef(0)
+    useEffect(() => {
+        if (!widgetCall || widgetCall === consumedCall.current || !isFocused || shortcut || workspaceLoading) return
+        if (selectedAgent !== 'hanasand') { setSelectedAgent('hanasand'); return }
+        consumedCall.current = widgetCall
+        consumeWidgetCall?.()
+        if (Date.now() - widgetCall > 30000 || call.active) return
+        if (!call.available || busy || readOnly || contextBlocked || dictating || promptImages.length || prompt) {
+            Alert.alert('Call AI', 'Finish the current draft or open an available Hanasand chat to call.')
+            return
+        }
+        void call.toggle()
+    }, [widgetCall, consumeWidgetCall, isFocused, shortcut, workspaceLoading, selectedAgent, call, busy, readOnly, contextBlocked, dictating, promptImages.length, prompt])
     const historySwipe = useMemo(() => Gesture.Pan()
         .activeOffsetX(20)
         .failOffsetY([-14, 14])
@@ -925,7 +942,9 @@ export function HomeScreen({
             if (saveToLibrary) return
             const assistantId = assistant.id
             localTurn.current = assistantId
-            const reply = await runHanasandPrompt(settings, conversation.id, trimmed, context, content => {
+            const design = !promptImages.length ? widgetDesign(trimmed, routeItems) : undefined
+            const reply = await runHanasandPrompt(settings, conversation.id, trimmed, design ? [] : context, content => {
+                if (design) return
                 if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content, pending: true } : item), false)
             }, controller.signal, toolUses => {
                 if (controller.signal.aborted) return
@@ -935,7 +954,8 @@ export function HomeScreen({
                 const current = aiMessagesRef.current.find(item => item.id === assistantId)
                 if (current?.toolProgressLabel === progress && JSON.stringify(current?.toolActivities) === JSON.stringify(activities)) return
                 void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
-            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, { visibleVmIds: visibleIds, voiceLanguage })
+            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, design ? { layoutPrompt: design.prompt } : { visibleVmIds: visibleIds, voiceLanguage })
+            if (design && !controller.signal.aborted && currentAccountScope.current === accountScope) reply.message = await design.apply(reply.message)
             if (needsDesktop(reply, promptImages.length)) {
                 const stillActive = () => !controller.signal.aborted && currentAccountScope.current === accountScope
                     && selectedConversationRef.current === conversation?.id && !settings.impersonationToken

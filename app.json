@@ -12,7 +12,8 @@
       "**/*"
     ],
     "ios": {
-      "buildNumber": "108",
+      "buildNumber": "109",
+      "appleTeamId": "8VBNY258K7",
       "supportsTablet": true,
       "icon": "./assets/icon.png",
       "bundleIdentifier": "com.hanasand.app",
@@ -20,6 +21,7 @@
         "webcredentials:hanasand.com"
       ],
       "entitlements": {
+        "com.apple.security.application-groups": ["group.com.hanasand.app.widgets"],
         "keychain-access-groups": [
           "$(AppIdentifierPrefix)$(CFBundleIdentifier)"
         ]
@@ -47,6 +49,7 @@
       ],
       "./plugins/withIosPodDeploymentTarget",
       "./plugins/withCallModel",
+      "@bacons/apple-targets",
       "expo-camera",
       "expo-media-library",
       "expo-secure-store",

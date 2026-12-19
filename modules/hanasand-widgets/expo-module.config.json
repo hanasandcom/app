@@ -1,0 +1,7 @@
+{
+  "platforms": ["apple"],
+  "apple": {
+    "modules": ["HanasandWidgetsModule"],
+    "podspecPath": "ios/HanasandWidgetsBridge.podspec"
+  }
+}

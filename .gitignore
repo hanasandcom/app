@@ -28,3 +28,6 @@ ios/
 !/modules/hanasand-call/ios/
 !/modules/hanasand-call/ios/**
 /modules/hanasand-call/ios/call-base.bin
+
+!/modules/hanasand-widgets/ios/
+!/modules/hanasand-widgets/ios/**

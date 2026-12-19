@@ -1,3 +1,5 @@
+import { useWidgets } from './lib/widget-store'
+import { widgetPage } from './lib/widgets'
 import { caseWebsitePath, monitoringCaseInWorkspace, monitoredActorsWebsitePath, websitePageUrl, type WebsiteCaseRef } from './lib/workspace-links'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef } from '@react-navigation/native'
@@ -569,6 +571,31 @@ export default function App() {
         else if (delta < -7 || (!inverted && offsetY <= 12)) setTabBarCollapsed(false)
     }
 
+    const activeOrganization = organizations.find(item => item.id === settings.selectedOrganizationId)
+    const hanasandMembership = organizations.find(item => item.slug?.toLowerCase() === 'hanasand')
+    const internalAccess = !!hanasandMembership
+    const navigationAccess = {
+        canViewInternalPages: internalAccess,
+        canManageOrganizations: !!hanasandMembership && ['owner', 'admin', 'editor'].includes(hanasandMembership.role || ''),
+        hasContentOrganization: !!activeOrganization,
+        hasHanasandOrganization: internalAccess,
+        hasVMs: true,
+        canReviewIntel: internalAccess,
+    }
+
+    const [widgetCall, setWidgetCall] = useState(0)
+    useEffect(() => { setWidgetCall(0) }, [settings.userId, settings.selectedOrganizationId, settings.impersonationToken])
+    useWidgets(settings, authBootstrapReady, {
+        ready: () => navigation.isReady() && sessionTransition.current(sessionIntentVersion, settings, currentSettings.current),
+        call: () => { minimizeChat(); navigation.navigate('Home'); setWidgetCall(Date.now()) },
+        intel: query => { minimizeChat(); setIntelSearch({ query, id: ++navigationHandoff.current }); navigation.navigate('Intelligence') },
+        page: label => {
+            const page = widgetPage(siteNavigation(settings.userId, navigationAccess), label)
+            if (page) { minimizeChat(); openPage(page) }
+        },
+        vms: () => { minimizeChat(); openVms() },
+    })
+
     if (!authBootstrapReady) {
         return (
             <AppRoot backgroundColor={shellPalette.background} language={settings.language}>
@@ -612,18 +639,6 @@ export default function App() {
                 </AppThemeProvider>
             </AppRoot>
         )
-    }
-
-    const activeOrganization = organizations.find(item => item.id === settings.selectedOrganizationId)
-    const hanasandMembership = organizations.find(item => item.slug?.toLowerCase() === 'hanasand')
-    const internalAccess = !!hanasandMembership
-    const navigationAccess = {
-        canViewInternalPages: internalAccess,
-        canManageOrganizations: !!hanasandMembership && ['owner', 'admin', 'editor'].includes(hanasandMembership.role || ''),
-        hasContentOrganization: !!activeOrganization,
-        hasHanasandOrganization: internalAccess,
-        hasVMs: true,
-        canReviewIntel: internalAccess,
     }
 
     return (
@@ -821,7 +836,7 @@ export default function App() {
                                     opacity: genericPressMounted ? genericPressDim : 1,
                                     transform: [{ scale: genericPressMounted ? genericPressScale : 1 }],
                                 }]}>
-                                <HomeScreen genericPressGesture={genericPressGesture} settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
+                                <HomeScreen widgetCall={widgetCall} consumeWidgetCall={() => setWidgetCall(0)} genericPressGesture={genericPressGesture} settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
                                     visible={genericPressOpen || activeRouteName === 'Home'} shortcut={genericPressMounted}
                                     routeItems={siteNavigation(settings.userId, navigationAccess)} onOpenRoute={item => { minimizeChat(); openPage(item) }}
                                     onClose={dismissGenericPress} onNavigate={navigateFromChat} onDestination={openAssistantDestination}
