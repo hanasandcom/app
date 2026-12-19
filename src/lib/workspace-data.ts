@@ -148,7 +148,7 @@ export async function uploadPrivateChatAttachment(settings: AppSettings, photo: 
     form.append('name', photo.name)
     form.append('type', type)
     form.append('restorePrivate', 'true')
-    // Standard CDN uploads share a one-per-second account limit, including Gallery.
+    // Back off only after an explicit rate-limit response.
     const send = () => request(settings, 'cdn', 'files', { method: 'POST', body: form, signal })
     const body = await send().catch(async error => {
         if (!(error instanceof WorkspaceRequestError) || error.status !== 429) throw error

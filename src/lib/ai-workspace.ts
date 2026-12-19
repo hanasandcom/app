@@ -8,6 +8,7 @@ export type WorkspaceMessage = Omit<AiChatMessage, 'role'> & {
     role: 'user' | 'assistant' | 'tool'
     modelName?: string | null
     metadata?: Record<string, unknown>
+    previewImages?: string[]
     previewSlots?: import('./ai-image-slots').ImageBatch['files']
 }
 export type AiConversation = {
@@ -33,7 +34,7 @@ export type PromptPortalItem = {
     files?: Array<{ id: string; name?: string }>
 }
 export type PromptContextMessage = { role: 'user' | 'assistant'; content: string; modelName?: string; files?: Array<{ itemId: string; fileId: string }> }
-export type AiPromptImage = { name: string; mimeType: string; dataUrl: string; uri?: string; size?: number }
+export type AiPromptImage = { name: string; mimeType: string; dataUrl: string; preview?: string; uri?: string; size?: number }
 export type AiPromptAttachment = { id: string; name: string; type: string; size: number }
 
 export type AiMembershipState = { scope: string; status: 'loading' | 'member' | 'nonmember' | 'error'; error?: string }
@@ -97,7 +98,7 @@ function workspaceUrl(settings: AppSettings, path: string) { return endpoint(set
 function normalizeMessage(value: Omit<WorkspaceMessage, 'createdAt'> & { createdAt: number | string }): WorkspaceMessage {
     const createdAt = typeof value.createdAt === 'number' ? value.createdAt : Date.parse(value.createdAt)
     return {
-        ...value, previewSlots: undefined, createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
+        ...value, previewImages: undefined, previewSlots: undefined, createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
         durationMs: value.durationMs ?? (typeof value.metadata?.durationMs === 'number' ? value.metadata.durationMs : undefined),
         thoughtSummary: value.thoughtSummary ?? (typeof value.metadata?.thoughtSummary === 'string' ? value.metadata.thoughtSummary : undefined),
         toolProgressLabel: value.toolProgressLabel ?? (typeof value.metadata?.toolProgressLabel === 'string' ? value.metadata.toolProgressLabel : undefined),

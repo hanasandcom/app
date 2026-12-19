@@ -196,14 +196,14 @@ function ThinkingIndicator({ color, isLight, label: labelOverride }: { color: st
 
 import { observeAiWorkspace } from '../lib/ai-workspace'
 import { mergeObserverTurn } from '../lib/ai-observer'
-import { previewRows, updateImageBatches, type ImageBatch, type ImageNotice } from '../lib/ai-image-slots'
+import { previewRows, uploadInOrder, updateImageBatches, type ImageBatch, type ImageNotice } from '../lib/ai-image-slots'
 
 function PhotoSkeleton() {
     const theme = useAppTheme()
     return <View accessible accessibilityLabel='Loading photo' style={{ width: 92, height: 92, borderRadius: 12, backgroundColor: theme.surfaceBorderSoft }} />
 }
 
-function ChatPhoto({ settings, id, name }: { settings: AppSettings; id: string; name: string }) {
+function ChatPhoto({ settings, id, name, preview }: { preview?: string; settings: AppSettings; id: string; name: string }) {
     const [uri, setUri] = useState('')
     const [failed, setFailed] = useState(false)
     useEffect(() => {
@@ -215,7 +215,7 @@ function ChatPhoto({ settings, id, name }: { settings: AppSettings; id: string; 
         }).catch(() => { if (!controller.signal.aborted) setFailed(true) })
         return () => controller.abort()
     }, [id, settings.userId, settings.authToken, settings.cdnBaseUrl])
-    return uri ? <Image accessibilityLabel={name} source={{ uri }} style={{ width: 92, height: 92, borderRadius: 12 }} />
+    return uri || preview ? <Image accessibilityLabel={name} source={{ uri: uri || preview }} style={{ width: 92, height: 92, borderRadius: 12 }} />
         : failed ? <Text numberOfLines={1} style={{ maxWidth: 110 }}>{name}</Text> : <PhotoSkeleton />
 }
 
@@ -225,7 +225,8 @@ function ChatPhotos({ settings, message }: { settings: AppSettings; message: Wor
             ? message.metadata.files.slice(0, 25).filter(file => typeof file?.id === 'string' && /^[a-f0-9-]{36}$/i.test(file.id) && typeof file.name === 'string' && /^image\//.test(file.type)) : []
     if (!files.length) return message.imageNames?.length ? <Text>{message.imageNames.join(' · ')}</Text> : null
     return <ScrollView horizontal contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
-        {files.map((file, index) => file ? <ChatPhoto key={file.id + index} settings={settings} id={file.id} name={file.name} /> : <PhotoSkeleton key={index} />)}
+        {files.map((file, index) => file ? <ChatPhoto key={file.id + index} settings={settings} id={file.id} name={file.name} preview={message.previewImages?.[index]} />
+            : message.previewImages?.[index] ? <Image key={index} source={{ uri: message.previewImages[index] }} style={{ width: 92, height: 92, borderRadius: 12 }} /> : <PhotoSkeleton key={index} />)}
     </ScrollView>
 }
 
@@ -453,7 +454,7 @@ export function HomeScreen({
         }
         const stream = observeAiWorkspace(settings, event => {
             if (currentAccountScope.current !== accountScope || typeof event.conversationId !== 'string') return
-            if (event.type === 'image_slots' || event.type === 'image_ready') {
+            if (event.type === 'image_slots' || event.type === 'image_preview' || event.type === 'image_ready') {
                 setImageBatches(previous => updateImageBatches(previous, event as ImageNotice))
                 // A Gallery-only upload can complete without a model turn.
                 if (event.type === 'image_slots' && event.count === 0 && !conversationsRef.current
@@ -656,7 +657,10 @@ export function HomeScreen({
                 Alert.alert('Images too large', 'Choose up to 25 photos, each under 4 MB and combined under 20 MB after compression.')
                 continue
             }
-            next.push({ name: asset.fileName || `image-${next.length + 1}.jpg`, mimeType: 'image/jpeg', dataUrl: `data:image/jpeg;base64,${base64}`, uri: prepared.uri, size })
+            const tiny = await ImageManipulator.manipulateAsync(prepared.uri, [{ resize: prepared.width >= prepared.height ? { width: 96 } : { height: 96 } }],
+                { compress: 0.48, format: ImageManipulator.SaveFormat.JPEG, base64: true }).catch(() => null)
+            const preview = tiny?.base64 && tiny.base64.length <= 12265 ? 'data:image/jpeg;base64,' + tiny.base64 : undefined
+            next.push({ preview, name: asset.fileName || `image-${next.length + 1}.jpg`, mimeType: 'image/jpeg', dataUrl: `data:image/jpeg;base64,${base64}`, uri: prepared.uri, size })
             totalBytes += size
         }
         setPromptImages(next)
@@ -937,20 +941,21 @@ export function HomeScreen({
                 announce({ ...envelope, type: 'image_slots', count: promptImages.length })
                 announced = true
             }
-            const attachments = []
-            for (const [index, image] of promptImages.entries()) {
-                if (index) await new Promise(resolve => setTimeout(resolve, 1010))
-                if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
+            promptImages.forEach(({ preview }, index) => {
+                if (preview) announce({ ...envelope, type: 'image_preview', index, preview })
+            })
+            const attachments = await uploadInOrder(promptImages, async (image, index) => {
+                if (controller.signal.aborted || currentAccountScope.current !== accountScope) throw new Error('Upload cancelled.')
                 if (!image.uri) throw new Error(`Could not prepare ${image.name} for secure upload.`)
-                attachments.push(await uploadPrivateChatAttachment(settings, {
+                return uploadPrivateChatAttachment(settings, {
                     uri: image.uri,
                     name: image.name || `image-${index + 1}.jpg`,
                     type: image.mimeType,
                     size: image.size || Math.floor(image.dataUrl.length * 0.75),
-                }, controller.signal))
-                const { id, name, type } = attachments[index]
-                announce({ ...envelope, type: 'image_ready', index, file: { id, name, type } })
-            }
+                }, controller.signal)
+            }, ({ id, name, type }, index) => {
+                if (!controller.signal.aborted) announce({ ...envelope, type: 'image_ready', index, file: { id, name, type } })
+            })
             if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
             const imageNames = promptImages.map(image => image.name)
             const userMessage: WorkspaceMessage = {
