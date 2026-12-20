@@ -16,10 +16,13 @@ public final class HanasandCallModule: Module {
             }
             let call = AgentCall(uuid, locale) { [weak self] state, text in
                 if state == "ended" { self?.call = nil }
-                self?.sendEvent("callState", ["id": id, "state": state, "text": text])
+                self?.sendEvent("callState", ["id": id, "state": state, "text": text, "whispered": self?.call?.whispered ?? false])
             }
             self.call = call
             call.requestAccess()
+        }.runOnQueue(.main)
+        AsyncFunction("style") { (id: String, mode: String) in
+            if self.call?.id == UUID(uuidString: id) { self.call?.setStyle(mode) }
         }.runOnQueue(.main)
         AsyncFunction("cue") { (id: String, language: String) in
             if self.call?.id == UUID(uuidString: id) { self.call?.cue(language) }
@@ -102,7 +105,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         provider.setDelegate(self, queue: .main)
         // Initialize voice assets during call setup. Discard all buffers without playback.
         let primer = AVSpeechUtterance(string: "…")
-        primer.voice = AVSpeechSynthesisVoice(language: locale)
+        primer.voice = voice(locale)
         speaker.delegate = self
         speaker.usesApplicationAudioSession = true
         speaker.write(primer) { _ in }
@@ -177,7 +180,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         }
         let audio = AVAudioSession.sharedInstance()
         do {
-            try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
+            try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
             try audio.setActive(true)
             active = true
             connected = true
@@ -225,7 +228,10 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
             update.supportsDTMF = false
             provider.reportCall(with: id, updated: update)
         }
-        if currentSpeech != nil { speaker.continueSpeaking() }
+        if let output = whisperOutput {
+            do { try output.start(); whisperPlayer?.play() }
+            catch { finish("Could not resume call audio.") }
+        } else if currentSpeech != nil { speaker.continueSpeaking() }
         advance()
     }
 
@@ -233,7 +239,8 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         guard start.path == .system else { return }
         active = false
         stopListening()
-        if currentSpeech != nil { speaker.pauseSpeaking(at: .immediate) }
+        if let output = whisperOutput { whisperPlayer?.pause(); output.pause() }
+        else if currentSpeech != nil { speaker.pauseSpeaking(at: .immediate) }
     }
 
     func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
@@ -265,6 +272,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         guard start.path == .system else { return finish(report: false) }
         active = false
         stopListening()
+        stopWhisper()
         if currentSpeech != nil { currentSpeech = nil; speaker.stopSpeaking(at: .immediate) }
         controller.request(CXTransaction(action: CXEndCallAction(call: id))) { [weak self] error in
             if error != nil { DispatchQueue.main.async { self?.finish() } }
@@ -275,6 +283,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         guard !ended else { return }
         ended = true
         stopListening()
+        stopWhisper()
         if currentSpeech != nil { currentSpeech = nil; speaker.stopSpeaking(at: .immediate) }
         if let interruption { NotificationCenter.default.removeObserver(interruption) }
         if let background { NotificationCenter.default.removeObserver(background) }
@@ -303,10 +312,9 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         if let text = queued {
             queued = nil
             let utterance = AVSpeechUtterance(string: text)
-            utterance.voice = AVSpeechSynthesisVoice(language: locale)
+            utterance.voice = voice(locale)
             emit("speaking", "")
-            currentSpeech = utterance
-            speaker.speak(utterance)
+            play(utterance)
             return
         }
         guard !muted else { emit("muted", ""); return }
@@ -318,9 +326,11 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         listening = true
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             let result = detector.consume(buffer)
+            let whispered = detector.acoustics.whispered
             if let preview = detector.takePreview() {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.generation == token, self.active, !self.muted, !self.ended else { return }
+                    self.whispered = whispered
                     self.emit("preview", preview.base64EncodedString())
                 }
             }
@@ -328,6 +338,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token, self.active, !self.muted, !self.ended else { return }
                 self.stopListening()
+                self.whispered = whispered
                 self.waiting = true
                 self.emit("thinking", pcm.base64EncodedString())
             }
@@ -336,11 +347,81 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         catch { finish("Could not start the microphone.") }
     }
 
+    private var renderingWhisper = false
+    private var whisperOutput: AVAudioEngine?
+    private var whisperPlayer: AVAudioPlayerNode?
+    private var whisperOverride: Bool?
+    var whispered = false
+    func setStyle(_ mode: String) {
+        whisperOverride = mode == "auto" ? nil : mode == "whisper"
+    }
+
+    private func play(_ utterance: AVSpeechUtterance) {
+        currentSpeech = utterance
+        // Keep sentence endings distinct on compact voices without slowing short updates.
+        if utterance.speechString.count > 55 { utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.96 }
+        guard whisperOverride ?? whispered else {
+            speaker.speak(utterance)
+            return
+        }
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.94
+        renderingWhisper = true
+        let renderer = WhisperRenderer()
+        // Stay on the call's existing audio session and route. Never fall back
+        // to full-volume speech if a whisper cannot be rendered.
+        speaker.write(utterance) { [weak self] buffer in
+            guard let audio = buffer as? AVAudioPCMBuffer else { return }
+            if audio.frameLength > 0, !audio.format.isInterleaved { renderer.process(audio) }
+            DispatchQueue.main.async {
+                guard let self, self.currentSpeech === utterance, !self.ended else { return }
+                guard audio.frameLength > 0 else {
+                    guard let player = self.whisperPlayer else { return self.resume(after: utterance) }
+                    guard let tail = AVAudioPCMBuffer(pcmFormat: player.outputFormat(forBus: 0), frameCapacity: 1) else {
+                        return self.resume(after: utterance)
+                    }
+                    tail.frameLength = 1
+                    for i in 0..<Int(tail.format.channelCount) { tail.floatChannelData?[i][0] = 0 }
+                    player.scheduleBuffer(tail, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                        DispatchQueue.main.async { self?.resume(after: utterance) }
+                    }
+                    return
+                }
+                guard audio.floatChannelData != nil, !audio.format.isInterleaved else {
+                    return self.resume(after: utterance)
+                }
+                if self.whisperPlayer == nil {
+                    let output = AVAudioEngine()
+                    let player = AVAudioPlayerNode()
+                    output.attach(player)
+                    output.connect(player, to: output.mainMixerNode, format: audio.format)
+                    self.whisperOutput = output
+                    self.whisperPlayer = player
+                    if self.active {
+                        do { try output.start(); player.play() }
+                        catch { return self.resume(after: utterance) }
+                    }
+                }
+                self.whisperPlayer?.scheduleBuffer(audio)
+            }
+        }
+    }
+
+    private func stopWhisper() {
+        renderingWhisper = false
+        whisperPlayer?.stop()
+        whisperOutput?.stop()
+        whisperPlayer = nil
+        whisperOutput = nil
+    }
+
     private func voice(_ language: String) -> AVSpeechSynthesisVoice? {
         let code = (language == "no" || language == "nn") ? "nb" : language
         let exact = ["nb": "nb-NO", "en": "en-US", "es": "es-ES"][code] ?? code
-        return AVSpeechSynthesisVoice(language: exact) ??
-            AVSpeechSynthesisVoice.speechVoices().first { $0.language.hasPrefix(code + "-") }
+        let installed = AVSpeechSynthesisVoice.speechVoices().filter {
+            if #available(iOS 17, *), !$0.voiceTraits.isEmpty { return false }
+            return $0.language == exact && $0.quality.rawValue > AVSpeechSynthesisVoiceQuality.default.rawValue
+        }
+        return installed.max { $0.quality.rawValue < $1.quality.rawValue } ?? AVSpeechSynthesisVoice(language: exact)
     }
 
     func cue(_ language: String, progress: String? = nil) {
@@ -348,8 +429,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         let text = progress ?? ["nb": "Et øyeblikk.", "no": "Et øyeblikk.", "en": "One moment.", "es": "Un momento."][language] ?? "Hmm."
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice(language.isEmpty ? locale : language)
-        currentSpeech = utterance
-        speaker.speak(utterance)
+        play(utterance)
     }
 
     func reply(_ text: String, _ language: String) {
@@ -364,11 +444,12 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
     private func resume(after utterance: AVSpeechUtterance) {
         guard currentSpeech === utterance else { return }
         currentSpeech = nil
+        stopWhisper()
         DispatchQueue.main.asyncAfter(deadline: .now() + (queued == nil ? 0.35 : 0)) { [weak self] in self?.advance() }
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { resume(after: utterance) }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { resume(after: utterance) }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { if !renderingWhisper { resume(after: utterance) } }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { if !renderingWhisper { resume(after: utterance) } }
 }
 
 // Each tap owns one utterance. Keep a short pre-roll so initial consonants survive.
@@ -385,7 +466,8 @@ private final class SpeechWindow {
     private var quiet = 0
     private var voiced = 0
     private var finished = false
-    private var floor: Float = 70
+    private var floor: Float = 28
+    private(set) var acoustics = CallAcoustics()
 
     init?(_ format: AVAudioFormat) {
         guard let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false),
@@ -412,7 +494,8 @@ private final class SpeechWindow {
         for i in 0..<count { energy += Float(pcm[i]) * Float(pcm[i]) }
         let rms = sqrt(energy / Float(count))
         samples.append(UnsafeRawPointer(pcm).assumingMemoryBound(to: UInt8.self), count: count * 2)
-        if rms > max(160, floor * 3) {
+        if rms > max(32, floor * 2.6) {
+            acoustics.observe(pcm, count: count, rms: rms)
             quiet = 0
             candidate = nil
             voiced += count
@@ -421,7 +504,7 @@ private final class SpeechWindow {
             if voiced == 0 { floor = min(600, floor * 0.96 + rms * 0.04) }
         }
         if voiced < 3200 {
-            if quiet > 3200 { voiced = 0 }
+            if quiet > 3200 { voiced = 0; acoustics = CallAcoustics() }
             if samples.count > 16000 { samples.removeFirst(samples.count - 16000) }
             return nil
         }
@@ -430,11 +513,95 @@ private final class SpeechWindow {
         // Begin local recognition during the pause. New speech invalidates this candidate.
         if quiet >= 1280 && candidate == nil && samples.count < 32000 * 15 {
             // Preserve the recognizer's trailing context without waiting to collect silence.
-            candidate = samples + Data(count: max(0, 6080 - quiet) * 2)
+            candidate = acoustics.normalize(samples) + Data(count: max(0, 6080 - quiet) * 2)
             preview = candidate
         }
         guard quiet >= 6080 else { return nil }
         finished = true
-        return candidate ?? samples
+        return candidate ?? acoustics.normalize(samples)
+    }
+}
+
+// Use periodicity as well as level. A soft voiced vowel still has pitch,
+// while whispered vowels have mostly turbulent excitation.
+private struct CallAcoustics {
+    var frames = 0
+    var periodic = 0
+    var energy: Float = 0
+    var peak: Float = 0
+    var whispered: Bool { frames >= 6 && periodic * 4 < frames && energy < Float(frames) * 1300 * 1300 }
+
+    mutating func observe(_ pcm: UnsafePointer<Int16>, count: Int, rms: Float) {
+        guard count >= 160 else { return }
+        frames += 1
+        energy += rms * rms
+        for i in 0..<count { peak = max(peak, abs(Float(pcm[i]))) }
+        for lag in stride(from: 40, through: min(214, count - 96), by: 2) {
+            var dot: Float = 0, a: Float = 0, b: Float = 0
+            for i in stride(from: lag, to: count, by: 2) {
+                let x = Float(pcm[i]), y = Float(pcm[i-lag])
+                dot += x * y
+                a += x * x
+                b += y * y
+            }
+            if dot > 0.60 * sqrt(a * b) { periodic += 1; break }
+        }
+    }
+
+    func normalize(_ original: Data) -> Data {
+        let gain = min(12, 16000 / max(1, peak))
+        guard gain > 1.1 else { return original }
+        var data = original
+        data.withUnsafeMutableBytes { raw in
+            let values = raw.bindMemory(to: Int16.self)
+            for i in values.indices { values[i] = Int16(clamping: Int(Float(values[i]) * gain)) }
+        }
+        return data
+    }
+}
+
+// A noise vocoder replaces pitched excitation with breath while keeping the
+// original speech envelopes. Filter state must survive synthesis buffer boundaries.
+private final class WhisperRenderer {
+    private struct Band {
+        let c: Float, r: Float, gain: Float
+        var x: Float = 0, y: Float = 0, u: Float = 0, v: Float = 0
+        var envelope: Float = 0
+
+        init(_ hz: Float, _ rate: Float) {
+            let radius = exp(-Float.pi * max(100, hz * 0.24) / rate)
+            c = 2 * radius * cos(2 * Float.pi * hz / rate)
+            r = radius * radius
+            gain = 1 - radius
+        }
+
+        mutating func step(_ input: Float, _ noise: Float) -> Float {
+            let signal = gain * input + c * x - r * y
+            let carrier = gain * noise + c * u - r * v
+            let amplitude = abs(signal - y)
+            envelope += (amplitude - envelope) * (amplitude > envelope ? 0.025 : 0.004)
+            let value = (carrier - v) * envelope
+            y = x; x = signal; v = u; u = carrier
+            return value
+        }
+    }
+    private var bands: [Band] = []
+    private var seed: UInt32 = 711
+    func process(_ audio: AVAudioPCMBuffer) {
+        guard let channels = audio.floatChannelData else { return }
+        if bands.isEmpty {
+            let rate = Float(audio.format.sampleRate)
+            bands = [270,400,560,750,980,1250,1600,2050,2600,3300,4200,5300,6700,8300]
+                .filter { Float($0) < rate * 0.45 }.map { Band(Float($0), rate) }
+        }
+        for i in 0..<Int(audio.frameLength) {
+            let input = channels[0][i]
+            seed = 1664525 &* seed &+ 1013904223
+            let noise = Float(Int32(bitPattern: seed)) / 2147483648
+            var breath: Float = 0
+            for j in bands.indices { breath += bands[j].step(input, noise) }
+            let output = max(-0.45, min(0.45, input * 0.16 + breath * 1.6))
+            for channel in 0..<Int(audio.format.channelCount) { channels[channel][i] = output }
+        }
     }
 }

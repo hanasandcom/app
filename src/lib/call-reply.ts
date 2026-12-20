@@ -32,3 +32,13 @@ export function callLanguage(code: string, fallback: AppLanguage) {
 export function callTranscript(result: string) {
     return result.replace(/\[[^\]]*\]|\([^)]*\)|♪/g, ' ').replace(/\s+/g, ' ').trim()
 }
+
+// Only direct instructions change the output style. The override lasts for this call.
+export function callStyle(text: string) {
+    const request = text.toLowerCase().replace(/[.,!?¿¡]/g, '').trim()
+        .replace(/^(?:(?:please|can you|could you|kan du|vær så snill|por favor|puedes) )+/, '')
+        .replace(/ (please|takk|por favor)$/, '')
+    if (/^(?:stop whispering|don['’]?t whisper|(?:speak|talk|reply|answer) normally|use your normal voice|ikke hvisk|slutt å hviske|(?:snakk|svar) (?:vanlig|normalt)|habla normal(?:mente)?|no susurres|deja de susurrar)$/.test(request)) return 'normal'
+    if (/^(?:whisper(?: back| to me| from now on)?|(?:speak|answer|reply) in a whisper|hvisk(?:e)?(?: tilbake| til meg)?|susurra(?:r|me)?|háblame en susurros)$/.test(request)) return 'whisper'
+    if (/^(?:match my voice|use automatic mode|whisper when i whisper|hvisk når jeg hvisker|bruk automatisk modus|susurra cuando susurre|usa el modo automático)$/.test(request)) return 'auto'
+}

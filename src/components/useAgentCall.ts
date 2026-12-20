@@ -3,14 +3,15 @@ import { Alert, Keyboard, Platform } from 'react-native'
 import { randomUUID } from 'expo-crypto'
 import { requireOptionalNativeModule } from 'expo-modules-core'
 import type { WhisperContext } from 'whisper.rn/index'
-import { callLanguage, callTranscript } from '../lib/call-reply'
+import { callLanguage, callStyle, callTranscript } from '../lib/call-reply'
 import type { AppLanguage } from '../lib/localization'
 
 type Phase = 'connecting' | 'listening' | 'muted' | 'thinking' | 'speaking'
-type Event = { id: string; state: Phase | 'ended' | 'preview'; text: string }
+type Event = { id: string; state: Phase | 'ended' | 'preview'; text: string; whispered?: boolean }
 const native = Platform.OS === 'ios' ? requireOptionalNativeModule<{
     start(id: string, locale: string): Promise<void>
     end(id: string): Promise<void>
+    style(id: string, mode: string): Promise<void>
     cue(id: string, language: string): Promise<void>
     progress(id: string, text: string, language: string): Promise<void>
     reply(id: string, text: string, language: string): Promise<void>
@@ -38,22 +39,37 @@ export function useAgentCall(scope: string, language: AppLanguage, send: (text: 
     latest.current = send
     useEffect(() => {
         if (!native) return
-        function transcribe(context: WhisperContext, audio: string) {
+        let previousLanguage: string | undefined
+        async function transcribe(context: WhisperContext, audio: string, whispered = false) {
             // 16 kHz mono PCM16, 320 samples per encoder frame and one second of padding.
             const audioCtx = Math.min(1500, Math.max(256, Math.ceil(audio.length * 3 / 2560) + 50))
-            const options = { language: 'auto', audioCtx, prompt: hints.current || undefined, temperature: 0, temperatureInc: 0, bestOf: 1, maxThreads: 5 }
-            return context.transcribeData(audio, options).promise
+            const short = audio.length < 100000
+            const options = { language: 'auto', audioCtx,
+                prompt: short ? 'Hanasand AI, Chat, VM, Hei, Hallo, Hello, Hola.' : hints.current || undefined,
+                ...(whispered || short ? { beamSize: 3 } : {}), temperature: 0, temperatureInc: 0, bestOf: 1, maxThreads: 5 }
+            const result = await context.transcribeData(audio, options).promise
+            // Very short utterances give language detection little evidence. Use the
+            // preceding speaker language or device locale to resolve uncertain turns.
+            if (!short || result.isAborted) return result
+            const detected = callLanguage(result.language || '', language)
+            const score = (value: typeof result) => (value as typeof result & { confidence?: number }).confidence ?? 1
+            const region = Intl.DateTimeFormat().resolvedOptions().locale.split('-').at(-1)
+            const preferred = previousLanguage || (region === 'NO' ? 'nb' : language)
+            if (callTranscript(result.result) && (detected === preferred || score(result) >= 0.75)) return result
+            const retry = await context.transcribeData(audio, { ...options, language: preferred === 'nb' ? 'no' : preferred }).promise
+            if (!callTranscript(result.result)) return retry
+            return callTranscript(retry.result) && score(retry) > score(result) ? retry : result
         }
         let draft: { audio: string; result: ReturnType<typeof transcribe> } | undefined
         let decoding = false
-        const subscription = native.addListener('callState', async ({ id, state, text }) => {
+        const subscription = native.addListener('callState', async ({ id, state, text, whispered }) => {
             if (!id || id !== call.current) return
             if (state === 'preview') {
                 if (decoding) return
                 const context = await model.current?.catch(() => undefined)
                 if (!context || call.current !== id || decoding) return
                 decoding = true
-                const result = transcribe(context, text)
+                const result = transcribe(context, text, whispered)
                 draft = { audio: text, result }
                 void result.catch(() => { if (draft?.result === result) draft = undefined }).finally(() => { decoding = false })
                 return
@@ -61,6 +77,7 @@ export function useAgentCall(scope: string, language: AppLanguage, send: (text: 
             if (state === 'ended') {
                 draft = undefined
                 call.current = ''
+                previousLanguage = undefined
                 releaseModel()
                 setPhase(undefined)
                 if (text) Alert.alert('Hanasand AI', text)
@@ -77,16 +94,21 @@ export function useAgentCall(scope: string, language: AppLanguage, send: (text: 
                 if (call.current !== id || !context) return
                 if (draft && draft.audio !== text) await draft.result.catch(() => {})
                 if (call.current !== id) return
-                const result = text ? await (draft?.audio === text ? draft.result : transcribe(context, text)) : null
+                const result = text ? await (draft?.audio === text ? draft.result : transcribe(context, text, whispered)) : null
                 draft = undefined
                 if (call.current !== id) return
                 lang = callLanguage(result?.language || '', language)
                 const transcript = callTranscript(result?.result || '')
-                if (!transcript || result?.isAborted) {
+                const confidence = (result as { confidence?: number } | null)?.confidence ?? 1
+                if (!transcript || result?.isAborted || (text.length < 100000 && confidence < 0.42)) {
                     const again = { en: 'Please repeat that in a shorter sentence.', nb: 'Kan du gjenta det litt kortere?', es: '¿Puedes repetirlo en una frase más corta?' }
-                    await native.reply(id, text ? '' : again[language], language)
+                    await native.reply(id, again[language], language)
                     return
                 }
+                previousLanguage = lang
+                const style = callStyle(transcript)
+                if (style) await native.style(id, style)
+                if (call.current !== id) return
                 report.current = label => {
                     if (call.current !== id) return
                     report.current = undefined

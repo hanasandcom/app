@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { callLanguage, callTranscript, spokenReply } from './call-reply'
+import { callLanguage, callStyle, callTranscript, spokenReply } from './call-reply'
 
 test('speech omits code blocks, link destinations and markdown without editing the chat', () => {
     const reply = { message: '**Done**. [Details](https://example.org)\n```sh\nls\n```' }
@@ -27,4 +27,12 @@ test('localized speech uses confirmed VM replies and never upgrades an uncertain
     expect(spokenReply({ message: 'Started VM Demo.\n\nDetails', toolUses }, 'nb')).toBe('Startet Demo.')
     expect(spokenReply({ message: 'Stopped Demo.', toolUses }, 'es')).toBe('He detenido Demo.')
     expect(spokenReply({ message: 'Could not confirm the state of Demo.', toolUses }, 'en')).toContain('Could not confirm')
+})
+
+test('voice output follows explicit call preferences without reacting to mentions', () => {
+    for (const request of ['Please whisper back.', 'Kan du hviske?', 'Susurra, por favor.']) expect(callStyle(request)).toBe('whisper')
+    for (const request of ['Stop whispering!', 'Snakk normalt.', 'Habla normal.']) expect(callStyle(request)).toBe('normal')
+    for (const request of ['Match my voice', 'Hvisk når jeg hvisker', 'Susurra cuando susurre']) expect(callStyle(request)).toBe('auto')
+    expect(callStyle('What does whisper mean?')).toBeUndefined()
+    expect(callStyle('Do not speak normally')).toBeUndefined()
 })
