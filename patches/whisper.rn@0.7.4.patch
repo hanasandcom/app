@@ -1,0 +1,9 @@
+diff --git a/cpp/jsi/RNWhisperJSI.cpp b/cpp/jsi/RNWhisperJSI.cpp
+--- a/cpp/jsi/RNWhisperJSI.cpp
++++ b/cpp/jsi/RNWhisperJSI.cpp
+@@ -919,2 +919,5 @@
+     config.prompt = getStringProperty(runtime, options, "prompt");
+     config.language = getStringProperty(runtime, options, "language");
++    const int frames = getIntProperty(runtime, options, "audioCtx", 0);
++    if (frames >= 256 && frames <= 1500)
++        config.params.audio_ctx = frames;

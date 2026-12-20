@@ -24,6 +24,9 @@ public final class HanasandCallModule: Module {
         AsyncFunction("cue") { (id: String, language: String) in
             if self.call?.id == UUID(uuidString: id) { self.call?.cue(language) }
         }.runOnQueue(.main)
+        AsyncFunction("progress") { (id: String, text: String, language: String) in
+            if self.call?.id == UUID(uuidString: id) { self.call?.cue(language, progress: text) }
+        }.runOnQueue(.main)
         AsyncFunction("reply") { (id: String, text: String, language: String) in
             if self.call?.id == UUID(uuidString: id) { self.call?.reply(text, language) }
         }.runOnQueue(.main)
@@ -97,8 +100,12 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         provider = CXProvider(configuration: config)
         super.init()
         provider.setDelegate(self, queue: .main)
+        // Initialize voice assets during call setup. Discard all buffers without playback.
+        let primer = AVSpeechUtterance(string: "…")
+        primer.voice = AVSpeechSynthesisVoice(language: locale)
         speaker.delegate = self
         speaker.usesApplicationAudioSession = true
+        speaker.write(primer) { _ in }
     }
 
     func requestAccess() {
@@ -310,7 +317,14 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         let token = generation
         listening = true
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            guard let pcm = detector.consume(buffer) else { return }
+            let result = detector.consume(buffer)
+            if let preview = detector.takePreview() {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.generation == token, self.active, !self.muted, !self.ended else { return }
+                    self.emit("preview", preview.base64EncodedString())
+                }
+            }
+            guard let pcm = result else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token, self.active, !self.muted, !self.ended else { return }
                 self.stopListening()
@@ -329,11 +343,11 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
             AVSpeechSynthesisVoice.speechVoices().first { $0.language.hasPrefix(code + "-") }
     }
 
-    func cue(_ language: String) {
+    func cue(_ language: String, progress: String? = nil) {
         guard waiting, active, !ended, currentSpeech == nil else { return }
-        let text = ["nb": "Et øyeblikk.", "no": "Et øyeblikk.", "en": "One moment.", "es": "Un momento."][language] ?? "Hmm."
+        let text = progress ?? ["nb": "Et øyeblikk.", "no": "Et øyeblikk.", "en": "One moment.", "es": "Un momento."][language] ?? "Hmm."
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = voice(language)
+        utterance.voice = voice(language.isEmpty ? locale : language)
         currentSpeech = utterance
         speaker.speak(utterance)
     }
@@ -350,7 +364,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
     private func resume(after utterance: AVSpeechUtterance) {
         guard currentSpeech === utterance else { return }
         currentSpeech = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.advance() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (queued == nil ? 0.35 : 0)) { [weak self] in self?.advance() }
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { resume(after: utterance) }
@@ -362,6 +376,12 @@ private final class SpeechWindow {
     private let converter: AVAudioConverter
     private let output: AVAudioFormat
     private var samples = Data()
+    private var preview: Data?
+    private var candidate: Data?
+    func takePreview() -> Data? {
+        defer { preview = nil }
+        return preview
+    }
     private var quiet = 0
     private var voiced = 0
     private var finished = false
@@ -394,6 +414,7 @@ private final class SpeechWindow {
         samples.append(UnsafeRawPointer(pcm).assumingMemoryBound(to: UInt8.self), count: count * 2)
         if rms > max(160, floor * 3) {
             quiet = 0
+            candidate = nil
             voiced += count
         } else {
             quiet += count
@@ -404,10 +425,16 @@ private final class SpeechWindow {
             if samples.count > 16000 { samples.removeFirst(samples.count - 16000) }
             return nil
         }
-        // Finish after 480 ms of silence. Never dispatch a truncated command.
+        // Finish after 380 ms of silence. Never dispatch a truncated command.
         if samples.count > 32000 * 60 { finished = true; return Data() }
-        guard quiet >= 7680 else { return nil }
+        // Begin local recognition during the pause. New speech invalidates this candidate.
+        if quiet >= 1280 && candidate == nil && samples.count < 32000 * 15 {
+            // Preserve the recognizer's trailing context without waiting to collect silence.
+            candidate = samples + Data(count: max(0, 6080 - quiet) * 2)
+            preview = candidate
+        }
+        guard quiet >= 6080 else { return nil }
         finished = true
-        return samples
+        return candidate ?? samples
     }
 }

@@ -32,6 +32,14 @@ function read(scope: string): Snapshot | undefined {
 const task = 'hanasand.vm-widget.v1'
 const scopeId = (s: AppSettings) => digest([s.apiBaseUrl, s.userId, s.selectedOrganizationId || 'personal'])
 
+export async function callVocabulary(settings: AppSettings) {
+    if (!ownAccount(settings)) return ''
+    const snapshot = read(await scopeId(settings))
+    if (!snapshot || Date.now() - snapshot.updated > 300000) return ''
+    return snapshot.machines.map(vm => vm.name).filter(name => /^[a-z][a-z0-9_.-]{2,22}$/i.test(name))
+        .filter(name => !/\d{4}|[-_.].*[-_.]/.test(name)).sort((a, b) => a.length - b.length).slice(-10).join(', ')
+}
+
 async function refreshMachines(settings: AppSettings, scope: string, signal: AbortSignal, background = false) {
     const snapshot = read(scope)
     if (!snapshot || !bridge || !ownAccount(settings)) return

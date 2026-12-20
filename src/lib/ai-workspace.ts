@@ -382,7 +382,7 @@ async function prepareAiSocket(sessionSettings: AppSettings, signal: AbortSignal
     return { createSocket: () => new NativeSocket(socketUrl, undefined, { headers }), proof }
 }
 
-/** A warm, receive-only conversation stream. Upload hints are its sole outbound events after auth. */
+/** Reuse the authenticated observer for voice turns, with one scoped listener per turn. */
 export function observeAiWorkspace(settings: AppSettings, receive: (event: Record<string, unknown>) => void, onReconnect?: () => void) {
     const controller = new AbortController()
     let active: WebSocket | undefined
@@ -390,8 +390,16 @@ export function observeAiWorkspace(settings: AppSettings, receive: (event: Recor
     let timer: ReturnType<typeof setTimeout>
     let backoff = 1000
     let hasConnected = false
+    let clients: Array<{ name?: string; model?: { tps?: number } }> = []
+    const turns = new Set<{ message(event: MessageEvent): void; close(): void }>()
+    function disconnectTurns() {
+        clients = []
+        for (const turn of [...turns]) turn.close()
+        turns.clear()
+    }
     const uploads = new Map<string, { expiresAt: number; frames: string[] }>()
     const reconnect = () => {
+        disconnectTurns()
         if (controller.signal.aborted) return
         clearTimeout(timer)
         active = undefined
@@ -414,6 +422,8 @@ export function observeAiWorkspace(settings: AppSettings, receive: (event: Recor
                 if (controller.signal.aborted || active !== socket) return
                 try {
                     const body = JSON.parse(String(event.data))
+                    if (body.type === 'snapshot') clients = Array.isArray(body.clients) ? body.clients : []
+                    if (authenticated && (body.assistantMessageId || body.type === 'prompt_error')) for (const turn of turns) turn.message(event)
                     if (body.type === 'auth_error') { socket.close(); return }
                     if (body.type === 'auth_ok') {
                         clearTimeout(timer)
@@ -432,6 +442,28 @@ export function observeAiWorkspace(settings: AppSettings, receive: (event: Recor
     }
     void connect()
     return {
+        voice(session: AppSettings, id: string) {
+            const socket = active
+            if (!authenticated || !clients.length || !socket || socket.readyState !== WebSocket.OPEN ||
+                aiAccountScope(settings) !== aiAccountScope(session) || controller.signal.aborted) return
+            const turn = {
+                message(event: MessageEvent) {
+                    const body = JSON.parse(String(event.data))
+                    if (body.assistantMessageId === id || (!body.assistantMessageId && body.type === 'prompt_error')) channel.onmessage?.(event)
+                },
+                close() { channel.onclose?.() },
+            }
+            const channel = {
+                onopen: null as (() => void) | null,
+                onmessage: null as ((event: MessageEvent) => void) | null,
+                onerror: null as (() => void) | null,
+                onclose: null as (() => void) | null,
+                send(data: string) { socket.send(data) },
+                close() { turns.delete(turn) },
+            }
+            turns.add(turn)
+            return { channel, clients }
+        },
         input(event: object) {
             if (!controller.signal.aborted && authenticated && active?.readyState === WebSocket.OPEN) {
                 try { active.send(JSON.stringify(event)) } catch { active.close() }
@@ -450,6 +482,7 @@ export function observeAiWorkspace(settings: AppSettings, receive: (event: Recor
         },
         close() {
             controller.abort()
+            disconnectTurns()
             clearTimeout(timer)
             active?.close()
         },
@@ -470,7 +503,7 @@ export async function runHanasandPrompt(
     assistantMessageId?: string,
     userMessageId?: string,
     attachments: AiPromptAttachment[] = [],
-    options?: { layoutPrompt?: string; recoverResponse?: boolean; visibleVmIds?: string[]; voiceLanguage?: string },
+    options?: { layoutPrompt?: string; recoverResponse?: boolean; visibleVmIds?: string[]; voiceLanguage?: string; voiceVmName?: string; stream?: ReturnType<typeof observeAiWorkspace> | null },
 ): Promise<AiRunDetails> {
     const authRefreshWindowMs = 30_000
     let activeSettings = settings
@@ -481,14 +514,15 @@ export async function runHanasandPrompt(
     const toolUses: NonNullable<AiRunDetails['toolUses']> = []
     let artifacts: AiStructuredArtifact[] = []
     const connectAndRun = async (sessionSettings: AppSettings) => {
-        const { createSocket, proof } = await prepareAiSocket(sessionSettings, signal)
-        const socket = createSocket()
+        const warm = options?.voiceLanguage && assistantMessageId ? options.stream?.voice(sessionSettings, assistantMessageId) : undefined
+        const cold = warm ? undefined : await prepareAiSocket(sessionSettings, signal)
+        const socket = warm?.channel ?? cold!.createSocket()
         return await new Promise<string>((resolve, reject) => {
             let sent = false
             let content = ''
             let settled = false
-            let authenticated = false
-            let snapshotClients: Array<{ name?: string; model?: { tps?: number } }> | null = null
+            let authenticated = !!warm
+            let snapshotClients: Array<{ name?: string; model?: { tps?: number } }> | null = warm?.clients ?? null
             const cleanup = () => { clearTimeout(timeout); signal.removeEventListener('abort', abort); socket.onclose = null; socket.onerror = null; socket.close() }
             const finish = (error?: Error, result?: string) => {
                 if (settled) return
@@ -518,7 +552,7 @@ export async function runHanasandPrompt(
                         createdAt: new Date().toISOString(),
                         ...(attachments.length ? { files: attachments.map(({ id, name, type }) => ({ id, name, type })) } : {}),
                     } : undefined,
-                    ...(call.length ? { priority: 'instant' } : {}),
+                    ...(call.length ? { priority: 'instant', voiceVmName: options?.voiceVmName } : {}),
                     messages: [...call, ...context.map(({ role, content }) => ({ role, content })), { role: 'user', content: options?.layoutPrompt ?? content }],
                     maxTokens: 4096, temperature: 0.35,
                 }))
@@ -532,11 +566,11 @@ export async function runHanasandPrompt(
             socket.onopen = () => {
                 clearTimeout(timeout)
                 timeout = setTimeout(() => finish(Object.assign(new Error('AI authentication timed out.'), { authRecovery: true })), 7000)
-                socket.send(JSON.stringify({ type: 'auth', id: sessionSettings.userId, token: sessionSettings.authToken, dpop: proof.proof }))
+                socket.send(JSON.stringify({ type: 'auth', id: sessionSettings.userId, token: sessionSettings.authToken, dpop: cold!.proof.proof }))
             }
             socket.onerror = () => finish(new Error('The live model connection failed.'))
             socket.onclose = () => finish(Object.assign(new Error('The live model connection closed before the answer finished.'), { authRecovery: !authenticated }))
-            socket.onmessage = event => {
+            socket.onmessage = (event: MessageEvent) => {
                 if (settled) return
                 try {
                     const body = JSON.parse(String(event.data))
@@ -580,6 +614,7 @@ export async function runHanasandPrompt(
                     if (body.type === 'prompt_error') finish(new Error(String(body.error || 'The model failed to answer.')))
                 } catch { finish(new Error('The live model returned an invalid response.')) }
             }
+            if (warm) submitWhenReady()
         })
     }
     let message: string

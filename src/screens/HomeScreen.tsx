@@ -1,4 +1,4 @@
-import { widgetDesign } from '../lib/widget-store'
+import { callVocabulary, widgetDesign } from '../lib/widget-store'
 import { ChatOnboardingTip } from '../components/ChatOnboardingTip'
 import { captureRef } from 'react-native-view-shot'
 import { ChatMessageActions } from '../components/ChatMessageActions'
@@ -334,10 +334,22 @@ export function HomeScreen({
     const showTip = tipEligible && tip?.userId === settings.userId && (!tip.historySeen || !tip.newChatSeen)
     const readOnly = activeConversation?.collaboration?.role === 'reviewer'
     const dictating = useDictating()
-    const call = useAgentCall(JSON.stringify([workspaceScope, activeConversationId]), settings.language, async (text, lang) => {
-        const result = await submitPrompt(true, text, lang)
+    const call = useAgentCall(JSON.stringify([workspaceScope, activeConversationId]), settings.language, async (text, lang, vmName) => {
+        const result = await submitPrompt(true, text, lang, vmName)
         return typeof result === 'string' ? result : undefined
-    })
+    }, () => callVocabulary(settings))
+    const preparingCall = useRef<{ scope: string; id: string; task: Promise<AiConversation> } | null>(null)
+    useEffect(() => {
+        if (!call.active || !activeConversationId || conversationPersisted || selectedAgent !== 'hanasand') return
+        const existing = preparingCall.current
+        if (existing?.id === activeConversationId && existing.scope === accountScope) return
+        const title = { en: 'Voice call', nb: 'Taleanrop', es: 'Llamada' }[settings.language]
+        const task = ensureConversation(title)
+        preparingCall.current = { scope: accountScope, id: activeConversationId, task }
+        void task.catch(() => {}).finally(() => {
+            if (preparingCall.current?.task === task) preparingCall.current = null
+        })
+    }, [call.active, activeConversationId, conversationPersisted, selectedAgent, accountScope, settings.language])
     const consumedCall = useRef(0)
     useEffect(() => {
         if (!widgetCall || widgetCall === consumedCall.current || !isFocused || shortcut || workspaceLoading) return
@@ -619,6 +631,8 @@ export function HomeScreen({
     }, [canUseChatGpt, activeConversationId, conversationPersisted, portalScope, portalRevision])
 
     async function ensureConversation(title: string) {
+        const pending = preparingCall.current
+        if (pending?.scope === accountScope && pending.id === selectedConversationRef.current) return pending.task
         let conversation = conversationsRef.current.find(item => item.id === selectedConversationRef.current)
         if (!conversation) {
             conversation = newConversation()
@@ -627,6 +641,7 @@ export function HomeScreen({
         }
         if (!persistedConversationIds.current.has(conversation.id)) {
             conversation = await createAiConversation(settings, { ...conversation, title: title.slice(0, 72) || 'New chat' })
+            if (currentAccountScope.current !== accountScope) throw new Error('Account changed')
             persistedConversationIds.current.add(conversation.id)
             updateConversations(conversationsRef.current.map(item => item.id === conversation!.id ? conversation! : item))
         }
@@ -851,7 +866,7 @@ export function HomeScreen({
         if (!transcript.current || selectedConversationRef.current !== activeConversationId) throw new Error()
         return captureRef(transcript, { format: 'jpg', quality: 0.78, ...captureSize.current, result: 'base64' })
     }
-    async function submitPrompt(askAi = false, transcript?: string, voiceLanguage?: string) {
+    async function submitPrompt(askAi = false, transcript?: string, voiceLanguage?: string, voiceVmName?: string) {
         const voiceCall = transcript !== undefined
         if (call.active && !voiceCall) return
         const trimmed = (transcript ?? prompt).trim()
@@ -950,11 +965,12 @@ export function HomeScreen({
                 if (controller.signal.aborted) return
                 const latest = toolUses?.filter(tool => tool.state === 'running').at(-1)
                 const progress = latest?.name
+                if (voiceCall && progress && latest?.id === 'selection') call.progress(progress)
                 const activities = publicAiToolActivities(toolUses)
                 const current = aiMessagesRef.current.find(item => item.id === assistantId)
                 if (current?.toolProgressLabel === progress && JSON.stringify(current?.toolActivities) === JSON.stringify(activities)) return
                 void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
-            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, design ? { layoutPrompt: design.prompt } : { visibleVmIds: visibleIds, voiceLanguage })
+            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, design ? { layoutPrompt: design.prompt } : { visibleVmIds: visibleIds, voiceLanguage, voiceVmName, stream: voiceCall ? uploadStream : undefined })
             if (design && !controller.signal.aborted && currentAccountScope.current === accountScope) reply.message = await design.apply(reply.message)
             if (needsDesktop(reply, promptImages.length)) {
                 const stillActive = () => !controller.signal.aborted && currentAccountScope.current === accountScope

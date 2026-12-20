@@ -13,6 +13,8 @@ const settings = { siteBaseUrl: 'https://example.test', apiBaseUrl: 'https://api
 const item = (id: string, createdAt: string, state: 'queued' | 'running' | 'done' | 'error' = 'queued', conversationId = 'conversation-1') => ({ id, createdAt, status: state, conversationId, threadId: `chatgpt-${conversationId}`, prompt: `Prompt ${id}`, priority: 'next' as const, result: state === 'done' ? `Result ${id}` : undefined })
 let socketMode = 'complete'
 class FakeSocket {
+    static OPEN = 1
+    readyState = 1
     onopen: (() => void) | null = null
     onclose: (() => void) | null = null
     onerror: (() => void) | null = null
@@ -38,10 +40,14 @@ class FakeSocket {
         }
         FakeSocket.sent.push(request)
         queueMicrotask(() => {
+            if (socketMode === 'broker-error') {
+                this.onmessage?.({ data: JSON.stringify({ type: 'prompt_error', conversationId: request.conversationId, error: 'Broker busy' }) })
+                return
+            }
             if (socketMode === 'after-submit-error') { this.onclose?.(); return }
             this.onmessage?.({ data: JSON.stringify({ type: 'prompt_delta', conversationId: 'another-thread', delta: 'Wrong response' }) })
             this.onmessage?.({ data: JSON.stringify({ type: 'prompt_delta', conversationId: request.conversationId, delta: 'Hello' }) })
-            this.onmessage?.({ data: JSON.stringify({ type: 'prompt_complete', conversationId: request.conversationId, content: 'Hello world', ...(completionArtifacts ? { artifacts: completionArtifacts } : {}) }) })
+            this.onmessage?.({ data: JSON.stringify({ type: 'prompt_complete', conversationId: request.conversationId, assistantMessageId: request.assistantMessageId, content: 'Hello world', ...(completionArtifacts ? { artifacts: completionArtifacts } : {}) }) })
         })
     }
     close() { FakeSocket.closed++ }
@@ -368,4 +374,28 @@ it('sends layout generation without executing power commands or replacing the us
         recoverResponse: true, userMessage: { content: 'Make a widget to stop alpha' },
         messages: [{ role: 'user', content: 'Design only' }],
     })
+})
+
+it('shares a signed-in socket for voice, isolates sessions and leaves the observer open', async () => {
+    const stream = api.observeAiWorkspace(settings, () => {})
+    await new Promise(resolve => setTimeout(resolve, 5))
+    expect(stream.voice({ ...settings, authToken: 'other' }, 'wrong')).toBeUndefined()
+    const result = await api.runHanasandPrompt(settings, 'call', 'check the VM', [], () => {}, new AbortController().signal,
+        undefined, undefined, [], 'answer', 'question', [], { voiceLanguage: 'en', stream })
+    expect(result.message).toBe('Hello world')
+    expect(FakeSocket.sent).toHaveLength(1)
+    expect(FakeSocket.closed).toBe(0)
+    stream.close()
+    expect(FakeSocket.closed).toBe(1)
+})
+
+it('ends a warm voice turn on conversation-scoped broker errors without resending', async () => {
+    socketMode = 'broker-error'
+    const stream = api.observeAiWorkspace(settings, () => {})
+    await new Promise(resolve => setTimeout(resolve, 5))
+    await expect(api.runHanasandPrompt(settings, 'call', 'start VM alpha', [], () => {}, new AbortController().signal,
+        undefined, undefined, [], 'answer', 'question', [], { voiceLanguage: 'en', voiceVmName: 'alpha', stream })).rejects.toThrow('Broker busy')
+    expect(FakeSocket.sent).toHaveLength(1)
+    expect(FakeSocket.sent[0]).toMatchObject({ voiceVmName: 'alpha' })
+    stream.close()
 })
