@@ -3,6 +3,7 @@ import CallKit
 import ExpoModulesCore
 import UIKit
 import OSLog
+import Speech
 
 public final class HanasandCallModule: Module {
     private var call: AgentCall?
@@ -11,6 +12,12 @@ public final class HanasandCallModule: Module {
         Name("HanasandCall")
         Events("callState")
         Function("preferredLanguages") { Locale.preferredLanguages }
+        AsyncFunction("recognizeWhisper") { (audio: String, preferred: [String]) async -> [String: String] in
+            if #available(iOS 26.0, *) {
+                return await LocalDictation.recognize(audio, preferred: preferred)
+            }
+            return [:]
+        }
         AsyncFunction("start") { [weak self] (id: String, locale: String) in
             guard let self, self.call == nil, let uuid = UUID(uuidString: id) else {
                 throw NSError(domain: "HanasandCall", code: 1)
@@ -41,6 +48,58 @@ public final class HanasandCallModule: Module {
             let active = self?.call
             DispatchQueue.main.async { active?.finish() }
         }
+    }
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+private enum LocalDictation {
+    static func recognize(_ audio: String, preferred: [String]) async -> [String: String] {
+        guard audio.utf8.count <= 2_000_000, let data = Data(base64Encoded: audio),
+              !data.isEmpty, data.count.isMultiple(of: 2) else { return [:] }
+        func code(_ locale: Locale) -> String {
+            let value = locale.language.languageCode?.identifier ?? ""
+            return ["nb", "nn"].contains(value) ? "no" : value
+        }
+        let installed = await DictationTranscriber.installedLocales
+        for name in preferred where !name.isEmpty {
+            let requested = Locale(identifier: name)
+            guard let locale = installed.first(where: { $0 == requested }) ??
+                    installed.first(where: { code($0) == code(requested) }) else { continue }
+            let module = DictationTranscriber(locale: locale, contentHints: [.shortForm],
+                transcriptionOptions: [], reportingOptions: [], attributeOptions: [.transcriptionConfidence])
+            guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(data.count / 2)),
+                  let samples = buffer.int16ChannelData?[0] else { return [:] }
+            buffer.frameLength = buffer.frameCapacity
+            data.copyBytes(to: UnsafeMutableRawBufferPointer(start: samples, count: data.count))
+            let analyzer = SpeechAnalyzer(modules: [module])
+            let input = AsyncStream<AnalyzerInput> { stream in
+                stream.yield(AnalyzerInput(buffer: buffer))
+                stream.finish()
+            }
+            let deadline = Task {
+                try await Task.sleep(nanoseconds: 1_500_000_000)
+                await analyzer.cancelAndFinishNow()
+            }
+            defer { deadline.cancel() }
+            do {
+                _ = try await analyzer.analyzeSequence(input)
+                try await analyzer.finalizeAndFinishThroughEndOfInput()
+                var segments = [String]()
+                var scores = [Double]()
+                for try await result in module.results {
+                    segments.append(String(result.text.characters))
+                    scores += result.text.runs.compactMap { $0.transcriptionConfidence }
+                }
+                guard let minimum = scores.min() else { return [:] }
+                return ["language": code(locale), "result": segments.joined(separator: " "),
+                        "confidence": String(scores.reduce(0, +) / Double(scores.count)), "minimum": String(minimum)]
+            } catch {
+                await analyzer.cancelAndFinishNow()
+                return [:]
+            }
+        }
+        return [:]
     }
 }
 
@@ -509,7 +568,9 @@ private final class SpeechWindow {
         for i in 0..<count { energy += Float(pcm[i]) * Float(pcm[i]) }
         let rms = sqrt(energy / Float(count))
         samples.append(UnsafeRawPointer(pcm).assumingMemoryBound(to: UInt8.self), count: count * 2)
-        if rms > max(32, floor * 2.6) {
+        // Keep quiet syllables in an established whisper without lowering the onset gate.
+        let continuing = voiced >= 3200 && acoustics.whispered
+        if rms > (continuing ? max(16, floor * 1.7) : max(32, floor * 2.6)) {
             acoustics.observe(pcm, count: count, rms: rms)
             quiet = 0
             candidate = nil
