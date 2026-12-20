@@ -14,6 +14,10 @@ private func check() {
     let whisper = SpeechWindow(format)!
     let silence = SpeechWindow(format)!
     let renderer = WhisperRenderer()
+    let splitWindow = SpeechWindow(format)!
+    let chunk = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 80)!
+    chunk.frameLength = 80
+    var split: Data?
     var normal: Data?
     var breath: Data?
     for frame in 0..<90 {
@@ -32,10 +36,15 @@ private func check() {
             precondition(pcm[i].isFinite && abs(pcm[i]) <= 0.45)
             pcm[i] *= 3
         }
+        for offset in stride(from: 0, to: 320, by: 80) {
+            chunk.floatChannelData![0].update(from: pcm + offset, count: 80)
+            if let result = splitWindow.consume(chunk) { split = result }
+        }
         if let result = whisper.consume(buffer) { breath = result }
     }
     precondition(normal != nil && !voiced.acoustics.whispered)
     precondition(breath != nil && whisper.acoustics.whispered)
+    precondition(split == breath && splitWindow.acoustics.whispered)
     precondition(normal!.withUnsafeBytes { $0.bindMemory(to: Int16.self).max()! } > 500)
 }
 check()
