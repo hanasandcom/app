@@ -29,3 +29,11 @@ test('rejects hallucination loops and punctuation while allowing non-Latin speec
         expect(speechScore(sample('auto', 0.95, text))).toBe(0.95)
     }
 })
+
+test('accepts borderline whispers only with matching words in the second window', async () => {
+    const run = (other: string) => recognizeSpeech(async (_, verify) =>
+        sample('en', 0.68, verify ? other : 'Open my photos.'), ['en'], true, true)
+    expect((await run('open my photos!')).corroborated).toBe(true)
+    expect((await run('open my files!')).corroborated).toBeUndefined()
+    expect((await run('')).corroborated).toBeUndefined()
+})

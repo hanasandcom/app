@@ -44,16 +44,22 @@ export function useAgentCall(scope: string, language: AppLanguage, send: (text: 
         let previousLanguage: string | undefined
         const locales = native.preferredLanguages?.() ?? []
         async function transcribe(context: WhisperContext, audio: string, whispered = false) {
-            // 16 kHz mono PCM16, 320 samples per encoder frame and one second of padding.
-            const audioCtx = Math.min(1500, Math.max(256, Math.ceil(audio.length * 3 / 2560) + 50))
+            // 16 kHz mono PCM16, 320 samples per encoder frame and extra context for low-energy speech.
+            const audioCtx = Math.min(1500, Math.max(whispered ? 512 : 256, Math.ceil(audio.length * 3 / 2560) + (whispered ? 240 : 50)))
             const short = audio.length < 100000
             const options = {
-                audioCtx, prompt: whispered ? undefined : short ? 'Hanasand AI, Chat, VM.' : hints.current || undefined,
+                audioCtx, noTimestamps: whispered,
+                prompt: (whispered ? audio.length < 72000 : short)
+                    ? 'Hanasand AI, Chat, VM.' : whispered ? undefined : hints.current || undefined,
                 ...(whispered || short ? { beamSize: 3 } : {}), temperature: 0, temperatureInc: 0, bestOf: 1, maxThreads: 5,
             }
             const preferences = [previousLanguage || '', ...locales, language]
-            return recognizeSpeech(code => context.transcribeData(audio, { ...options, language: code }).promise,
-                preferences, whispered, short)
+            return recognizeSpeech((code, verify) => context.transcribeData(audio, {
+                ...options, language: code,
+                ...(verify ? { audioCtx: audioCtx > 1300 ? audioCtx - 120 : audioCtx + 128 } : {}),
+                // A second pass must not reinforce a bad guess from the vocabulary hint.
+                ...(whispered && code !== 'auto' ? { prompt: undefined } : {}),
+            }).promise, preferences, whispered, short)
         }
         let draft: { audio: string; result: ReturnType<typeof transcribe> } | undefined
         let decoding = false
@@ -95,7 +101,7 @@ export function useAgentCall(scope: string, language: AppLanguage, send: (text: 
                 lang = callLanguage(result?.language || '', language)
                 const transcript = callTranscript(result?.result || '')
                 const confidence = result ? speechScore(result) : 0
-                if (!transcript || result?.isAborted || (whispered ? confidence < 0.70 : confidence < (text.length < 100000 ? 0.42 : 0.01))) {
+                if (!transcript || result?.isAborted || (whispered ? confidence < 0.70 && !result?.corroborated : confidence < (text.length < 100000 ? 0.42 : 0.01))) {
                     const again = { en: 'Please repeat that in a shorter sentence.', nb: 'Kan du gjenta det litt kortere?', es: '¿Puedes repetirlo en una frase más corta?' }
                     const retryLanguage = previousLanguage === 'nb' || previousLanguage === 'es' || previousLanguage === 'en' ? previousLanguage : language
                     await native.reply(id, again[retryLanguage], retryLanguage)

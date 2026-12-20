@@ -5,13 +5,14 @@ diff --git a/cpp/jsi/RNWhisperJSI.cpp b/cpp/jsi/RNWhisperJSI.cpp
  struct TranscribeResultData {
 +    double confidence = 0;
      std::string language;
-@@ -919,2 +920,5 @@
+@@ -919,2 +920,6 @@
      config.prompt = getStringProperty(runtime, options, "prompt");
      config.language = getStringProperty(runtime, options, "language");
 +    const int frames = getIntProperty(runtime, options, "audioCtx", 0);
 +    if (frames >= 256 && frames <= 1500)
 +        config.params.audio_ctx = frames;
-@@ -1372,3 +1376,16 @@
++    config.params.no_timestamps = getBoolProperty(runtime, options, "noTimestamps", false);
+@@ -1372,3 +1377,16 @@
      const char *language = whisper_lang_str(whisper_full_lang_id(context));
      result.language = language ? language : "";
 +    int tokens = 0;
@@ -28,7 +29,7 @@ diff --git a/cpp/jsi/RNWhisperJSI.cpp b/cpp/jsi/RNWhisperJSI.cpp
 +        result.confidence /= tokens;
 +    }
      return result;
-@@ -1430,2 +1447,3 @@
+@@ -1430,2 +1448,3 @@
          jsi::String::createFromUtf8(runtime, data.language));
 +    result.setProperty(runtime, "confidence", jsi::Value(data.confidence));
      result.setProperty(
