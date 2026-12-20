@@ -10,6 +10,7 @@ public final class HanasandCallModule: Module {
     public func definition() -> ModuleDefinition {
         Name("HanasandCall")
         Events("callState")
+        Function("preferredLanguages") { Locale.preferredLanguages }
         AsyncFunction("start") { [weak self] (id: String, locale: String) in
             guard let self, self.call == nil, let uuid = UUID(uuidString: id) else {
                 throw NSError(domain: "HanasandCall", code: 1)
@@ -419,7 +420,7 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         let exact = ["nb": "nb-NO", "en": "en-US", "es": "es-ES"][code] ?? code
         let installed = AVSpeechSynthesisVoice.speechVoices().filter {
             if #available(iOS 17, *), !$0.voiceTraits.isEmpty { return false }
-            return $0.language == exact && $0.quality.rawValue > AVSpeechSynthesisVoiceQuality.default.rawValue
+            return ($0.language == exact || (!exact.contains("-") && $0.language.hasPrefix(exact + "-"))) && $0.quality.rawValue > AVSpeechSynthesisVoiceQuality.default.rawValue
         }
         return installed.max { $0.quality.rawValue < $1.quality.rawValue } ?? AVSpeechSynthesisVoice(language: exact)
     }
@@ -463,6 +464,7 @@ private final class SpeechWindow {
         defer { preview = nil }
         return preview
     }
+    private var pending = [Int16]()
     private var quiet = 0
     private var voiced = 0
     private var finished = false
@@ -490,6 +492,19 @@ private final class SpeechWindow {
         }
         let count = Int(buffer.frameLength)
         guard error == nil, count > 0, let pcm = buffer.int16ChannelData?[0] else { return nil }
+        // Use the same 20 ms pitch window on every input route, including Bluetooth.
+        pending.append(contentsOf: UnsafeBufferPointer(start: pcm, count: count))
+        while pending.count >= 320 {
+            let frame = Array(pending.prefix(320))
+            pending.removeFirst(320)
+            if let result = frame.withUnsafeBufferPointer({ consumeFrame($0.baseAddress!, count: $0.count) }) {
+                return result
+            }
+        }
+        return nil
+    }
+
+    private func consumeFrame(_ pcm: UnsafePointer<Int16>, count: Int) -> Data? {
         var energy: Float = 0
         for i in 0..<count { energy += Float(pcm[i]) * Float(pcm[i]) }
         let rms = sqrt(energy / Float(count))
@@ -498,6 +513,7 @@ private final class SpeechWindow {
             acoustics.observe(pcm, count: count, rms: rms)
             quiet = 0
             candidate = nil
+            preview = nil
             voiced += count
         } else {
             quiet += count
@@ -508,7 +524,7 @@ private final class SpeechWindow {
             if samples.count > 16000 { samples.removeFirst(samples.count - 16000) }
             return nil
         }
-        // Finish after 380 ms of silence. Never dispatch a truncated command.
+        // Allow 550 ms for whispers and 380 ms for ordinary speech. Never dispatch a truncated command.
         if samples.count > 32000 * 60 { finished = true; return Data() }
         // Begin local recognition during the pause. New speech invalidates this candidate.
         if quiet >= 1280 && candidate == nil && samples.count < 32000 * 15 {
@@ -516,7 +532,7 @@ private final class SpeechWindow {
             candidate = acoustics.normalize(samples) + Data(count: max(0, 6080 - quiet) * 2)
             preview = candidate
         }
-        guard quiet >= 6080 else { return nil }
+        guard quiet >= (acoustics.whispered ? 8800 : 6080) else { return nil }
         finished = true
         return candidate ?? acoustics.normalize(samples)
     }
@@ -529,7 +545,7 @@ private struct CallAcoustics {
     var periodic = 0
     var energy: Float = 0
     var peak: Float = 0
-    var whispered: Bool { frames >= 6 && periodic * 4 < frames && energy < Float(frames) * 1300 * 1300 }
+    var whispered: Bool { frames >= 3 && periodic * 2 < frames && energy < Float(frames) * 1300 * 1300 }
 
     mutating func observe(_ pcm: UnsafePointer<Int16>, count: Int, rms: Float) {
         guard count >= 160 else { return }
@@ -544,7 +560,7 @@ private struct CallAcoustics {
                 a += x * x
                 b += y * y
             }
-            if dot > 0.60 * sqrt(a * b) { periodic += 1; break }
+            if dot > 0.77 * sqrt(a * b) { periodic += 1; break }
         }
     }
 
@@ -600,7 +616,7 @@ private final class WhisperRenderer {
             let noise = Float(Int32(bitPattern: seed)) / 2147483648
             var breath: Float = 0
             for j in bands.indices { breath += bands[j].step(input, noise) }
-            let output = max(-0.45, min(0.45, input * 0.16 + breath * 1.6))
+            let output = max(-0.45, min(0.45, input * 0.20 + breath * 1.5))
             for channel in 0..<Int(audio.format.channelCount) { channels[channel][i] = output }
         }
     }

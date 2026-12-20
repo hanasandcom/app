@@ -3,12 +3,14 @@ import { Alert, Keyboard, Platform } from 'react-native'
 import { randomUUID } from 'expo-crypto'
 import { requireOptionalNativeModule } from 'expo-modules-core'
 import type { WhisperContext } from 'whisper.rn/index'
+import { recognizeSpeech, speechScore } from '../lib/whisper-recognition'
 import { callLanguage, callStyle, callTranscript } from '../lib/call-reply'
 import type { AppLanguage } from '../lib/localization'
 
 type Phase = 'connecting' | 'listening' | 'muted' | 'thinking' | 'speaking'
 type Event = { id: string; state: Phase | 'ended' | 'preview'; text: string; whispered?: boolean }
 const native = Platform.OS === 'ios' ? requireOptionalNativeModule<{
+    preferredLanguages(): string[]
     start(id: string, locale: string): Promise<void>
     end(id: string): Promise<void>
     style(id: string, mode: string): Promise<void>
@@ -40,25 +42,18 @@ export function useAgentCall(scope: string, language: AppLanguage, send: (text: 
     useEffect(() => {
         if (!native) return
         let previousLanguage: string | undefined
+        const locales = native.preferredLanguages?.() ?? []
         async function transcribe(context: WhisperContext, audio: string, whispered = false) {
             // 16 kHz mono PCM16, 320 samples per encoder frame and one second of padding.
             const audioCtx = Math.min(1500, Math.max(256, Math.ceil(audio.length * 3 / 2560) + 50))
             const short = audio.length < 100000
-            const options = { language: 'auto', audioCtx,
-                prompt: short ? 'Hanasand AI, Chat, VM, Hei, Hallo, Hello, Hola.' : hints.current || undefined,
-                ...(whispered || short ? { beamSize: 3 } : {}), temperature: 0, temperatureInc: 0, bestOf: 1, maxThreads: 5 }
-            const result = await context.transcribeData(audio, options).promise
-            // Very short utterances give language detection little evidence. Use the
-            // preceding speaker language or device locale to resolve uncertain turns.
-            if (!short || result.isAborted) return result
-            const detected = callLanguage(result.language || '', language)
-            const score = (value: typeof result) => (value as typeof result & { confidence?: number }).confidence ?? 1
-            const region = Intl.DateTimeFormat().resolvedOptions().locale.split('-').at(-1)
-            const preferred = previousLanguage || (region === 'NO' ? 'nb' : language)
-            if (callTranscript(result.result) && (detected === preferred || score(result) >= 0.75)) return result
-            const retry = await context.transcribeData(audio, { ...options, language: preferred === 'nb' ? 'no' : preferred }).promise
-            if (!callTranscript(result.result)) return retry
-            return callTranscript(retry.result) && score(retry) > score(result) ? retry : result
+            const options = {
+                audioCtx, prompt: whispered ? undefined : short ? 'Hanasand AI, Chat, VM.' : hints.current || undefined,
+                ...(whispered || short ? { beamSize: 3 } : {}), temperature: 0, temperatureInc: 0, bestOf: 1, maxThreads: 5,
+            }
+            const preferences = [previousLanguage || '', ...locales, language]
+            return recognizeSpeech(code => context.transcribeData(audio, { ...options, language: code }).promise,
+                preferences, whispered, short)
         }
         let draft: { audio: string; result: ReturnType<typeof transcribe> } | undefined
         let decoding = false
@@ -99,10 +94,11 @@ export function useAgentCall(scope: string, language: AppLanguage, send: (text: 
                 if (call.current !== id) return
                 lang = callLanguage(result?.language || '', language)
                 const transcript = callTranscript(result?.result || '')
-                const confidence = (result as { confidence?: number } | null)?.confidence ?? 1
-                if (!transcript || result?.isAborted || (text.length < 100000 && confidence < 0.42)) {
+                const confidence = result ? speechScore(result) : 0
+                if (!transcript || result?.isAborted || (whispered ? confidence < 0.70 : confidence < (text.length < 100000 ? 0.42 : 0.01))) {
                     const again = { en: 'Please repeat that in a shorter sentence.', nb: 'Kan du gjenta det litt kortere?', es: '¿Puedes repetirlo en una frase más corta?' }
-                    await native.reply(id, again[language], language)
+                    const retryLanguage = previousLanguage === 'nb' || previousLanguage === 'es' || previousLanguage === 'en' ? previousLanguage : language
+                    await native.reply(id, again[retryLanguage], retryLanguage)
                     return
                 }
                 previousLanguage = lang

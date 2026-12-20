@@ -267,6 +267,8 @@ export function HomeScreen({
     const [headerHeight, setHeaderHeight] = useState(0)
     const [aiRootHeight, setAiRootHeight] = useState(0)
     const [promptHeight, setPromptHeight] = useState(48)
+    const [draftHeight, setDraftHeight] = useState(40)
+    const maxDraftHeight = Math.max(80, aiRootHeight - keyboardHeight - 124)
     const promptOffset = useRef(new Animated.Value(0)).current
     const [workspaceRevision, setWorkspaceRevision] = useState(0)
     useEffect(() => {
@@ -1164,7 +1166,11 @@ export function HomeScreen({
                                 onChangeText={setPrompt}
                                 placeholder={shortcut ? (settings.language === 'nb' ? 'Hva vil du gjøre?' : settings.language === 'es' ? '¿Qué te gustaría hacer?' : 'What would you like to do?') : selectedAgent === 'chatgpt' ? 'Ask ChatGPT…' : 'Ask Hanasand GPT…'}
                                 placeholderTextColor={theme.textSoft}
-                                style={styles.promptInput}
+                                multiline
+                                submitBehavior='submit'
+                                scrollEnabled={!!prompt && draftHeight > maxDraftHeight}
+                                onContentSizeChange={({ nativeEvent }) => setDraftHeight(Math.max(40, Math.ceil(nativeEvent.contentSize.height)))}
+                                style={[styles.promptInput, { height: prompt ? Math.min(draftHeight, maxDraftHeight) : 40 }]}
                                 returnKeyType='send'
                                 onFocus={() => setPromptFocused(true)}
                                 onBlur={() => { setPromptFocused(false); setModelMenuOpen(false) }}
@@ -1286,7 +1292,7 @@ function createStyles(theme: ThemePalette) {
             backgroundColor: `${theme.backgroundRaised}ee`,
             paddingHorizontal: 12,
         },
-        promptInput: { flex: 1, color: theme.text, fontSize: 14, paddingVertical: 10, fontWeight: '400' },
+        promptInput: { flexGrow: 1, flexShrink: 1, minWidth: 0, color: theme.text, fontSize: 14, lineHeight: 20, paddingVertical: 10, fontWeight: '400' },
         promptArrowButton: {
             width: 30,
             height: 30,
