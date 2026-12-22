@@ -1,3 +1,4 @@
+import { VisualMedia } from './VisualMedia'
 import { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import Svg, { Circle, Line, Polyline } from 'react-native-svg'
@@ -70,6 +71,6 @@ export function VisualizationCard({ artifact, theme }: { artifact: Visualization
     return <View style={{ marginTop: 8, padding: 14, gap: 12, borderWidth: 1, borderRadius: 18, backgroundColor: theme.surface, borderColor: theme.surfaceBorder }}>
         <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>{artifact.title}</Text>
         {!!artifact.data.subtitle && <Text style={{ color: theme.textMuted }}>{artifact.data.subtitle}</Text>}
-        {artifact.data.sections.map((section, i) => <Section key={i} section={section} theme={theme} />)}
+        {artifact.data.sections.map((section, i) => section.type === 'drawing' || section.type === 'scene3d' ? <VisualMedia key={i} section={section} color={theme.text} /> : <Section key={i} section={section} theme={theme} />)}
     </View>
 }
