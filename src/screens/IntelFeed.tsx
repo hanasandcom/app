@@ -71,8 +71,7 @@ export const IntelFeed = forwardRef<IntelFeedControl, { settings: AppSettings; r
         return <>
             {!!error && <InlineNotice message={error} />}
             {items.map(item => <GlassCard key={item.id} style={{ gap: 9 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <PillButton small label={item.actorAttribution?.canonicalName || 'Threat activity'} onPress={() => item.actorAttribution?.canonicalName && onSearch(item.actorAttribution.canonicalName)} />
+                <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' }}>
                     <Text style={{ color: theme.textSoft, fontSize: 12 }}>{item.firstSeenAt ? feedDate(item.firstSeenAt) : ''}</Text>
                 </View>
                 <Pressable accessibilityRole='button' onPress={() => onSearch(item.actorAttribution?.canonicalName || item.title)}>
