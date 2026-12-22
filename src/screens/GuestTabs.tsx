@@ -71,7 +71,7 @@ export function GuestTabs(props: ComponentProps<typeof LoginScreen>) {
                     return <Icon color={color} size={19} strokeWidth={2.1} />
                 },
             })}>
-                <Tabs.Screen name='Intel'>{() => <ThreatSearchScreen settings={settings} guestProfile={profile} />}</Tabs.Screen>
+                <Tabs.Screen name='Intel'>{() => <ThreatSearchScreen settings={settings} guestProfile={profile} covered={login} />}</Tabs.Screen>
                 <Tabs.Screen name='Images'>{() => <GuestImages settings={settings} profile={profile} />}</Tabs.Screen>
                 <Tabs.Screen name='AI'>{() => <GuestChat settings={settings} profile={profile} />}</Tabs.Screen>
                 <Tabs.Screen name='Menu'>{({ navigation }) => (

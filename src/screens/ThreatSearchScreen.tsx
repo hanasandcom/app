@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { VoiceTextInput } from '../components/VoiceTextInput'
+import { ThreatSearchInput, type HintControl } from './ThreatSearchInput'
 import { AppState, Linking, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
@@ -72,11 +72,13 @@ function packSuggestions(labels: string[], widths: Record<string, number>, avail
     return solve(fullMask).rows.map(row => row.sort((a, b) => a.index - b.index).map(item => item.label))
 }
 
-export function ThreatSearchScreen({ settings, initialQuery = '', guestProfile }: { settings: AppSettings; initialQuery?: string; guestProfile?: React.ReactNode }) {
-    return <AccountThreatSearch key={`${threatAccountKey(settings)}:${initialQuery}`} settings={settings} initialQuery={initialQuery} guestProfile={guestProfile} />
+export function ThreatSearchScreen({ settings, initialQuery = '', guestProfile, covered = false }: { covered?: boolean; settings: AppSettings; initialQuery?: string; guestProfile?: React.ReactNode }) {
+    return <AccountThreatSearch key={`${threatAccountKey(settings)}:${initialQuery}`} settings={settings} initialQuery={initialQuery} guestProfile={guestProfile} covered={covered} />
 }
-function AccountThreatSearch({ settings, initialQuery, guestProfile }: { settings: AppSettings; initialQuery: string; guestProfile?: React.ReactNode }) {
+function AccountThreatSearch({ settings, initialQuery, guestProfile, covered }: { covered: boolean; settings: AppSettings; initialQuery: string; guestProfile?: React.ReactNode }) {
     const theme = useAppTheme()
+    const hint = useRef<HintControl>(null)
+    const fieldBottom = useRef(0)
     const [query, setQuery] = useState(initialQuery)
     const focused = useIsFocused(), [foreground, setForeground] = useState(AppState.currentState === 'active')
     const [result, setResult] = useState<ThreatSearchResult | null>(null)
@@ -189,10 +191,13 @@ function AccountThreatSearch({ settings, initialQuery, guestProfile }: { setting
     const suggestions = SUGGESTED_SEARCHES
     const suggestionRows = useMemo(() => packSuggestions(suggestions, suggestionWidths, suggestionAreaWidth), [suggestions, suggestionWidths, suggestionAreaWidth])
     const evidence = (url: string | null) => url ? <PillButton small label='Open source' onPress={() => { void Linking.openURL(url).catch(() => setError('Unable to open this source.')) }} /> : null
-    return <Screen title={guestProfile ? 'Feed' : 'Threat search'} right={guestProfile} refreshing={savedBusy} onRefresh={() => setSavedRevision(revision => revision + 1)}>
+    return <Screen title={guestProfile ? 'Feed' : 'Threat search'} right={guestProfile}
+        onScroll={({ nativeEvent }) => hint.current?.onScroll(nativeEvent.contentOffset.y < fieldBottom.current)}
+        refreshing={savedBusy} onRefresh={() => setSavedRevision(revision => revision + 1)}>
         <GlassCard style={{ gap: 12 }}>
-            <View style={{ minHeight: 50, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingLeft: 14, paddingRight: 8 }}>
-                <VoiceTextInput accessibilityLabel='Threat search query' value={query} onChangeText={value => { cancel(); setQuery(value); setResult(null); setError('') }} onSubmitEditing={() => void search()} placeholder='Actor, domain, CVE or organization' placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} maxLength={200} returnKeyType='search' style={{ flex: 1, minHeight: 48, color: theme.text, paddingVertical: 8 }} />
+            <View onLayout={({ nativeEvent: { layout } }) => { fieldBottom.current = layout.y + layout.height }}
+                style={{ minHeight: 50, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingLeft: 14, paddingRight: 8 }}>
+                <ThreatSearchInput ref={hint} active={focused && foreground && !covered} accessibilityLabel='Threat search query' value={query} onChangeText={value => { cancel(); setQuery(value); setResult(null); setError('') }} onSubmitEditing={() => void search()} placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} maxLength={200} returnKeyType='search' style={{ flex: 1, minHeight: 48, color: theme.text, paddingVertical: 8 }} />
                 {!!query && <Pressable accessibilityRole='button' accessibilityLabel='Clear search' onPress={() => { cancel(!busy); setQuery(''); setResult(null); setError('') }} hitSlop={8} style={{ padding: 5 }}><X size={18} color={theme.textMuted} /></Pressable>}
                 {!!query.trim() && <Pressable accessibilityRole='button' accessibilityLabel='Search threat intelligence' disabled={busy || query.trim().length < 2} onPress={() => void search()} hitSlop={8} style={{ padding: 5, opacity: busy || query.trim().length < 2 ? 0.45 : 1 }}><Search size={19} color={theme.accent} /></Pressable>}
             </View>
