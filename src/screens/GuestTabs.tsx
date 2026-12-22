@@ -41,7 +41,10 @@ export function GuestTabs(props: ComponentProps<typeof LoginScreen>) {
     const settings = useMemo(() => ({
         ...props.settings, userId: '', authToken: '', impersonationToken: '', impersonatingUserId: '', selectedOrganizationId: '',
     }), [props.settings])
-    const button = { width: 38, height: 38, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surface } as const
+    const button = {
+        width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder,
+        alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent',
+    } as const
     const profile = useMemo(() => <Pressable accessibilityRole='button' accessibilityLabel='Log in' hitSlop={6} style={button} onPress={() => setLogin(true)}>
         <UserRound size={20} color={theme.text} />
     </Pressable>, [theme])
