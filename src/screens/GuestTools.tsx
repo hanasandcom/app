@@ -1,3 +1,6 @@
+import { VisualizationCard } from '../components/VisualizationCard'
+import type { Visualization } from '../lib/visualization'
+import { publicAnswer } from '../lib/ai-transcript'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, View } from 'react-native'
 import { ArrowUp, ImagePlus, Sparkles, Square, X } from 'lucide-react-native'
@@ -64,7 +67,7 @@ export function GuestImages({ settings, profile }: Props) {
     </Screen>
 }
 
-type Turn = PromptContextMessage & { thumbnails?: string[] }
+type Turn = PromptContextMessage & { thumbnails?: string[]; charts?: Visualization[] }
 export function GuestChat({ settings, profile }: Props) {
     const theme = useAppTheme()
     const [id] = useState(() => randomUUID())
@@ -105,8 +108,8 @@ export function GuestChat({ settings, profile }: Props) {
         setError('')
         setPending('')
         try {
-            const answer = await runHanasandPrompt(settings, id, prompt, messages.slice(-12), setPending, controller.signal, undefined, undefined, images, undefined, undefined, [], { guest: true })
-            setMessages([...messages, turn, { role: 'assistant', content: answer.message }])
+            const answer = await runHanasandPrompt(settings, id, prompt, messages.slice(-12).map(({ role, content }) => ({ role, content })), value => setPending(publicAnswer(value).content), controller.signal, undefined, undefined, images, undefined, undefined, [], { guest: true })
+            setMessages([...messages, turn, { role: 'assistant', content: publicAnswer(answer.message).content, charts: answer.artifacts?.filter(item => item.type === 'visualization') }])
         } catch (cause) {
             setMessages(messages)
             setText(prompt)
@@ -122,7 +125,10 @@ export function GuestChat({ settings, profile }: Props) {
                     <Text style={{ color: theme.text, fontSize: 22, fontWeight: '700' }}>What would you like to do?</Text>
                     <Text style={{ color: theme.textMuted }}>Log in to save your chats.</Text>
                 </View>}
-                {messages.map((message, i) => message.role === 'assistant' ? <MarkdownView key={i} source={message.content} /> :
+                {messages.map((message, i) => message.role === 'assistant' ? <View key={i} style={{ gap: 10 }}>
+                    {!!message.content && <MarkdownView source={message.content} />}
+                    {message.charts?.map((artifact, index) => <VisualizationCard key={index} artifact={artifact} theme={theme} />)}
+                </View> :
                     <View key={i} style={{ alignSelf: 'flex-end', maxWidth: '90%', padding: 14, gap: 8, borderRadius: 20, backgroundColor: theme.surface }}>
                         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>{message.thumbnails?.map(uri => <Image key={uri} source={{ uri }} style={{ width: 60, height: 60, borderRadius: 10 }} />)}</View>
                         {!!message.content && <Text style={{ color: theme.text }}>{message.content}</Text>}
