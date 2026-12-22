@@ -8,7 +8,7 @@ import type { AppSettings } from '../types'
 import { changeSavedThreatSearch, loadSavedThreatSearches, searchThreatIntel, savedSearchMutationOutcome, threatAccountKey, ThreatRefreshBudget, type SavedThreatSearch, type ThreatSearchResult } from '../lib/threat-search'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { spacing } from '../theme/tokens'
-import { IntelFeed } from './IntelFeed'
+import { IntelFeed, type IntelFeedControl } from './IntelFeed'
 import { useAppTheme } from '../theme/context'
 
 const SUGGESTED_SEARCHES = ['APT29', 'APT42', 'APT28 · Fancy Bear', 'APT1 · Comment Crew', 'APT41', 'Cozy Bear', 'Fancy Bear', 'Sandworm Team', 'Wizard Spider', 'Lazarus Group']
@@ -73,15 +73,17 @@ function packSuggestions(labels: string[], widths: Record<string, number>, avail
     return solve(fullMask).rows.map(row => row.sort((a, b) => a.index - b.index).map(item => item.label))
 }
 
-export function ThreatSearchScreen({ settings, initialQuery = '', guestProfile, covered = false }: { covered?: boolean; settings: AppSettings; initialQuery?: string; guestProfile?: React.ReactNode }) {
-    return <AccountThreatSearch key={`${threatAccountKey(settings)}:${initialQuery}`} settings={settings} initialQuery={initialQuery} guestProfile={guestProfile} covered={covered} />
+export function ThreatSearchScreen({ settings, initialQuery = '', guestProfile, covered = false, onLogin }: { covered?: boolean; settings: AppSettings; initialQuery?: string; guestProfile?: React.ReactNode; onLogin?: () => void }) {
+    return <AccountThreatSearch key={`${threatAccountKey(settings)}:${initialQuery}`} settings={settings} initialQuery={initialQuery} guestProfile={guestProfile} covered={covered} onLogin={onLogin} />
 }
-function AccountThreatSearch({ settings, initialQuery, guestProfile, covered }: { covered: boolean; settings: AppSettings; initialQuery: string; guestProfile?: React.ReactNode }) {
+function AccountThreatSearch({ settings, initialQuery, guestProfile, covered, onLogin }: { covered: boolean; settings: AppSettings; initialQuery: string; guestProfile?: React.ReactNode; onLogin?: () => void }) {
     const theme = useAppTheme()
     const hint = useRef<HintControl>(null)
     const [searchOpen, setSearchOpen] = useState(false)
     const [viewportTop, setViewportTop] = useState(0)
     const resultsScroll = useRef<ScrollView>(null)
+    const feed = useRef<IntelFeedControl>(null)
+    const viewportHeight = useRef(0)
     const fieldBottom = useRef(0)
     const [query, setQuery] = useState(initialQuery)
     const focused = useIsFocused(), [foreground, setForeground] = useState(AppState.currentState === 'active')
@@ -93,6 +95,7 @@ function AccountThreatSearch({ settings, initialQuery, guestProfile, covered }: 
     const [savedError, setSavedError] = useState('')
     const [savedBusy, setSavedBusy] = useState(false)
     const [savedRevision, setSavedRevision] = useState(0)
+    const [feedRevision, setFeedRevision] = useState(0)
     const [view, setView] = useState<'activity' | 'sources' | 'techniques' | 'targets'>('activity')
     const [limit, setLimit] = useState(20)
     const [suggestionAreaWidth, setSuggestionAreaWidth] = useState(0)
@@ -260,16 +263,23 @@ function AccountThreatSearch({ settings, initialQuery, guestProfile, covered }: 
             </ScrollView>}
         </View>
         return <Screen title='Feed' right={actions} overlay={panel}
-            onViewportLayout={event => setViewportTop(event.nativeEvent.layout.y)}
-            onScroll={() => hint.current?.onScroll(true)}
-            refreshing={false} onRefresh={() => setSavedRevision(revision => revision + 1)}>
-            {focused && foreground && <IntelFeed settings={settings} revision={savedRevision} onSearch={search} />}
+            onViewportLayout={event => { setViewportTop(event.nativeEvent.layout.y); viewportHeight.current = event.nativeEvent.layout.height }}
+            onScroll={({ nativeEvent }) => {
+                hint.current?.onScroll(true)
+                if (!searchOpen && nativeEvent.contentOffset.y + viewportHeight.current >= nativeEvent.contentSize.height - 500) feed.current?.loadMore()
+            }}
+            refreshing={false} onRefresh={() => { setSavedRevision(revision => revision + 1); setFeedRevision(revision => revision + 1) }}>
+            {focused && foreground && <IntelFeed ref={feed} settings={settings} revision={feedRevision} onSearch={search} onLogin={onLogin} />}
         </Screen>
     }
 
     return <Screen title='Threat search'
-        onScroll={({ nativeEvent }) => hint.current?.onScroll(nativeEvent.contentOffset.y < fieldBottom.current)}
-        refreshing={savedBusy} onRefresh={() => setSavedRevision(revision => revision + 1)}>
+        onViewportLayout={event => { viewportHeight.current = event.nativeEvent.layout.height }}
+        onScroll={({ nativeEvent }) => {
+            hint.current?.onScroll(nativeEvent.contentOffset.y < fieldBottom.current)
+            if (nativeEvent.contentOffset.y + viewportHeight.current >= nativeEvent.contentSize.height - 500) feed.current?.loadMore()
+        }}
+        refreshing={savedBusy} onRefresh={() => { setSavedRevision(revision => revision + 1); setFeedRevision(revision => revision + 1) }}>
         <GlassCard style={{ gap: 12 }}>
             {field}
             {!!error && <InlineNotice message={error} />}
@@ -303,5 +313,6 @@ function AccountThreatSearch({ settings, initialQuery, guestProfile, covered }: 
             {!!savedError && <InlineNotice message={savedError} />}
         </GlassCard> : null}
         {results}
+        {!query.trim() && !result && <IntelFeed ref={feed} settings={settings} revision={feedRevision} onSearch={search} />}
     </Screen>
 }

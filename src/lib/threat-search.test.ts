@@ -28,6 +28,14 @@ describe('native threat search contract', () => {
         expect(JSON.stringify(data)).not.toContain('not-rendered')
         expect(calls[0].init.signal).toBeInstanceOf(AbortSignal)
     })
+    it('loads the shared feed through the Hanasand API with the current session for quota enforcement', async () => {
+        response = () => Response.json({ data: [{ id: 'incident-1', title: 'New report', firstSeenAt: '2026-12-20T12:00:00Z' }], pagination: { page: 1, limit: 25, nextPage: 2 }, access: { authenticated: true, maxResults: 500, loginRequired: false } })
+        const page = await api.loadPublicThreatFeedPage(settings, 1, signal())
+        expect(calls[0].settings).toBe(settings)
+        expect(calls[0].url).toBe('https://api.hanasand.com/api/v1/feed?page=1')
+        expect(page.data[0].id).toBe('incident-1')
+        expect(page.pagination.nextPage).toBe(2)
+    })
     it('rejects invalid queries and stale/malformed responses instead of mislabeling them', async () => {
         for (const query of ['', 'x', 'x'.repeat(201)]) await expect(api.searchThreatIntel(settings, query, signal())).rejects.toThrow('2 and 200')
         expect(calls).toHaveLength(0)

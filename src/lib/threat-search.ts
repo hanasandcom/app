@@ -82,6 +82,16 @@ export async function searchThreatIntel(settings: AppSettings, query: string, si
     }), clean)
 }
 export type SavedThreatSearch = { query: string; savedAt: string }
+export type PublicThreatFeedPage = { data: Array<{ id: string; title: string; summary?: string; firstSeenAt?: string; actorAttribution?: { canonicalName?: string } | null }>; pagination: { page: number; limit: 25; nextPage: number | null }; access: { authenticated: boolean; maxResults: number; loginRequired: boolean; upgradeRequired?: boolean; contactRequired?: boolean } }
+export async function loadPublicThreatFeedPage(settings: AppSettings, page: number, signal: AbortSignal): Promise<PublicThreatFeedPage> {
+    const base = new URL(settings.apiBaseUrl)
+    if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) throw new Error('Threat feed requires a secure API address.')
+    const url = new URL(`v1/feed?page=${page}`, `${base.href.replace(/\/+$/, '')}/`)
+    const payload = object(await request(settings, url, signal))
+    if (!Array.isArray(payload.data) || !object(payload.pagination).page || !object(payload.access).maxResults) throw new Error('Threat feed returned an invalid page.')
+    return payload as PublicThreatFeedPage
+}
+
 function savedSearchUrl(settings: AppSettings) {
     if (!settings.authToken || !settings.userId) throw new Error('Sign in to manage saved searches.')
     if (settings.impersonationToken || settings.impersonatingUserId) throw new Error('Return to your own account to manage saved searches.')
