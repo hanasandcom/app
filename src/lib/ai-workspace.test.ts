@@ -399,3 +399,17 @@ it('ends a warm voice turn on conversation-scoped broker errors without resendin
     expect(FakeSocket.sent[0]).toMatchObject({ voiceVmName: 'alpha' })
     stream.close()
 })
+
+it('keeps speech out of chat writes and uses the voice endpoints only', async () => {
+    calls.length = 0
+    status = 200
+    const { signal } = new AbortController()
+    payload = { repeat: true }
+    expect(await api.transcribeCall(settings, 'AA==', signal)).toEqual({ repeat: true })
+    payload = { pcm: 'AA==' }
+    expect(await api.synthesizeCall(settings, 'Hei', 'nb', signal)).toEqual({ pcm: 'AA==' })
+    expect(calls.map(({ url, init }) => [url, JSON.parse(String(init.body))])).toEqual([
+        ['https://example.test/api/backend/ai/voice/transcribe', { pcm: 'AA==' }],
+        ['https://example.test/api/backend/ai/voice/synthesize', { text: 'Hei', language: 'no' }],
+    ])
+})

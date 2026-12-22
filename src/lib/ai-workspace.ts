@@ -628,3 +628,14 @@ export async function runHanasandPrompt(
     if (!message.trim() && !artifacts.length && !toolUses.some(tool => tool.targets?.length)) throw Object.assign(new Error('No final answer was received.'), { submitted: true, interrupted: true })
     return { message, ...(toolUses.length ? { toolUses } : {}), ...(artifacts.length ? { artifacts } : {}) }
 }
+
+// Voice buffers stay transient. Only the accepted transcript enters the workspace.
+export function transcribeCall(settings: AppSettings, pcm: string, signal: AbortSignal) {
+    return request<{ text?: string; language?: string; repeat?: boolean }>(settings, workspaceUrl(settings, 'voice/transcribe'),
+        { method: 'POST', body: JSON.stringify({ pcm }), signal }, 9000)
+}
+
+export function synthesizeCall(settings: AppSettings, text: string, language: string, signal: AbortSignal) {
+    return request<{ pcm: string }>(settings, workspaceUrl(settings, 'voice/synthesize'),
+        { method: 'POST', body: JSON.stringify({ text, language: language === 'nb' ? 'no' : language }), signal }, 4000)
+}

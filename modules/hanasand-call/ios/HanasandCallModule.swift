@@ -38,6 +38,9 @@ public final class HanasandCallModule: Module {
         AsyncFunction("progress") { (id: String, text: String, language: String) in
             if self.call?.id == UUID(uuidString: id) { self.call?.cue(language, progress: text) }
         }.runOnQueue(.main)
+        AsyncFunction("audioReply") { (id: String, text: String, language: String, pcm: String) in
+            if self.call?.id == UUID(uuidString: id) { self.call?.reply(text, language, pcm: pcm) }
+        }.runOnQueue(.main)
         AsyncFunction("reply") { (id: String, text: String, language: String) in
             if self.call?.id == UUID(uuidString: id) { self.call?.reply(text, language) }
         }.runOnQueue(.main)
@@ -374,7 +377,12 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
             let utterance = AVSpeechUtterance(string: text)
             utterance.voice = voice(locale)
             emit("speaking", "")
-            play(utterance)
+            if let audio = queuedAudio {
+                queuedAudio = nil
+                playServerAudio(audio, utterance)
+            } else {
+                play(utterance)
+            }
             return
         }
         guard !muted else { emit("muted", ""); return }
@@ -408,12 +416,30 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
     }
 
     private var renderingWhisper = false
+    private var queuedAudio: AVAudioPCMBuffer?
     private var whisperOutput: AVAudioEngine?
     private var whisperPlayer: AVAudioPlayerNode?
     private var whisperOverride: Bool?
     var whispered = false
     func setStyle(_ mode: String) {
         whisperOverride = mode == "auto" ? nil : mode == "whisper"
+    }
+
+    private func playServerAudio(_ audio: AVAudioPCMBuffer, _ utterance: AVSpeechUtterance) {
+        currentSpeech = utterance
+        renderingWhisper = true
+        if whisperOverride ?? whispered { WhisperRenderer().process(audio) }
+        let output = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        output.attach(player)
+        output.connect(player, to: output.mainMixerNode, format: audio.format)
+        whisperOutput = output
+        whisperPlayer = player
+        player.scheduleBuffer(audio, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            DispatchQueue.main.async { self?.resume(after: utterance) }
+        }
+        do { try output.start(); player.play() }
+        catch { resume(after: utterance) }
     }
 
     private func play(_ utterance: AVSpeechUtterance) {
@@ -492,8 +518,9 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
         play(utterance)
     }
 
-    func reply(_ text: String, _ language: String) {
+    func reply(_ text: String, _ language: String, pcm: String? = nil) {
         guard waiting, !ended else { return }
+        queuedAudio = pcm.flatMap { ServerSpeech.decode($0) }
         waiting = false
         if let selected = voice(language) { locale = selected.language }
         queued = text.isEmpty ? nil : text
@@ -513,6 +540,23 @@ private final class AgentCall: NSObject, CXProviderDelegate, AVSpeechSynthesizer
 }
 
 // Each tap owns one utterance. Keep a short pre-roll so initial consonants survive.
+private enum ServerSpeech {
+    static func decode(_ encoded: String) -> AVAudioPCMBuffer? {
+        guard encoded.utf8.count <= 3528000, let data = Data(base64Encoded: encoded),
+              !data.isEmpty, data.count.isMultiple(of: 2),
+              let format = AVAudioFormat(standardFormatWithSampleRate: 22050, channels: 1),
+              let audio = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(data.count / 2)),
+              let samples = audio.floatChannelData?[0] else { return nil }
+        audio.frameLength = audio.frameCapacity
+        data.withUnsafeBytes { raw in
+            for i in 0..<Int(audio.frameLength) {
+                samples[i] = Float(raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self)) / 32768
+            }
+        }
+        return audio
+    }
+}
+
 private final class SpeechWindow {
     private let converter: AVAudioConverter
     private let output: AVAudioFormat

@@ -339,7 +339,7 @@ export function HomeScreen({
     const call = useAgentCall(JSON.stringify([workspaceScope, activeConversationId]), settings.language, async (text, lang, vmName) => {
         const result = await submitPrompt(true, text, lang, vmName)
         return typeof result === 'string' ? result : undefined
-    }, () => callVocabulary(settings))
+    }, () => callVocabulary(settings), settings)
     const preparingCall = useRef<{ scope: string; id: string; task: Promise<AiConversation> } | null>(null)
     useEffect(() => {
         if (!call.active || !activeConversationId || conversationPersisted || selectedAgent !== 'hanasand') return

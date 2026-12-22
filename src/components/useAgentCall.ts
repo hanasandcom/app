@@ -5,6 +5,8 @@ import { requireOptionalNativeModule } from 'expo-modules-core'
 import type { WhisperContext } from 'whisper.rn/index'
 import { recognizeSpeech, speechScore } from '../lib/whisper-recognition'
 import { callLanguage, callStyle, callTranscript } from '../lib/call-reply'
+import type { AppSettings } from '../types'
+import { synthesizeCall, transcribeCall } from '../lib/ai-workspace'
 import type { AppLanguage } from '../lib/localization'
 
 type Phase = 'connecting' | 'listening' | 'muted' | 'thinking' | 'speaking'
@@ -17,6 +19,7 @@ const native = Platform.OS === 'ios' ? requireOptionalNativeModule<{
     style(id: string, mode: string): Promise<void>
     cue(id: string, language: string): Promise<void>
     progress(id: string, text: string, language: string): Promise<void>
+    audioReply(id: string, text: string, language: string, pcm: string): Promise<void>
     reply(id: string, text: string, language: string): Promise<void>
     addListener(name: 'callState', handler: (event: Event) => void): { remove(): void }
 }>('HanasandCall') : null
@@ -27,11 +30,17 @@ const labels = {
     es: { connecting: 'Llamando…', listening: 'Escuchando…', muted: 'Silenciado', thinking: 'Pensando…', speaking: 'Hablando…' },
 }
 
-export function useAgentCall(scope: string, language: AppLanguage, send: (text: string, lang: string, vmName?: string) => Promise<string | undefined>, vocabulary: () => Promise<string>) {
+export function useAgentCall(scope: string, language: AppLanguage, send: (text: string, lang: string, vmName?: string) => Promise<string | undefined>, vocabulary: () => Promise<string>, settings: AppSettings) {
+    const remote = process.env.EXPO_PUBLIC_SERVER_VOICE === '1'
+    const session = useRef(settings)
+    session.current = settings
+    const transport = useRef<AbortController | undefined>(undefined)
     const [phase, setPhase] = useState<Phase>()
     const call = useRef('')
     const model = useRef<Promise<WhisperContext> | undefined>(undefined)
     function releaseModel() {
+        transport.current?.abort()
+        transport.current = undefined
         const previous = model.current
         model.current = undefined
         void previous?.then(context => context.release()).catch(() => {})
@@ -67,7 +76,7 @@ export function useAgentCall(scope: string, language: AppLanguage, send: (text: 
         const subscription = native.addListener('callState', async ({ id, state, text, whispered }) => {
             if (!id || id !== call.current) return
             if (state === 'preview') {
-                if (decoding) return
+                if (remote || decoding) return
                 const context = await model.current?.catch(() => undefined)
                 if (!context || call.current !== id || decoding) return
                 decoding = true
@@ -92,17 +101,26 @@ export function useAgentCall(scope: string, language: AppLanguage, send: (text: 
                 if (call.current === id) void native.cue(id, lang).catch(() => {})
             }, 1300)
             try {
-                const context = await model.current
-                if (call.current !== id || !context) return
-                if (draft && draft.audio !== text) await draft.result.catch(() => {})
-                if (call.current !== id) return
-                const result = text ? await (draft?.audio === text ? draft.result : transcribe(context, text, whispered)) : null
+                const signal = transport.current?.signal
+                const result = await (async () => {
+                    if (!text || !signal || signal.aborted) return null
+                    if (remote) {
+                        const response = await transcribeCall(session.current, text, signal)
+                        if (response.repeat || !response.text || !response.language) return null
+                        return { language: response.language, result: response.text, isAborted: false, corroborated: true }
+                    }
+                    const context = await model.current
+                    if (call.current !== id || !context) return null
+                    if (draft && draft.audio !== text) await draft.result.catch(() => {})
+                    if (call.current !== id) return null
+                    return draft?.audio === text ? draft.result : transcribe(context, text, whispered)
+                })()
                 draft = undefined
                 if (call.current !== id) return
                 lang = callLanguage(result?.language || '', language)
                 const transcript = callTranscript(result?.result || '')
                 const confidence = result ? speechScore(result) : 0
-                if (!transcript || result?.isAborted || (whispered ? confidence < 0.80 && !result?.corroborated : confidence < (text.length < 100000 ? 0.42 : 0.01))) {
+                if (!transcript || result?.isAborted || (!remote && (whispered ? confidence < 0.80 && !result?.corroborated : confidence < (text.length < 100000 ? 0.42 : 0.01)))) {
                     const again = { en: 'Please repeat that in a shorter sentence.', nb: 'Kan du gjenta det litt kortere?', es: '¿Puedes repetirlo en una frase más corta?' }
                     const retryLanguage = previousLanguage === 'nb' || previousLanguage === 'es' || previousLanguage === 'en' ? previousLanguage : language
                     await native.reply(id, again[retryLanguage], retryLanguage)
@@ -123,7 +141,16 @@ export function useAgentCall(scope: string, language: AppLanguage, send: (text: 
                 const reply = await latest.current(transcript, lang, matches.length === 1 ? matches[0] : undefined)
                 if (call.current !== id) return
                 const failed = { en: 'I couldn’t confirm that request. Please check the chat.', nb: 'Jeg kunne ikke bekrefte forespørselen. Sjekk chatten.', es: 'No pude confirmar la solicitud. Revisa el chat.' }
-                await native.reply(id, reply || failed[lang === 'nb' || lang === 'es' ? lang : 'en'], lang)
+                const answer = reply || failed[lang === 'nb' || lang === 'es' ? lang : 'en']
+                if (remote && signal && ['en', 'nb', 'es'].includes(lang)) {
+                    const audio = await synthesizeCall(session.current, answer, lang, signal).catch(() => undefined)
+                    if (call.current !== id || signal.aborted) return
+                    if (audio?.pcm) {
+                        await native.audioReply(id, answer, lang, audio.pcm)
+                        return
+                    }
+                }
+                await native.reply(id, answer, lang)
             } catch {
                 if (call.current === id) {
                     await native.end(id)
@@ -138,7 +165,7 @@ export function useAgentCall(scope: string, language: AppLanguage, send: (text: 
             call.current = ''
             setPhase(undefined)
         }
-    }, [scope, language])
+    }, [scope, language, remote])
 
     async function toggle() {
         if (!native) return
@@ -149,22 +176,25 @@ export function useAgentCall(scope: string, language: AppLanguage, send: (text: 
         hints.current = ''
         void vocabulary().then(value => { if (call.current === id) hints.current = value }).catch(() => {})
         setPhase('connecting')
-        model.current = import('whisper.rn/index').then(({ initWhisper }) => initWhisper({
-            filePath: 'call-base.bin', isBundleAsset: true, useCoreMLIos: false, useGpu: false,
-        }))
-        // Prime the short encoder window before language detection on the first turn.
-        model.current = model.current.then(async context => {
-            if (call.current === id) {
-                const options = { language: 'en', audioCtx: 256, temperatureInc: 0, maxThreads: 5 }
-                await context.transcribeData(new ArrayBuffer(8000), options).promise.catch(() => {})
-            }
-            return context
-        })
-        void model.current.catch(() => {
-            if (call.current !== id) return
-            void native.end(id)
-            Alert.alert('Hanasand AI', 'Could not load on-device speech recognition.')
-        })
+        transport.current = new AbortController()
+        if (!remote) {
+            model.current = import('whisper.rn/index').then(({ initWhisper }) => initWhisper({
+                filePath: 'call-base.bin', isBundleAsset: true, useCoreMLIos: false, useGpu: false,
+            }))
+            // Prime the short encoder window before language detection on the first turn.
+            model.current = model.current.then(async context => {
+                if (call.current === id) {
+                    const options = { language: 'en', audioCtx: 256, temperatureInc: 0, maxThreads: 5 }
+                    await context.transcribeData(new ArrayBuffer(8000), options).promise.catch(() => {})
+                }
+                return context
+            })
+            void model.current.catch(() => {
+                if (call.current !== id) return
+                void native.end(id)
+                Alert.alert('Hanasand AI', 'Could not load on-device speech recognition.')
+            })
+        }
         try { await native.start(id, { en: 'en-US', nb: 'nb-NO', es: 'es-ES' }[language]) }
         catch {
             if (call.current !== id) return
