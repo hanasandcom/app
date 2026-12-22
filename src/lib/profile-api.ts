@@ -131,6 +131,9 @@ export async function logOutCurrentAccountSession(settings: AppSettings, clearLo
         if (current?.current && !current.revoked_at) {
             await revokeAccountSession(settings, current.token_id)
             serverRevoked = true
+        } else if (!selected) {
+            // A valid session-list response with no current token means the server no longer has this session.
+            serverRevoked = true
         }
     } catch {
         // A remote failure must not prevent removing this device's credentials.

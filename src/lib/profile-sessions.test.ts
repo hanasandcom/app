@@ -193,10 +193,10 @@ describe('existing Identity session contracts', () => {
         expect(calls).toHaveLength(0)
     })
 
-    it('allows local logout when the server list has no current session', async () => {
+    it('confirms logout when a valid server list has no current session', async () => {
         let cleared = false
         response = () => Response.json({ sessions: [session()] })
-        expect(await logOutCurrentAccountSession(settings, async () => { cleared = true })).toEqual({ serverRevoked: false })
+        expect(await logOutCurrentAccountSession(settings, async () => { cleared = true })).toEqual({ serverRevoked: true })
         expect(cleared).toBe(true)
         expect(calls).toHaveLength(1)
     })
