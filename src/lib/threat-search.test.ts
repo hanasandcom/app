@@ -36,6 +36,23 @@ describe('native threat search contract', () => {
         expect(page.data[0].id).toBe('incident-1')
         expect(page.pagination.nextPage).toBe(2)
     })
+    it('merges refreshed incidents at the top while retaining previously loaded cards', () => {
+        const old = [
+            { id: 'old-2', title: 'Older report', firstSeenAt: '2026-12-19T12:00:00Z' },
+            { id: 'same', title: 'Prior version', firstSeenAt: '2026-12-18T12:00:00Z' },
+        ]
+        const refreshed = [
+            { id: 'new', title: 'Newest report', firstSeenAt: '2026-12-21T12:00:00Z' },
+            { id: 'same', title: 'Updated report', firstSeenAt: '2026-12-20T12:00:00Z' },
+        ]
+        expect(api.mergePublicThreatFeedItems(old, refreshed)).toEqual([
+            refreshed[0], refreshed[1], old[0],
+        ])
+        const feed = readFileSync(new URL('../screens/IntelFeed.tsx', import.meta.url).pathname, 'utf8')
+        expect(feed).toContain('const cached = feedSnapshots.get(cacheKey)')
+        expect(feed).toContain('void loadPage(1)')
+        expect(feed).not.toContain('setSnapshot({ items: [], nextPage: 1, access: null })')
+    })
     it('rejects invalid queries and stale/malformed responses instead of mislabeling them', async () => {
         for (const query of ['', 'x', 'x'.repeat(201)]) await expect(api.searchThreatIntel(settings, query, signal())).rejects.toThrow('2 and 200')
         expect(calls).toHaveLength(0)

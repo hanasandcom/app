@@ -2,27 +2,31 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { GlassCard, InlineNotice, PillButton } from '../components/ui'
-import { loadPublicThreatFeedPage, type PublicThreatFeedPage } from '../lib/threat-search'
+import { loadPublicThreatFeedPage, mergePublicThreatFeedItems, type PublicThreatFeedPage } from '../lib/threat-search'
 import { feedDate } from '../lib/feed-date'
 import { useAppTheme } from '../theme/context'
 import type { AppSettings } from '../types'
 
 export type IntelFeedControl = { loadMore: () => void }
 type Story = PublicThreatFeedPage['data'][number]
+type FeedSnapshot = { items: Story[]; nextPage: number | null; access: PublicThreatFeedPage['access'] | null }
+
+// Keep the last visible feed in process-local storage while the screen remounts
+// or refreshes. The key is memory-only and never contains persisted credentials.
+const feedSnapshots = new Map<string, FeedSnapshot>()
 
 export const IntelFeed = forwardRef<IntelFeedControl, { settings: AppSettings; revision: number; onSearch: (query: string) => void; onLogin?: () => void }>(
     function IntelFeed({ settings, revision, onSearch, onLogin }, ref) {
         const theme = useAppTheme()
-        const [items, setItems] = useState<Story[]>([])
-        const [nextPage, setNextPage] = useState<number | null>(1)
-        const [access, setAccess] = useState<PublicThreatFeedPage['access'] | null>(null)
+        const cacheKey = JSON.stringify([settings.apiBaseUrl, settings.userId, settings.impersonatingUserId, settings.selectedOrganizationId])
+        const [snapshot, setSnapshot] = useState<FeedSnapshot>(() => feedSnapshots.get(cacheKey) || { items: [], nextPage: 1, access: null })
+        const { items, nextPage, access } = snapshot
         const [loading, setLoading] = useState(false)
         const [error, setError] = useState('')
         const request = useRef<AbortController | null>(null)
         const inFlight = useRef(false)
-        const loadMore = useCallback(async () => {
-            if (!nextPage || inFlight.current) return
-            const page = nextPage
+        const loadPage = useCallback(async (page: number) => {
+            if (inFlight.current) return
             const controller = new AbortController()
             request.current?.abort()
             request.current = controller
@@ -32,30 +36,37 @@ export const IntelFeed = forwardRef<IntelFeedControl, { settings: AppSettings; r
             try {
                 const result = await loadPublicThreatFeedPage(settings, page, controller.signal)
                 if (controller.signal.aborted) return
-                setItems(current => {
-                    const byId = new Map(current.map(item => [item.id, item]))
-                    for (const item of result.data) byId.set(item.id, item)
-                    return [...byId.values()].sort((a, b) => (b.firstSeenAt || '').localeCompare(a.firstSeenAt || ''))
+                setSnapshot(current => {
+                    const next: FeedSnapshot = {
+                        items: mergePublicThreatFeedItems(current.items, result.data),
+                        nextPage: result.pagination.nextPage,
+                        access: result.access,
+                    }
+                    feedSnapshots.set(cacheKey, next)
+                    return next
                 })
-                setAccess(result.access)
-                setNextPage(result.pagination.nextPage)
             } catch (cause) {
                 if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'The threat feed is unavailable.')
             } finally {
                 if (request.current === controller) { inFlight.current = false; setLoading(false) }
             }
-        }, [settings, nextPage])
+        }, [settings, cacheKey])
+        const loadMore = useCallback(() => {
+            if (nextPage) void loadPage(nextPage)
+        }, [loadPage, nextPage])
         useImperativeHandle(ref, () => ({ loadMore }), [loadMore])
         useEffect(() => {
             request.current?.abort()
             request.current = null
             inFlight.current = false
-            setItems([])
-            setNextPage(1)
-            setAccess(null)
+            const cached = feedSnapshots.get(cacheKey)
+            const initial = cached || { items: [], nextPage: 1, access: null }
+            setSnapshot(initial)
             setError('')
-        }, [settings, revision])
-        useEffect(() => { if (nextPage === 1 && !items.length) void loadMore() }, [nextPage, items.length, loadMore])
+            // Refresh page one in place. Existing cards stay rendered while the
+            // response arrives, then new incidents merge into the same snapshot.
+            void loadPage(1)
+        }, [cacheKey, revision, loadPage])
         useEffect(() => () => request.current?.abort(), [])
         return <>
             {!!error && <InlineNotice message={error} />}

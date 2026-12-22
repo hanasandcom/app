@@ -83,6 +83,12 @@ export async function searchThreatIntel(settings: AppSettings, query: string, si
 }
 export type SavedThreatSearch = { query: string; savedAt: string }
 export type PublicThreatFeedPage = { data: Array<{ id: string; title: string; summary?: string; firstSeenAt?: string; actorAttribution?: { canonicalName?: string } | null }>; pagination: { page: number; limit: 25; nextPage: number | null }; access: { authenticated: boolean; maxResults: number; loginRequired: boolean; upgradeRequired?: boolean; contactRequired?: boolean } }
+export type PublicThreatFeedItem = PublicThreatFeedPage['data'][number]
+export function mergePublicThreatFeedItems(current: PublicThreatFeedItem[], incoming: PublicThreatFeedItem[]) {
+    const byId = new Map(current.map(item => [item.id, item]))
+    for (const item of incoming) byId.set(item.id, item)
+    return [...byId.values()].sort((a, b) => (b.firstSeenAt || '').localeCompare(a.firstSeenAt || ''))
+}
 export async function loadPublicThreatFeedPage(settings: AppSettings, page: number, signal: AbortSignal): Promise<PublicThreatFeedPage> {
     const base = new URL(settings.apiBaseUrl)
     if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) throw new Error('Threat feed requires a secure API address.')
