@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Linking, Pressable, View } from 'react-native'
+import { Linking, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { GlassCard, InlineNotice, PillButton } from '../components/ui'
 import { searchThreatIntel, type ThreatSearchResult } from '../lib/threat-search'
@@ -20,7 +20,7 @@ function headline(title: string, actor: string) {
 export function IntelFeed({ settings, revision, onSearch }: { settings: AppSettings; revision: number; onSearch: (query: string) => void }) {
     const theme = useAppTheme()
     const [items, setItems] = useState<Story[]>([])
-    const [loading, setLoading] = useState(true)
+    const [, setLoading] = useState(true)
     const [error, setError] = useState('')
     useEffect(() => {
         const controller = new AbortController()
@@ -46,7 +46,6 @@ export function IntelFeed({ settings, revision, onSearch }: { settings: AppSetti
         return () => { active = false; clearTimeout(timeout); controller.abort() }
     }, [settings, revision])
     return <>
-        {loading && <ActivityIndicator color={theme.accent} />}
         {!!error && <InlineNotice message={error} />}
         {items.map(item => <GlassCard key={item.url || item.title} style={{ gap: 9 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
