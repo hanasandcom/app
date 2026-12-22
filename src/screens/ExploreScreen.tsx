@@ -10,15 +10,15 @@ import { siteNavigation, siteNavigationFromSections, toggleNavigationGroup, type
 import { loadDashboardNavigation } from '../lib/dashboard-navigation'
 import { useAppTheme } from '../theme/context'
 
-export function ExploreScreen({ settings, access, onOpen, onOpenSettings }: { settings: AppSettings; access?: Omit<NavigationAccess, 'id'>; onOpen: (item: SiteNavigationItem) => void; onOpenSettings: () => void }) {
+export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest }: { guest?: { pages: SiteNavigationItem[]; profile: ReactNode }; settings: AppSettings; access?: Omit<NavigationAccess, 'id'>; onOpen: (item: SiteNavigationItem) => void; onOpenSettings: () => void }) {
     const theme = useAppTheme()
     const [search, setSearch] = useState('')
     const [expanded, setExpanded] = useState<Record<string, boolean>>({ Workspace: true, Communication: true, Content: true, Organization: true, Account: true, Automation: true })
     const [serverSections, setServerSections] = useState<NavigationItem[] | null>(null)
     const [refreshing, setRefreshing] = useState(false)
-    const groups = useMemo(() => serverSections
+    const groups = useMemo(() => guest?.pages ?? (serverSections
         ? siteNavigationFromSections(settings.userId, serverSections)
-        : siteNavigation(settings.userId, access), [settings.userId, access, serverSections])
+        : siteNavigation(settings.userId, access)), [settings.userId, access, serverSections, guest?.pages])
     const refreshNavigation = useCallback(async (active: () => boolean) => {
         setRefreshing(true)
         for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -32,10 +32,11 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings }: { se
         if (active()) setRefreshing(false)
     }, [settings.siteBaseUrl, settings.authToken, settings.userId, settings.selectedOrganizationId])
     useFocusEffect(useCallback(() => {
+        if (guest) return
         let focused = true
         void refreshNavigation(() => focused)
         return () => { focused = false }
-    }, [refreshNavigation]))
+    }, [refreshNavigation, guest]))
     const query = search.trim().toLowerCase()
     const hasMatch = !query || groups.some(function contains(item: SiteNavigationItem): boolean {
         return item.label.toLowerCase().includes(query) || !!item.items?.some(contains)
@@ -64,15 +65,15 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings }: { se
         })
     }
 
-    return <Screen title='Menu'>
-        <Pressable accessibilityRole='button' accessibilityLabel='Settings' onPress={onOpenSettings} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: pressed ? theme.accentSoft : theme.backgroundAlt, paddingHorizontal: 16, paddingVertical: 16 })}>
+    return <Screen title='Menu' right={guest?.profile}>
+        {!guest && <Pressable accessibilityRole='button' accessibilityLabel='Settings' onPress={onOpenSettings} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: pressed ? theme.accentSoft : theme.backgroundAlt, paddingHorizontal: 16, paddingVertical: 16 })}>
             <Settings2 color={theme.text} size={20} strokeWidth={2} />
             <View style={{ flex: 1 }}>
                 <Text style={{ color: theme.text, fontSize: 16, fontWeight: '700' }}>Settings</Text>
                 <Text style={{ color: theme.textMuted, fontSize: 13, marginTop: 3 }}>Account and preferences</Text>
             </View>
             <ChevronRight size={18} color={theme.textSoft} />
-        </Pressable>
+        </Pressable>}
         {refreshing && !serverSections && <Text style={{ color: theme.textMuted, fontSize: 12 }}>Loading your pages…</Text>}
         <VoiceTextInput value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize='none' placeholder='Find a page' placeholderTextColor={theme.textSoft} accessibilityLabel='Search navigation' style={{ color: theme.text, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }} />
         <View style={{ borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundAlt, paddingBottom: 10 }}>

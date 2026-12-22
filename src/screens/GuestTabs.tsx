@@ -1,17 +1,39 @@
 import { type ComponentProps, useMemo, useState } from 'react'
-import { Modal, Platform, Pressable, StyleSheet } from 'react-native'
+import { Alert, Modal, Platform, Pressable, StyleSheet } from 'react-native'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native'
 import { BlurView } from 'expo-blur'
-import { Bot, Brain, Images, UserRound } from 'lucide-react-native'
+import { Bot, Brain, Images, Menu, UserRound } from 'lucide-react-native'
 import { appText } from '../lib/localization'
 import { useAppTheme } from '../theme/context'
+import { openBrowserAsync } from 'expo-web-browser'
+import { websitePageUrl } from '../lib/workspace-links'
+import { ExploreScreen } from './ExploreScreen'
 import { LoginScreen } from './LoginScreen'
 import { ThreatSearchScreen } from './ThreatSearchScreen'
 import { GuestImages, GuestChat } from './GuestTools'
 
-const icons = { Intel: Brain, Images, AI: Bot }
-const Tabs = createBottomTabNavigator<{ Intel: undefined; Images: undefined; AI: undefined }>()
+const publicPages = [
+    { label: 'Product', items: [
+        { label: 'Dark Web Monitoring', path: '/findings', opensWebsite: true },
+        { label: 'Security Monitoring', path: '/solutions/security-monitoring', opensWebsite: true },
+        { label: 'Security Scanner', path: '/solutions/scanner', opensWebsite: true },
+        { label: 'Browser Sandbox', path: '/sandbox', opensWebsite: true },
+    ] },
+    { label: 'Developers', items: [
+        { label: 'API', path: '/developers', opensWebsite: true },
+        { label: 'API keys and onboarding', path: '/developers#api-access', opensWebsite: true },
+        { label: 'Documentation', path: '/developers#endpoints', opensWebsite: true },
+    ] },
+    { label: 'Resources', items: [
+        { label: 'Status', path: '/status', opensWebsite: true },
+        { label: 'Service Checks', path: '/test', opensWebsite: true },
+        { label: 'Check Password', path: '/pwned', opensWebsite: true },
+        { label: 'About', path: '/about', opensWebsite: true },
+    ] },
+]
+const icons = { Intel: Brain, Images, AI: Bot, Menu }
+const Tabs = createBottomTabNavigator<{ Intel: undefined; Images: undefined; AI: undefined; Menu: undefined }>()
 
 export function GuestTabs(props: ComponentProps<typeof LoginScreen>) {
     const theme = useAppTheme()
@@ -23,6 +45,12 @@ export function GuestTabs(props: ComponentProps<typeof LoginScreen>) {
     const profile = useMemo(() => <Pressable accessibilityRole='button' accessibilityLabel='Log in' hitSlop={6} style={button} onPress={() => setLogin(true)}>
         <UserRound size={20} color={theme.text} />
     </Pressable>, [theme])
+    const guest = useMemo(() => ({ profile, pages: [
+        { label: appText('Feed', settings.language), path: '/ti' },
+        { label: appText('Images', settings.language), path: '/images' },
+        { label: appText('AI', settings.language), path: '/ai' },
+        ...publicPages,
+    ] }), [profile, settings.language])
     return <>
         <NavigationContainer theme={theme.isLight ? DefaultTheme : DarkTheme}>
             <Tabs.Navigator initialRouteName='Intel' screenOptions={({ route }) => ({
@@ -46,6 +74,14 @@ export function GuestTabs(props: ComponentProps<typeof LoginScreen>) {
                 <Tabs.Screen name='Intel'>{() => <ThreatSearchScreen settings={settings} guestProfile={profile} />}</Tabs.Screen>
                 <Tabs.Screen name='Images'>{() => <GuestImages settings={settings} profile={profile} />}</Tabs.Screen>
                 <Tabs.Screen name='AI'>{() => <GuestChat settings={settings} profile={profile} />}</Tabs.Screen>
+                <Tabs.Screen name='Menu'>{({ navigation }) => (
+                    <ExploreScreen settings={settings} guest={guest} onOpenSettings={() => setLogin(true)} onOpen={({ path }) => {
+                        if (path === '/ti') navigation.navigate('Intel')
+                        else if (path === '/images') navigation.navigate('Images')
+                        else if (path === '/ai') navigation.navigate('AI')
+                        else if (path) void openBrowserAsync(websitePageUrl(settings.siteBaseUrl, path)).catch(() => Alert.alert('Unable to open this page.'))
+                    }} />
+                )}</Tabs.Screen>
             </Tabs.Navigator>
         </NavigationContainer>
         <Modal visible={login} animationType='slide' onRequestClose={() => setLogin(false)}>
