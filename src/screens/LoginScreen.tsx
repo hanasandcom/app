@@ -151,32 +151,6 @@ export function LoginScreen({
         }
     }
 
-    async function submitSsoLogin() {
-        if (busy) return
-        setBusy(true)
-        setStatus('Connecting to SSO')
-        try {
-            const { verifier, challenge } = await createMobilePkcePair()
-            const { challenge: binding } = await createMobilePkcePair()
-            const authorizationUrl = await createHanasandBrowserSignInUrl(settings, 'sso', challenge, binding)
-            const result = await WebBrowser.openAuthSessionAsync(authorizationUrl, 'hanasand://sso')
-            if (result.type !== 'success') {
-                setStatus('')
-                return
-            }
-            const callback = new URL(result.url)
-            const code = callback.searchParams.get('code')
-            if (!code) throw new Error(callback.searchParams.get('error') || 'SSO sign-in was not completed.')
-            const session = await exchangeHanasandMobileSsoCode(settings, code, verifier)
-            setStatus('')
-            await onAuthenticated(session)
-        } catch (error) {
-            setStatus(error instanceof Error ? error.message : 'SSO sign-in failed.')
-        } finally {
-            setBusy(false)
-        }
-    }
-
     async function submitGoogleLogin() {
         if (busy) return
         setBusy(true)
@@ -236,6 +210,7 @@ export function LoginScreen({
     }
 
     function beginReset() {
+        setPassword('')
         setAuthMode('login')
         setResetStep('code')
         setResetCode('')
@@ -329,69 +304,70 @@ export function LoginScreen({
                         <View style={styles.logoRule} />
                     </View>
 
-                    <View style={styles.card}>
-                        <LoginField
-                            value={username}
-                            onChangeText={value => authMode === 'signup' ? updateSignupDetails(setUsername, value) : setUsername(value)}
-                            placeholder='Username'
-                            textContentType='username'
-                            returnKeyType='next'
-                        />
-                        {authMode === 'signup' ? (
-                            <>
-                                {reservedUsername ? <Text style={styles.inlineHint}>Reserved username.</Text> : null}
-                                <LoginField
-                                    value={name}
-                                    onChangeText={value => updateSignupDetails(setName, value)}
-                                    placeholder='Name'
-                                    textContentType='name'
-                                    returnKeyType='next'
-                                />
-                                <LoginField
-                                    value={email}
-                                    onChangeText={value => updateSignupDetails(setEmail, value)}
-                                    placeholder='Email address'
-                                    keyboardType='email-address'
-                                    textContentType='emailAddress'
-                                    autoCapitalize='none'
-                                    maxLength={254}
-                                    returnKeyType='next'
-                                />
-                            </>
-                        ) : null}
-                        <LoginField
-                            value={password}
-                            onChangeText={value => authMode === 'signup' ? updateSignupDetails(setPassword, value) : setPassword(value)}
-                            placeholder='Password'
-                            secureTextEntry
-                            textContentType={authMode === 'signup' ? 'newPassword' : 'password'}
-                            returnKeyType='send'
-                            onSubmitEditing={() => void (authMode === 'signup' ? submitSignup() : submitLogin())}
-                        />
-                        {authMode === 'signup' && password && !passwordIsValid ? (
-                            <Text style={styles.inlineHint}>16 chars, 2 lowercase, 2 uppercase, 2 numbers, 2 symbols.</Text>
-                        ) : null}
-                        {authMode === 'signup' && signupChallenge ? (
-                            <>
-                                <LoginField
-                                    value={signupCode}
-                                    onChangeText={value => setSignupCode(value.replace(/\D/g, '').slice(0, 6))}
-                                    placeholder='6 digit email code'
-                                    keyboardType='number-pad'
-                                    textContentType='oneTimeCode'
-                                    autoComplete='one-time-code'
-                                    maxLength={6}
-                                    returnKeyType='send'
-                                    onSubmitEditing={() => void submitSignup()}
-                                />
-                                <Text style={styles.inlineHint}>Enter the latest code sent to {cleanEmail}.</Text>
-                                <Pressable accessibilityRole='button' disabled={busy} onPress={() => void submitSignup(true)} style={({ pressed }) => [styles.linkButton, busy && styles.disabled, pressed && !busy && styles.pressed]}>
-                                    <Text style={styles.linkText}>Send a new code</Text>
-                                </Pressable>
-                            </>
-                        ) : null}
-                        <View style={styles.actionRow}>
+                    {resetStep === 'idle' ? (
+                        <View style={styles.card}>
+                            <LoginField
+                                value={username}
+                                onChangeText={value => authMode === 'signup' ? updateSignupDetails(setUsername, value) : setUsername(value)}
+                                placeholder='Username'
+                                textContentType='username'
+                                returnKeyType='next'
+                            />
+                            {authMode === 'signup' ? (
+                                <>
+                                    {reservedUsername ? <Text style={styles.inlineHint}>Reserved username.</Text> : null}
+                                    <LoginField
+                                        value={name}
+                                        onChangeText={value => updateSignupDetails(setName, value)}
+                                        placeholder='Name'
+                                        textContentType='name'
+                                        returnKeyType='next'
+                                    />
+                                    <LoginField
+                                        value={email}
+                                        onChangeText={value => updateSignupDetails(setEmail, value)}
+                                        placeholder='Email address'
+                                        keyboardType='email-address'
+                                        textContentType='emailAddress'
+                                        autoCapitalize='none'
+                                        maxLength={254}
+                                        returnKeyType='next'
+                                    />
+                                </>
+                            ) : null}
+                            <LoginField
+                                value={password}
+                                onChangeText={value => authMode === 'signup' ? updateSignupDetails(setPassword, value) : setPassword(value)}
+                                placeholder='Password'
+                                secureTextEntry
+                                textContentType={authMode === 'signup' ? 'newPassword' : 'password'}
+                                returnKeyType='send'
+                                onSubmitEditing={() => void (authMode === 'signup' ? submitSignup() : submitLogin())}
+                            />
+                            {authMode === 'signup' && password && !passwordIsValid ? (
+                                <Text style={styles.inlineHint}>16 chars, 2 lowercase, 2 uppercase, 2 numbers, 2 symbols.</Text>
+                            ) : null}
+                            {authMode === 'signup' && signupChallenge ? (
+                                <>
+                                    <LoginField
+                                        value={signupCode}
+                                        onChangeText={value => setSignupCode(value.replace(/\D/g, '').slice(0, 6))}
+                                        placeholder='6 digit email code'
+                                        keyboardType='number-pad'
+                                        textContentType='oneTimeCode'
+                                        autoComplete='one-time-code'
+                                        maxLength={6}
+                                        returnKeyType='send'
+                                        onSubmitEditing={() => void submitSignup()}
+                                    />
+                                    <Text style={styles.inlineHint}>Enter the latest code sent to {cleanEmail}.</Text>
+                                    <Pressable accessibilityRole='button' disabled={busy} onPress={() => void submitSignup(true)} style={({ pressed }) => [styles.linkButton, busy && styles.disabled, pressed && !busy && styles.pressed]}>
+                                        <Text style={styles.linkText}>Send a new code</Text>
+                                    </Pressable>
+                                </>
+                            ) : null}
                             <Pressable
+                                accessibilityRole='button'
                                 disabled={busy || (authMode === 'signup' && (!canCreateAccount || (!!signupChallenge && !/^\d{6}$/.test(signupCode))))}
                                 onPress={() => void (authMode === 'signup' ? submitSignup() : submitLogin())}
                                 style={({ pressed }) => [styles.primaryButton, (busy || (authMode === 'signup' && (!canCreateAccount || (!!signupChallenge && !/^\d{6}$/.test(signupCode))))) && styles.disabled, pressed && !busy && styles.pressed]}
@@ -399,47 +375,40 @@ export function LoginScreen({
                                 <Text style={styles.primaryText}>
                                     {authMode === 'signup'
                                         ? busy ? (signupChallenge ? 'Verifying' : 'Sending code') : signupChallenge ? 'Verify email' : 'Create account'
-                                        : busy && resetStep === 'idle' ? 'Logging in' : 'Log in'}
+                                        : busy ? 'Logging in' : 'Log in'}
                                 </Text>
                             </Pressable>
-                            {resetStep === 'idle' ? (
-                                <>
-                                    <Pressable onPress={() => setMode(authMode === 'signup' ? 'login' : 'signup')} style={({ pressed }) => [styles.linkButton, pressed && styles.pressed]}>
-                                        <Text style={styles.linkText}>{authMode === 'signup' ? 'Log in' : 'Sign up'}</Text>
-                                    </Pressable>
-                                    {authMode === 'login' ? (
-                                        <Pressable onPress={beginReset} style={({ pressed }) => [styles.linkButton, pressed && styles.pressed]}>
-                                            <Text style={styles.linkText}>Forgot?</Text>
+                            {authMode === 'login' ? (
+                                <View style={styles.identityActions}>
+                                    {passkeySupported ? (
+                                        <Pressable accessibilityRole='button' disabled={busy} onPress={() => void submitPasskeyLogin()} style={({ pressed }) => [styles.secondaryButton, styles.identityButton, busy && styles.disabled, pressed && !busy && styles.pressed]}>
+                                            <Text style={styles.secondaryText}>Sign in with passkey</Text>
                                         </Pressable>
                                     ) : null}
-                                </>
+                                    <Pressable accessibilityRole='button' disabled={busy} onPress={() => void submitGoogleLogin()} style={({ pressed }) => [styles.secondaryButton, styles.identityButton, busy && styles.disabled, pressed && !busy && styles.pressed]}>
+                                        <Text style={styles.secondaryText}>Continue with Google</Text>
+                                    </Pressable>
+                                </View>
                             ) : null}
-                        </View>
-                        {authMode === 'login' && resetStep === 'idle' ? (
-                            <View style={styles.identityActions}>
-                                {passkeySupported ? (
-                                    <Pressable accessibilityRole='button' disabled={busy} onPress={() => void submitPasskeyLogin()} style={({ pressed }) => [styles.secondaryButton, styles.identityButton, busy && styles.disabled, pressed && !busy && styles.pressed]}>
-                                        <Text style={styles.secondaryText}>Sign in with passkey</Text>
+                            <View style={styles.footer}>
+                                <Pressable accessibilityRole='button' disabled={busy} onPress={() => setMode(authMode === 'signup' ? 'login' : 'signup')} style={({ pressed }) => [styles.linkButton, pressed && styles.pressed]}>
+                                    <Text style={styles.linkText}>{authMode === 'signup' ? 'Log in' : 'Sign up'}</Text>
+                                </Pressable>
+                                {authMode === 'login' ? (
+                                    <Pressable accessibilityRole='button' disabled={busy} onPress={beginReset} style={({ pressed }) => [styles.linkButton, pressed && styles.pressed]}>
+                                        <Text style={styles.linkText}>Forgot password?</Text>
                                     </Pressable>
                                 ) : null}
-                                <Pressable accessibilityRole='button' disabled={busy} onPress={() => void submitGoogleLogin()} style={({ pressed }) => [styles.secondaryButton, styles.identityButton, busy && styles.disabled, pressed && !busy && styles.pressed]}>
-                                    <Text style={styles.secondaryText}>Continue with Google</Text>
-                                </Pressable>
-                                <Pressable accessibilityRole='button' disabled={busy} onPress={() => void submitSsoLogin()} style={({ pressed }) => [styles.secondaryButton, styles.identityButton, busy && styles.disabled, pressed && !busy && styles.pressed]}>
-                                    <Text style={styles.secondaryText}>Continue with SSO</Text>
-                                </Pressable>
                             </View>
-                        ) : null}
-                    </View>
-
-                    {resetStep !== 'idle' ? (
+                        </View>
+                    ) : (
                         <View style={styles.recoveryCard}>
                             <View style={styles.recoveryHeader}>
-                                <View>
-                                    <Text style={styles.recoveryTitle}>Account recovery</Text>
-                                    <Text style={styles.recoverySubtitle}>{resetStep === 'code' ? 'Send and confirm the one-time code.' : 'Choose a new password.'}</Text>
+                                <View style={styles.resetHeading}>
+                                    <Text style={styles.recoveryTitle}>Reset password</Text>
+                                    {resetStep === 'password' && <Text style={styles.recoverySubtitle}>Choose a new password.</Text>}
                                 </View>
-                                <Pressable accessibilityRole='button' accessibilityLabel='Cancel account recovery' onPress={cancelReset} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+                                <Pressable accessibilityRole='button' accessibilityLabel='Cancel password reset' disabled={busy} onPress={cancelReset} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
                                     <X color={theme.textMuted} size={18} strokeWidth={2.1} />
                                 </Pressable>
                             </View>
@@ -504,7 +473,7 @@ export function LoginScreen({
                                 </View>
                             )}
                         </View>
-                    ) : null}
+                    )}
 
                     <InlineNotice message={status} tone={statusTone} />
                 </ScrollView>
@@ -630,10 +599,12 @@ function createStyles(theme: ThemePalette) {
             shadowRadius: 24,
             shadowOffset: { width: 0, height: 16 },
         },
-        actionRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4 },
+        footer: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 12 },
         identityActions: { gap: 9, marginTop: 3 },
         identityButton: { minHeight: 48 },
         primaryButton: {
+            alignSelf: 'stretch',
+            marginTop: 4,
             minHeight: 54,
             borderRadius: 18,
             alignItems: 'center',
@@ -653,6 +624,7 @@ function createStyles(theme: ThemePalette) {
             backgroundColor: `${theme.backgroundRaised}cc`,
             padding: 14,
         },
+        resetHeading: { flex: 1 },
         recoveryHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14 },
         recoveryTitle: {
             color: theme.text,
