@@ -42,7 +42,9 @@ export function LoginScreen({
     settings,
     onAuthenticated,
     onPendingDeletion,
+    onClose,
 }: {
+    onClose?: () => void
     settings: AppSettings
     onAuthenticated: (session: HanasandAuthSession) => Promise<void>
     onPendingDeletion: (details: { id: string, restoreToken: string, deletionScheduledAt: string }) => Promise<void>
@@ -408,8 +410,8 @@ export function LoginScreen({
                                     <Text style={styles.recoveryTitle}>Reset password</Text>
                                     {resetStep === 'password' && <Text style={styles.recoverySubtitle}>Choose a new password.</Text>}
                                 </View>
-                                <Pressable accessibilityRole='button' accessibilityLabel='Cancel password reset' disabled={busy} onPress={cancelReset} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
-                                    <X color={theme.textMuted} size={18} strokeWidth={2.1} />
+                                <Pressable accessibilityRole='button' accessibilityLabel='Cancel password reset' disabled={busy} hitSlop={9} onPress={cancelReset} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+                                    <X color={theme.textMuted} size={14} strokeWidth={2.1} />
                                 </Pressable>
                             </View>
 
@@ -478,6 +480,12 @@ export function LoginScreen({
                     <InlineNotice message={status} tone={statusTone} />
                 </ScrollView>
             </KeyboardAvoidingView>
+            {onClose && resetStep === 'idle' && (
+                <Pressable accessibilityRole='button' accessibilityLabel='Close login' disabled={busy} hitSlop={9} onPress={onClose}
+                    style={[styles.iconButton, { position: 'absolute', right: 20, top: insets.top + 10 }]}>
+                    <X size={14} color={theme.textMuted} />
+                </Pressable>
+            )}
         </LinearGradient>
     )
 }
@@ -617,7 +625,7 @@ function createStyles(theme: ThemePalette) {
         linkText: { color: theme.textSoft, fontSize: 13, fontWeight: '700' },
         inlineHint: { color: theme.textMuted, fontSize: 12, fontWeight: '700', lineHeight: 18, paddingHorizontal: 4 },
         recoveryCard: {
-            gap: 16,
+            gap: 10,
             borderRadius: 26,
             borderWidth: 1,
             borderColor: theme.surfaceBorder,
@@ -634,9 +642,9 @@ function createStyles(theme: ThemePalette) {
         },
         recoverySubtitle: { color: theme.textMuted, fontSize: 13, fontWeight: '600', marginTop: 3 },
         iconButton: {
-            width: 36,
-            height: 36,
-            borderRadius: 18,
+            width: 26,
+            height: 26,
+            borderRadius: 13,
             alignItems: 'center',
             justifyContent: 'center',
             borderWidth: 1,

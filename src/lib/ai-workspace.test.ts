@@ -21,8 +21,10 @@ class FakeSocket {
     onmessage: ((event: { data: string }) => void) | null = null
     static sent: object[] = []
     static closed = 0
+    static url = ''
+    static authCount = 0
     constructor(url: string) {
-        void url
+        FakeSocket.url = url
         queueMicrotask(() => {
             if (socketMode === 'hold') return
             if (socketMode === 'unavailable') this.onerror?.()
@@ -35,6 +37,7 @@ class FakeSocket {
     send(raw: string) {
         const request = JSON.parse(raw)
         if (request.type === 'auth') {
+            FakeSocket.authCount++
             queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ type: 'auth_ok' }) }))
             return
         }
@@ -412,4 +415,27 @@ it('keeps speech out of chat writes and uses the voice endpoints only', async ()
         ['https://example.test/api/backend/ai/voice/transcribe', { pcm: 'AA==' }],
         ['https://example.test/api/backend/ai/voice/synthesize', { text: 'Hei', language: 'no' }],
     ])
+})
+
+it('allows a guest chat without a token, proof or workspace writes', async () => {
+    FakeSocket.authCount = 0
+    const guest = { ...settings, userId: '', authToken: '' }
+    const answer = await api.runHanasandPrompt(guest, 'guest-conversation', 'Hi', [], () => {}, new AbortController().signal,
+        undefined, undefined, [], undefined, undefined, [], { guest: true })
+    expect(answer.message).toBe('Hello world')
+    expect(FakeSocket.url).toBe('wss://api.example.test/api/client/ws/gpt?guest=1')
+    expect(FakeSocket.authCount).toBe(0)
+    expect(FakeSocket.sent).toHaveLength(1)
+    expect(calls).toHaveLength(0)
+})
+
+it('keeps guest prompts isolated and enforces the ten-image limit', async () => {
+    const run = (session: typeof settings, count: number) => api.runHanasandPrompt(session, 'guest', 'Hi', [], () => {}, new AbortController().signal,
+        undefined, undefined, Array(count).fill({ name: 'test', mimeType: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,AA==' }), undefined, undefined, [], { guest: true })
+    await expect(run(settings, 0)).rejects.toThrow('signed-out')
+    const guest = { ...settings, userId: '', authToken: '' }
+    await expect(run(guest, 11)).rejects.toThrow('10 images')
+    expect(FakeSocket.sent).toHaveLength(0)
+    await run(guest, 10)
+    expect(FakeSocket.sent).toHaveLength(1)
 })

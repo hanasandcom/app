@@ -7,6 +7,7 @@ import { Search, X } from 'lucide-react-native'
 import type { AppSettings } from '../types'
 import { changeSavedThreatSearch, loadSavedThreatSearches, searchThreatIntel, savedSearchMutationOutcome, threatAccountKey, ThreatRefreshBudget, type SavedThreatSearch, type ThreatSearchResult } from '../lib/threat-search'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
+import { IntelFeed } from './IntelFeed'
 import { useAppTheme } from '../theme/context'
 
 const SUGGESTED_SEARCHES = ['APT29', 'APT42', 'APT28 · Fancy Bear', 'APT1 · Comment Crew', 'APT41', 'Cozy Bear', 'Fancy Bear', 'Sandworm Team', 'Wizard Spider', 'Lazarus Group']
@@ -71,10 +72,10 @@ function packSuggestions(labels: string[], widths: Record<string, number>, avail
     return solve(fullMask).rows.map(row => row.sort((a, b) => a.index - b.index).map(item => item.label))
 }
 
-export function ThreatSearchScreen({ settings, initialQuery = '' }: { settings: AppSettings; initialQuery?: string }) {
-    return <AccountThreatSearch key={`${threatAccountKey(settings)}:${initialQuery}`} settings={settings} initialQuery={initialQuery} />
+export function ThreatSearchScreen({ settings, initialQuery = '', guestProfile }: { settings: AppSettings; initialQuery?: string; guestProfile?: React.ReactNode }) {
+    return <AccountThreatSearch key={`${threatAccountKey(settings)}:${initialQuery}`} settings={settings} initialQuery={initialQuery} guestProfile={guestProfile} />
 }
-function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings; initialQuery: string }) {
+function AccountThreatSearch({ settings, initialQuery, guestProfile }: { settings: AppSettings; initialQuery: string; guestProfile?: React.ReactNode }) {
     const theme = useAppTheme()
     const [query, setQuery] = useState(initialQuery)
     const focused = useIsFocused(), [foreground, setForeground] = useState(AppState.currentState === 'active')
@@ -128,7 +129,7 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
         setResult(null); setSaved([]); setBusy(false); setSavedBusy(false); setError(''); setSavedError(''); setAutoRefreshPaused(true)
     }
     useEffect(() => {
-        if (!focused || !foreground) return
+        if (guestProfile || !focused || !foreground) return
         const controller = new AbortController()
         let current = true
         const timeout = setTimeout(() => controller.abort(), 15000)
@@ -138,7 +139,7 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
             .finally(() => clearTimeout(timeout))
         const interval = setInterval(() => setSavedRevision(revision => revision + 1), 30_000)
         return () => { current = false; controller.abort(); clearTimeout(timeout); clearInterval(interval) }
-    }, [savedRevision, focused, foreground])
+    }, [savedRevision, focused, foreground, guestProfile])
     function cancel(clear = false) {
         attempt.current += 1; request.current?.abort(); refreshBudget.current.cancel(); setAutoRefreshPaused(true); if (pollTimer.current) clearTimeout(pollTimer.current); setBusy(false)
         if (clear) { setQuery(''); setResult(null); setError('') }
@@ -188,7 +189,7 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
     const suggestions = SUGGESTED_SEARCHES
     const suggestionRows = useMemo(() => packSuggestions(suggestions, suggestionWidths, suggestionAreaWidth), [suggestions, suggestionWidths, suggestionAreaWidth])
     const evidence = (url: string | null) => url ? <PillButton small label='Open source' onPress={() => { void Linking.openURL(url).catch(() => setError('Unable to open this source.')) }} /> : null
-    return <Screen title='Threat search' refreshing={savedBusy} onRefresh={() => setSavedRevision(revision => revision + 1)}>
+    return <Screen title={guestProfile ? 'Intel feed' : 'Threat search'} right={guestProfile} refreshing={savedBusy} onRefresh={() => setSavedRevision(revision => revision + 1)}>
         <GlassCard style={{ gap: 12 }}>
             <View style={{ minHeight: 50, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingLeft: 14, paddingRight: 8 }}>
                 <VoiceTextInput accessibilityLabel='Threat search query' value={query} onChangeText={value => { cancel(); setQuery(value); setResult(null); setError('') }} onSubmitEditing={() => void search()} placeholder='Actor, domain, CVE or organization' placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} maxLength={200} returnKeyType='search' style={{ flex: 1, minHeight: 48, color: theme.text, paddingVertical: 8 }} />
@@ -197,7 +198,7 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
             </View>
             {!!error && <InlineNotice message={error} />}
         </GlassCard>
-        {saved.length > 0 ? <GlassCard style={{ gap: 10 }}>
+        {guestProfile ? (!query.trim() && !result && focused && foreground && <IntelFeed settings={settings} revision={savedRevision} onSearch={search} />) : saved.length > 0 ? <GlassCard style={{ gap: 10 }}>
             <Text style={heading}>Saved searches</Text>
             {!!savedError && <InlineNotice message={savedError} />}
             <View style={row}>{saved.map(item => <View key={item.query} style={{ gap: 4 }}><PillButton small label={item.query} onPress={() => void search(item.query)} /><PillButton small label={`Remove ${item.query}`} disabled={savedBusy} onPress={() => void changeSaved(item.query, false)} /></View>)}</View>
@@ -234,7 +235,7 @@ function AccountThreatSearch({ settings, initialQuery }: { settings: AppSettings
                 {!!result.aliases.length && <Text style={text}>Also known as: {result.aliases.join(', ')}</Text>}
                 {result.candidates.map((candidate, index) => <View key={`${candidate.name}:${index}`} style={{ gap: 6 }}><Text style={heading}>{candidate.name}</Text><Text selectable style={text}>{candidate.description}</Text>{evidence(candidate.url)}</View>)}
                 {result.notes.map((note, index) => <Text selectable key={index} style={text}>{note}</Text>)}
-                {!saved.length && <PillButton small label={savedBusy ? 'Updating…' : 'Save current search'} disabled={savedBusy || busy || !!settings.impersonationToken || !!settings.impersonatingUserId} onPress={() => void changeSaved(result.query, true)} />}
+                {!guestProfile && !saved.length && <PillButton small label={savedBusy ? 'Updating…' : 'Save current search'} disabled={savedBusy || busy || !!settings.impersonationToken || !!settings.impersonatingUserId} onPress={() => void changeSaved(result.query, true)} />}
                 {autoRefreshPaused && !['ready', 'unavailable', 'blocked_unsafe_target'].includes(result.status) && <Text style={text}>Automatic refresh is paused. Refresh the result to check again.</Text>}
                 <PillButton small label='Refresh result' disabled={busy} onPress={() => void search(result.query)} />
             </GlassCard>

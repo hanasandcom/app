@@ -503,8 +503,13 @@ export async function runHanasandPrompt(
     assistantMessageId?: string,
     userMessageId?: string,
     attachments: AiPromptAttachment[] = [],
-    options?: { layoutPrompt?: string; recoverResponse?: boolean; visibleVmIds?: string[]; voiceLanguage?: string; voiceVmName?: string; stream?: ReturnType<typeof observeAiWorkspace> | null },
+    options?: { guest?: boolean; layoutPrompt?: string; recoverResponse?: boolean; visibleVmIds?: string[]; voiceLanguage?: string; voiceVmName?: string; stream?: ReturnType<typeof observeAiWorkspace> | null },
 ): Promise<AiRunDetails> {
+    const guest = options?.guest === true
+    if (guest && (settings.authToken || settings.userId || settings.impersonationToken || refreshSession || options?.stream)) {
+        throw new Error('Guest chats must use a signed-out session.')
+    }
+    if (guest && images.length > 10) throw new Error('Choose up to 10 images.')
     const authRefreshWindowMs = 30_000
     let activeSettings = settings
     const expiresAt = Date.parse(settings.authTokenExpiresAt || '')
@@ -515,13 +520,15 @@ export async function runHanasandPrompt(
     let artifacts: AiStructuredArtifact[] = []
     const connectAndRun = async (sessionSettings: AppSettings) => {
         const warm = options?.voiceLanguage && assistantMessageId ? options.stream?.voice(sessionSettings, assistantMessageId) : undefined
-        const cold = warm ? undefined : await prepareAiSocket(sessionSettings, signal)
-        const socket = warm?.channel ?? cold!.createSocket()
+        const cold = warm || guest ? undefined : await prepareAiSocket(sessionSettings, signal)
+        const socket = guest
+            ? new WebSocket(endpoint(sessionSettings.apiBaseUrl, 'client/ws/gpt?guest=1').replace(/^https:/, 'wss:'))
+            : warm?.channel ?? cold!.createSocket()
         return await new Promise<string>((resolve, reject) => {
             let sent = false
             let content = ''
             let settled = false
-            let authenticated = !!warm
+            let authenticated = guest || !!warm
             let snapshotClients: Array<{ name?: string; model?: { tps?: number } }> | null = warm?.clients ?? null
             const cleanup = () => { clearTimeout(timeout); signal.removeEventListener('abort', abort); socket.onclose = null; socket.onerror = null; socket.close() }
             const finish = (error?: Error, result?: string) => {
@@ -564,6 +571,7 @@ export async function runHanasandPrompt(
             signal.addEventListener('abort', abort, { once: true })
             if (signal.aborted) { abort(); return }
             socket.onopen = () => {
+                if (guest) return
                 clearTimeout(timeout)
                 timeout = setTimeout(() => finish(Object.assign(new Error('AI authentication timed out.'), { authRecovery: true })), 7000)
                 socket.send(JSON.stringify({ type: 'auth', id: sessionSettings.userId, token: sessionSettings.authToken, dpop: cold!.proof.proof }))

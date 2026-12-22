@@ -19,7 +19,7 @@ import { VoiceInputProvider } from './components/VoiceTextInput'
 import { WorkspacePicker } from './components/WorkspacePicker'
 import { SettingsDrawerProvider } from './components/ui'
 import { HomeScreen } from './screens/HomeScreen'
-import { LoginScreen } from './screens/LoginScreen'
+import { GuestTabs } from './screens/GuestTabs'
 import { MailScreen } from './screens/MailScreen'
 import { ScannerScreen } from './screens/ScannerScreen'
 import { ImagesScreen } from './screens/ImagesScreen'
@@ -631,7 +631,7 @@ export default function App() {
             <AppRoot backgroundColor={activePalette.background} language={settings.language}>
                 <StatusBar style={settings.themeMode === 'light' ? 'dark' : 'light'} />
                 <AppThemeProvider mode={settings.themeMode}>
-                    <LoginScreen
+                    <GuestTabs
                         settings={settings}
                         onAuthenticated={handleAuthenticated}
                         onPendingDeletion={handlePendingDeletion}
