@@ -112,6 +112,29 @@ describe('shared mobile AI workspace', () => {
         expect(conversation.messages.map(message => message.id)).toEqual(['z-user', 'a-assistant'])
         expect(conversation.messages.every(message => message.createdAt === Date.parse(createdAt))).toBe(true)
     })
+    it('preserves the five weekly orders sections through completion, save and replay', async () => {
+        const items = ['Mon', 'Tue', 'Wed'].map((label, i) => ({ label, value: [12, 18, 15][i] }))
+        const sections = ['metrics', 'bars', 'line', 'steps', 'table'].map(type => ({
+            type, items: type === 'metrics' ? [{ label: 'Total', value: 45 }] : items,
+        }))
+        const chart = { kind: 'visualization', title: 'Weekly orders', data: { version: 1, sections } }
+        completionArtifacts = [{ ...chart, action: 'ignored' }]
+        const result = await api.runHanasandPrompt(settings, 'orders', 'Visualize synthetic weekly orders Mon 12 Tue 18 Wed 15 as a metric total, bar chart, trend line, processing steps and table in one card.', [], () => {}, new AbortController().signal)
+        const message = { id: 'answer', role: 'assistant' as const, content: '', createdAt: Date.now(), artifacts: result.artifacts }
+        await api.persistAiMessage(settings, 'orders', message)
+        const metadata = JSON.parse(String(calls[0].init.body)).metadata
+        expect(metadata.artifacts).toEqual([chart])
+        payload = { conversations: [{ id: 'orders', messages: [{ ...message, artifacts: undefined, metadata, content: JSON.stringify(chart) }] }] }
+        const rows = api.workspaceMessages((await api.fetchAiWorkspace(settings))[0].messages, [])
+        expect(rows[0].artifacts).toEqual(result.artifacts)
+        expect(rows[0].content).toBe('')
+        expect(rows[0].interrupted).toBeFalsy()
+        for (const invalid of [[], Array(7).fill(sections[0]), Array(3).fill({ type: 'table', items: Array(22).fill(items[0]) }),
+            [{ type: 'bars', items: [{ label: 'Bad', value: Infinity }] }], [{ type: 'line', items: [{ label: 'Missing' }] }],
+            [{ type: 'steps', items: [{ label: '<script>' }] }]]) {
+            expect(api.sanitizeAiArtifacts([{ ...chart, data: { version: 1, sections: invalid } }])).toEqual([])
+        }
+    })
     it('keeps only safe, replayable mail artifact fields and hydrates them from message metadata', async () => {
         const sanitized = api.sanitizeAiArtifacts([{ type: 'mail_search_results', data: { query: 'photoshoot', accessToken: 'secret', results: [{ messageId: 'message-1', mailboxUser: 'mail@example.test', mailboxId: 'inbox', subject: 'Photoshoot', from: [{ name: 'Alex', email: 'alex@example.test', token: 'secret' }], receivedAt: '2026-12-19T10:00:00Z', preview: 'Photos are ready', hasAttachment: true, url: 'https://private.example.test' }] } }, { type: 'mail_message', data: { messageId: 'message-1', mailboxUser: 'mail@example.test', subject: 'Photoshoot', from: [], to: [], text: 'Here are the photos', attachments: [{ blobId: 'blob-1', name: 'IMG.png', type: 'image/png', size: 42, url: 'https://private.example.test' }], rawMime: 'secret' } }])
         expect(sanitized).toEqual([

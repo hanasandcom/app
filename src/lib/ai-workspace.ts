@@ -1,3 +1,4 @@
+import { visualization } from './visualization'
 import { publicAnswer } from './ai-transcript'
 import * as Crypto from 'expo-crypto'
 import type { AiChatMessage, AiRunDetails, AiStructuredArtifact, AppSettings } from '../types'
@@ -181,7 +182,7 @@ export async function persistAiMessage(settings: AppSettings, conversationId: st
         method: 'PUT', body: JSON.stringify({
             ...message, createdAt: new Date(message.createdAt).toISOString(),
             pending: Boolean(message.pending), error: Boolean(message.error), modelName: message.modelName || null,
-            metadata: { ...message.metadata, durationMs: message.durationMs, thoughtSummary: message.thoughtSummary, toolProgressLabel: message.toolProgressLabel, toolActivities: message.toolActivities, fileSummaries: message.fileSummaries, imageNames: message.imageNames, artifacts: message.artifacts?.map(({ type, data }) => ({ kind: type, data })) },
+            metadata: { ...message.metadata, durationMs: message.durationMs, thoughtSummary: message.thoughtSummary, toolProgressLabel: message.toolProgressLabel, toolActivities: message.toolActivities, fileSummaries: message.fileSummaries, imageNames: message.imageNames, artifacts: message.artifacts?.map(artifact => ({ kind: artifact.type, data: artifact.data, ...(artifact.type === 'visualization' ? { title: artifact.title } : {}) })) },
         }),
     })
 }
@@ -298,7 +299,10 @@ export function sanitizeAiArtifacts(value: unknown): AiStructuredArtifact[] {
         const artifact = item as Record<string, unknown>
         const data = artifact.data && typeof artifact.data === 'object' ? artifact.data as Record<string, unknown> : {}
         const kind = artifact.kind ?? artifact.type
-        if (kind === 'desktop_required') {
+        if (kind === 'visualization') {
+            const chart = visualization(artifact.title, data)
+            if (chart) safe.push(chart)
+        } else if (kind === 'desktop_required') {
             const capability = data.capability
             if (capability === 'native_app' || capability === 'local_file' || capability === 'screen_control') {
                 safe.push({ type: kind, data: { capability } })

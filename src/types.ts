@@ -160,6 +160,7 @@ export type AiMailSearchResult = {
     hasAttachment?: boolean
 }
 export type AiStructuredArtifact =
+    | import('./lib/visualization').Visualization
     | { type: 'app_navigation'; data: { destination: string; label: string } }
     | { type: 'host_power_preview'; data: { host: { id: string; displayName: string }; action: 'poweroff' | 'reboot'; runningVmCount: number; unverifiedVmCount: number; checkedAt: string } }
     | { type: 'desktop_required'; data: { capability: 'native_app' | 'local_file' | 'screen_control' } }

@@ -1,3 +1,4 @@
+import { VisualizationCard } from '../components/VisualizationCard'
 import { callVocabulary, widgetDesign } from '../lib/widget-store'
 import { ChatOnboardingTip } from '../components/ChatOnboardingTip'
 import { captureRef } from 'react-native-view-shot'
@@ -54,6 +55,7 @@ function formatDuration(durationMs?: number) {
 
 function AiArtifactCard({ settings, artifact, theme, onOpenMessage, onDestination }: { settings: AppSettings; onDestination: (destination: string) => void; artifact: AiStructuredArtifact; theme: ThemePalette; onOpenMessage?: (mailboxUser: string, mailboxId: string | undefined, messageId: string) => void }) {
     const labelColor = theme.accentAlt
+    if (artifact.type === 'visualization') return <VisualizationCard artifact={artifact} theme={theme} />
     if (artifact.type === 'desktop_required') return null
     if (artifact.type === 'app_navigation') return <Pressable accessibilityRole='button' onPress={() => onDestination(artifact.data.destination)} style={{ paddingVertical: 12 }}>
         <Text style={{ color: labelColor }}>Open {artifact.data.label}</Text>
@@ -1100,7 +1102,7 @@ export function HomeScreen({
                                             {browsers.filter(row => row.assistantMessageId === message.id && row.conversationId === activeConversationId).map(row =>
                                                 <LiveBrowser key={row.toolId + ':' + row.browser.id} row={row} theme={theme} norwegian={settings.language === 'nb'} send={event => observer.current?.input(event)} />)}
                                             {message.role === 'user' && <ChatPhotos settings={settings} message={message} />}
-                                            {!!message.artifacts?.length && message.artifacts.map((artifact, index) => <AiArtifactCard settings={settings} onDestination={onDestination} key={`${message.id}-artifact-${index}`} artifact={artifact} theme={theme} onOpenMessage={onOpenMailMessage} />)}
+                                            {message.role === 'assistant' && !!message.artifacts?.length && message.artifacts.map((artifact, index) => <AiArtifactCard settings={settings} onDestination={onDestination} key={`${message.id}-artifact-${index}`} artifact={artifact} theme={theme} onOpenMessage={onOpenMailMessage} />)}
                                             {message.role === 'assistant' && !!message.durationMs && (
                                                 <Text style={styles.detailText}>Worked for {formatDuration(message.durationMs)}</Text>
                                             )}

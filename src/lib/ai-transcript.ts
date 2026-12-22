@@ -4,6 +4,10 @@ const heading = /^\s*\*\*Tool Call:\s*[^\n]+\*\*\s*$/i
 const status = /^\s*Status:\s*(completed|running|failed|error|pending|cancelled|canceled)\s*$/i
 
 export function publicAnswer(raw: string) {
+    // A serialized chart is rendered through the artifact channel, including on replay.
+    if (/^\s*(?:```(?:json)?\s*)?\[?\s*\{/.test(raw) && /"(?:kind|type)"\s*:\s*"visualization"|"sections"\s*:\s*\[\s*\{\s*"type"\s*:\s*"(?:metrics|bars|line|steps|table)"/i.test(raw)) {
+        return { content: '', incomplete: true }
+    }
     let content = raw
     if (/<(?:tool_call|function=)/i.test(raw)) {
         content = raw.replace(/<tool_call\b[^>]*>[\s\S]*?(?:<\/tool_call>|$)/gi, '')
