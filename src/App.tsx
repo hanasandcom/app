@@ -12,7 +12,7 @@ import { BlurView } from 'expo-blur'
 import * as WebBrowser from 'expo-web-browser'
 import { StatusBar } from 'expo-status-bar'
 import * as SystemUI from 'expo-system-ui'
-import { AlarmClockCheck, Bot, Brain, Compass, Images, Mail, Menu, ScanLine, Server, StickyNote, UserRound } from 'lucide-react-native'
+import { AlarmClockCheck, Bot, Newspaper, Compass, Images, Mail, Menu, ScanLine, Server, StickyNote, UserRound } from 'lucide-react-native'
 import type { AiChatMessage, AppSettings, RootTabParamList } from './types'
 import { SettingsDrawer } from './components/SettingsDrawer'
 import { VoiceInputProvider } from './components/VoiceTextInput'
@@ -62,7 +62,7 @@ const tabIcons = {
     Home: Bot,
     Profile: UserRound,
     Mail: Mail,
-    Intelligence: Brain,
+    Intelligence: Newspaper,
     Scan: ScanLine,
     Notes: StickyNote,
     Images: Images,
@@ -709,7 +709,7 @@ export default function App() {
                                     screenOptions={({ route }) => ({
                                         headerShown: false,
                                         tabBarShowLabel: true,
-                                        tabBarLabel: appText(route.name === 'VirtualMachines' ? 'Infra' : route.name === 'Explore' ? 'Menu' : route.name === 'Home' ? 'AI' : route.name === 'Intelligence' ? 'Intel' : route.name, settings.language),
+                                        tabBarLabel: appText(route.name === 'VirtualMachines' ? 'Infra' : route.name === 'Explore' ? 'Menu' : route.name === 'Home' ? 'AI' : route.name === 'Intelligence' ? 'Feed' : route.name, settings.language),
                                         tabBarAccessibilityLabel: route.name === 'VirtualMachines' ? 'Infra' : undefined,
                                         tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
                                         tabBarStyle: {

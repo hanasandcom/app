@@ -3,7 +3,7 @@ import { Alert, Modal, Platform, Pressable, StyleSheet } from 'react-native'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native'
 import { BlurView } from 'expo-blur'
-import { Bot, Brain, Images, Menu, UserRound } from 'lucide-react-native'
+import { Bot, Newspaper, Images, Menu, UserRound } from 'lucide-react-native'
 import { appText } from '../lib/localization'
 import { useAppTheme } from '../theme/context'
 import { openBrowserAsync } from 'expo-web-browser'
@@ -32,7 +32,7 @@ const publicPages = [
         { label: 'About', path: '/about', opensWebsite: true },
     ] },
 ]
-const icons = { Intel: Brain, Images, AI: Bot, Menu }
+const icons = { Intel: Newspaper, Images, AI: Bot, Menu }
 const Tabs = createBottomTabNavigator<{ Intel: undefined; Images: undefined; AI: undefined; Menu: undefined }>()
 
 export function GuestTabs(props: ComponentProps<typeof LoginScreen>) {
@@ -59,7 +59,7 @@ export function GuestTabs(props: ComponentProps<typeof LoginScreen>) {
             <Tabs.Navigator initialRouteName='Intel' screenOptions={({ route }) => ({
                 headerShown: false, tabBarHideOnKeyboard: true,
                 sceneStyle: { backgroundColor: theme.background },
-                tabBarLabel: appText(route.name, settings.language),
+                tabBarLabel: appText(route.name === 'Intel' ? 'Feed' : route.name, settings.language),
                 tabBarActiveTintColor: theme.text, tabBarInactiveTintColor: theme.textSoft,
                 tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
                 tabBarStyle: {
