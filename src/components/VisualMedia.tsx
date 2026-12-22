@@ -10,8 +10,9 @@ function scenePage(scene: Scene) {
     const vertices=geometry(scene)
     return {html:`<!DOCTYPE html><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline'">
-<style>body{margin:0}canvas{display:block;width:100vw;height:100vh;touch-action:none}</style>
-<canvas></canvas><script>
+<style>body{margin:0}#floor{position:absolute;height:15%;border-radius:50%;background:radial-gradient(ellipse,#0008,transparent 70%);filter:blur(5px)}
+canvas{position:relative;display:block;background:radial-gradient(ellipse at 45% 38%,#96a9be17,transparent 72%);width:100vw;height:100vh;touch-action:none}</style>
+<div id="floor"></div><canvas></canvas><script>
 const canvas=document.querySelector('canvas'), gl=canvas.getContext('webgl',{antialias:true,preserveDrawingBuffer:true});
 const program=gl.createProgram();
 function shader(type,code){
@@ -20,14 +21,18 @@ function shader(type,code){
 shader(gl.VERTEX_SHADER,\`
 attribute vec3 pos,normal,tint;
 uniform vec3 right,up,eye;
-uniform vec2 scale;
+uniform vec2 scale,center;
 varying vec3 shade;
 void main(){
  vec3 p=vec3(dot(pos,right),dot(pos,up),dot(pos,eye));
  vec3 n=vec3(dot(normal,right),dot(normal,up),dot(normal,eye));
  if(n.z<0.) n=-n;
- shade=tint*(.46+.62*max(0.,dot(n,normalize(vec3(-.45,.8,.6)))));
- gl_Position=vec4(p.xy*scale,-p.z*.9,1.);
+ float key=max(0.,dot(n,normalize(vec3(-.55,.78,.55))));
+ float fill=max(0.,dot(n,normalize(vec3(.7,.25,.4))));
+ float rim=pow(1.-clamp(n.z,0.,1.),3.)*max(0.,n.y+.45);
+ float gloss=pow(max(0.,dot(n,normalize(vec3(-.36,.48,1.)))),28.);
+ shade=tint*(.45+.58*key+.22*fill)+vec3(.58,.76,1.)*rim*.26+vec3(1.,.97,.9)*gloss*.28;
+ gl_Position=vec4((p.xy-center)*scale,-p.z*.9,1.);
 }\`);
 shader(gl.FRAGMENT_SHADER,'precision mediump float; varying vec3 shade; void main(){gl_FragColor=vec4(shade,1.);}');
 gl.linkProgram(program);gl.useProgram(program);gl.enable(gl.DEPTH_TEST);
@@ -41,7 +46,15 @@ function draw(){
  const c=Math.cos(yaw),s=Math.sin(yaw),a=Math.cos(pitch),b=Math.sin(pitch);
  const loc=name=>gl.getUniformLocation(program,name);
  gl.uniform3f(loc('right'),c,0,-s);gl.uniform3f(loc('up'),-s*b,a,-c*b);gl.uniform3f(loc('eye'),s*a,b,c*a);
- const r=.95*Math.min(canvas.width,canvas.height);
+ let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
+ for(let i=0;i<data.length;i+=9){
+   const x=c*data[i]-s*data[i+2],y=a*data[i+1]-b*(s*data[i]+c*data[i+2]);
+   left=Math.min(left,x);right=Math.max(right,x);bottom=Math.min(bottom,y);top=Math.max(top,y);
+ }
+ const r=Math.min(1.78*canvas.width/Math.max(.001,right-left),1.65*canvas.height/Math.max(.001,top-bottom));
+ gl.uniform2f(loc('center'),(left+right)/2,(bottom+top)/2);
+ const shadow=document.getElementById('floor'),w=(right-left)*r/4;
+ shadow.style.cssText='width:'+w+'px;left:'+((innerWidth-w)/2)+'px;top:'+(42+(top-bottom)*r*25/canvas.height)+'%';
  gl.uniform2f(loc('scale'),r/canvas.width,r/canvas.height);
  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,data.length/9)
 }

@@ -5,6 +5,7 @@ export function geometry(scene: Scene) {
     const buffer: number[] = []
     const min = [Infinity, Infinity, Infinity], max = min.map(n => -n)
     for (const object of scene.objects) {
+        const normals = new Map<Vec,number[]>()
         const color = [1,3,5].map(i => parseInt(object.color.slice(i,i+2),16)/255)
         function triangle(a: Vec,b: Vec,c: Vec) {
             const [x,y,z] = b.map((n,i)=>n-a[i])
@@ -14,7 +15,9 @@ export function geometry(scene: Scene) {
             if (!length) return
             for (const point of [a,b,c]) {
                 point.forEach((n,i)=>{ min[i]=Math.min(min[i],n); max[i]=Math.max(max[i],n) })
-                buffer.push(...point,...normal.map(n=>n/length),...color)
+                const direction = normals.get(point) ?? normal
+                const magnitude = Math.hypot(...direction) || 1
+                buffer.push(...point,...direction.map(n=>n/magnitude),...color)
             }
         }
         if (object.type==='mesh') {
@@ -22,15 +25,18 @@ export function geometry(scene: Scene) {
             continue
         }
         const {position,size,rotation=[0,0,0],type} = object
-        const transform = (x: number,y: number,z: number): Vec => {
-            const p=[x,y,z].map((n,i)=>n*size[i]/2)
+        const transform = (x: number,y: number,z: number,normal=false): Vec => {
+            const p=[x,y,z].map((n,i)=>normal?n/size[i]:n*size[i]/2)
             rotation.forEach((degrees,i)=>{
                 const a=(i+1)%3,b=(i+2)%3,r=degrees*Math.PI/180
                 const s=Math.sin(r),c=Math.cos(r),first=p[a]
                 p[a]=first*c-p[b]*s
                 p[b]=first*s+p[b]*c
             })
-            return p.map((n,i)=>n+position[i]) as Vec
+            if (normal) return p as Vec
+            const point = p.map((n,i)=>n+position[i]) as Vec
+            if (type==='sphere') normals.set(point,transform(x,y,z,true))
+            return point
         }
         const sphere=type==='sphere', sides=type==='box'?4:20, layers=sphere?12:1
         function ring(i: number,j: number) {
