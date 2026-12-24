@@ -29,14 +29,26 @@ describe('native website navigation', () => {
         expect(leaves(routes).some(item => item.path === '/ti')).toBe(true)
     })
 
-    it('hides Virtual Machines only in Monitoring while keeping Infra and shortcuts', () => {
+    it('hides Virtual Machines in Monitoring and Compute while keeping Infra and shortcuts', () => {
         const routes = siteNavigation('test', { hasVMs: true })
         const menu = menuSections(routes)
         const security = menu.find(group => group.label === 'Security & intelligence')
         const monitoring = security?.items?.find(group => group.label === 'Monitoring')
         expect(monitoring?.items?.map(item => item.path)).toEqual(['/watchlists', '/findings', '/findings/actions', '/repositories'])
-        expect(leaves(menu).some(item => item.path === '/vms')).toBe(true)
+        expect(leaves(menu).some(item => item.path === '/vms')).toBe(false)
+        expect(leaves(routes).some(item => item.path === '/vms')).toBe(true)
+        const infrastructure = menuSections(siteNavigation('test')).find(group => group.label === 'Infrastructure')
+        const compute = infrastructure?.items?.find(section => section.label === 'Compute')
+        expect(compute?.items?.map(item => item.label)).toEqual(['Host Updates'])
         expect(leaves(routes).some(item => item.path === '/system/virtual-machines')).toBe(true)
+    })
+
+    it('hides Hosts only from Infrastructure > System and keeps the host route available', () => {
+        const routes = siteNavigation('test')
+        const infrastructure = menuSections(routes).find(group => group.label === 'Infrastructure')
+        const system = infrastructure?.items?.find(section => section.label === 'System')
+        expect(system?.items?.map(item => item.label)).toEqual(['Overview', 'Containers'])
+        expect(leaves(routes).some(item => item.path === '/system/hosts')).toBe(true)
     })
 
     it('toggles collapsed top-level menu groups by their unique path key', () => {
