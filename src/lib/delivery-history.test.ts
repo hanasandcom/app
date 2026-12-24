@@ -130,7 +130,15 @@ test('screen contains guarded confirmation, focus/background cancellation and ex
     expect(source).toContain('review.current = true; setMustRefresh(true)')
     expect(source).toContain('onOpenCase(caseRef)')
     expect(source).toContain('label=\'Open case\'')
-    expect(source).not.toContain('setInterval')
+    const poll = source.slice(source.indexOf('const timer = setInterval'), source.indexOf('clearInterval(timer)'))
+    expect(poll).toContain('active.current && !saving.current && !request.current')
+    expect(poll).toContain('setRevision')
+    expect(poll).not.toContain('performDeliveryAction')
+    expect(source).toContain('onRefresh={personal ? undefined : refresh}')
+    expect(source.slice(source.indexOf('AppState.addEventListener'), source.indexOf('listener.remove()'))).not.toContain('setPage(null)')
+    expect(source).toContain('[401, 403, 404].includes(cause.status)')
+    expect(source).toContain('<Search size=')
+    expect(source).not.toContain('Organization customer delivery')
 })
 
 test('read-only lifecycle states, retry blockers and scope mismatch never enable retries', async () => {
@@ -246,4 +254,9 @@ test('all retained history is the initial view and exposes orphan receipt B besi
     expect(source).toContain('onPress={() => choose(\'\')}')
     expect(source).toContain('{pickerOpen && <>')
     expect(source).not.toContain('value.alerts[0]')
+})
+
+test('delivery history counts the visible attempts with singular and plural labels', async () => {
+    const { attemptCountLabel } = await import('./delivery-history')
+    expect([0, 1, 2, 100].map(attemptCountLabel)).toEqual(['0 attempts', '1 attempt', '2 attempts', '100 attempts'])
 })

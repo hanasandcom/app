@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { BackHandler, Pressable, View } from 'react-native'
+import { useIsFocused } from '@react-navigation/native'
+import { Animated, AppState, BackHandler, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { apiFetch } from '../lib/api'
@@ -192,9 +193,37 @@ export function WorkspacePageScreen(props: { settings: AppSettings; path: string
     return <WorkspaceDataPage {...props} />
 }
 
+export function repositoryResultCount(count: number) {
+    return `${count} ${count === 1 ? 'result' : 'results'}`
+}
+
+function RepositoryTabs({ sections, index, onSelect }: { sections: SectionState[]; index: number; onSelect: (index: number) => void }) {
+    const theme = useAppTheme()
+    const [width, setWidth] = useState(0)
+    const position = useRef(new Animated.Value(index)).current
+    useEffect(() => {
+        const slide = Animated.timing(position, { toValue: index, duration: 180, useNativeDriver: true })
+        slide.start()
+        return () => slide.stop()
+    }, [index, position])
+    return <View style={{ padding: 4, borderRadius: 32, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }}>
+        <View accessibilityRole='tablist' onLayout={event => setWidth(event.nativeEvent.layout.width / sections.length)} style={{ flexDirection: 'row' }}>
+            <Animated.View pointerEvents='none' style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width, borderRadius: 28,
+                backgroundColor: theme.surfaceStrong, borderColor: theme.surfaceBorder, borderWidth: 1, transform: [{ translateX: Animated.multiply(position, width) }] }} />
+            {sections.map(({ definition }, i) => <Pressable key={definition.label} accessibilityRole='tab' accessibilityState={{ selected: index === i }}
+                onPress={() => onSelect(i)} style={{ flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center' }}>
+                <Text style={{ fontWeight: '600', fontSize: 15, color: index === i ? theme.text : theme.textMuted }}>{definition.label}</Text>
+            </Pressable>)}
+        </View>
+    </View>
+}
+
 function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; path: string; title: string }) {
     const theme = useAppTheme()
     const definition = workspacePageDefinition(path)
+    const repositories = definition?.path === '/repositories'
+    const focused = useIsFocused()
+    const [pulling, setPulling] = useState(false)
     const [sections, setSections] = useState<SectionState[]>([])
     const [activeSection, setActiveSection] = useState(0)
     const [selected, setSelected] = useState<SelectedItem | null>(null)
@@ -231,16 +260,27 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
         setActiveSection(0); setSelected(null); setDetail(null); setQuery(''); setServerSearch(''); setVisibleLimit(100); setPaging(false); pagingRequest.current += 1
     }, [path, settings.apiBaseUrl, settings.siteBaseUrl, settings.userId, settings.impersonationToken, settings.selectedOrganizationId])
 
+    const refreshList = repositories && focused && authenticated && !selected && !loading && !paging
+    useEffect(() => {
+        if (!refreshList) return
+        const refresh = () => {
+            if (AppState.currentState === 'active') setRevision(value => value + 1)
+        }
+        const timer = setInterval(refresh, 30_000)
+        const listener = AppState.addEventListener('change', refresh)
+        return () => { clearInterval(timer); listener.remove() }
+    }, [refreshList])
+
     useEffect(() => {
         const controller = new AbortController()
         const timeout = setTimeout(() => controller.abort(), Math.max(20_000, ...(definition?.sections.map(section => workspaceRequestTimeoutMs(section)) || [])))
         let active = true
         const loadKey = JSON.stringify([accountScope, serverSearch])
-        const retainStatus = path === '/status' && loadedScope.current === loadKey
+        const retainRows = (repositories || path === '/status') && loadedScope.current === loadKey
         loadedScope.current = loadKey
-        if (!retainStatus) setSections([])
+        if (!retainRows) setSections([])
         setError('')
-        if (!definition || needsOrganization || !authenticated) { setLoading(false); clearTimeout(timeout); return }
+        if (!definition || needsOrganization || !authenticated) { setLoading(false); setPulling(false); clearTimeout(timeout); return }
         setLoading(true)
         const requests = new Map<string, Promise<unknown>>()
         const work = definition.sections.map(async section => {
@@ -252,10 +292,17 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
         })
         void Promise.allSettled(work).then(results => {
             if (!active) return
-            setSections(previous => results.map((result, index) => result.status === 'fulfilled' ? result.value : {
-                definition: definition.sections[index], rows: retainStatus ? previous[index]?.rows || [] : [], error: controller.signal.aborted ? 'The service took too long to respond. Try refreshing.' : message(result.reason),
-                notice: retainStatus && previous[index]?.rows.length ? 'Refresh failed. Showing cached results from the previous request; check their timestamps.' : undefined,
+            setSections(previous => results.map((result, index) => {
+                if (result.status === 'fulfilled') return result.value
+                const denied = result.reason instanceof WorkspaceResponseError && [401, 403, 404].includes(result.reason.status)
+                const rows = retainRows && !denied ? previous[index]?.rows || [] : []
+                return {
+                    definition: definition.sections[index], rows,
+                    error: controller.signal.aborted ? 'The service took too long to respond. Try refreshing.' : message(result.reason),
+                    notice: rows.length ? 'Refresh failed. Showing cached results from the previous request; check their timestamps.' : undefined,
+                }
             }))
+            setPulling(false)
             setLoading(false)
             clearTimeout(timeout)
         })
@@ -340,15 +387,18 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
                     ? 'All monitored services are healthy.'
                     : 'Loading service checks…'
     const unsupported = !definition
-    return <Screen key={`${path}:${selected ? 'detail' : 'list'}`} title={path === '/status' ? 'Status' : title} subtitle={path === '/status' ? 'Service monitoring' : selectedOrganization ? 'Organization workspace' : 'Personal workspace'}
+    return <Screen key={`${path}:${selected ? 'detail' : 'list'}`} title={path === '/status' ? 'Status' : title} subtitle={repositories || path === '/status' ? undefined : selectedOrganization ? 'Organization workspace' : 'Personal workspace'}
+        refreshing={pulling} onRefresh={repositories && !selected && authenticated ? () => {
+            if (refreshList) { setPulling(true); setRevision(value => value + 1) }
+        } : undefined}
         left={selected ? <PillButton label='Back' small onPress={() => setSelected(null)} /> : undefined}
     >
-        {!selected && definition && <View style={styles.row}><PillButton label={loading ? 'Loading…' : 'Refresh'} small disabled={loading || paging || needsOrganization || !authenticated} onPress={() => { pagingRequest.current += 1; setVisibleLimit(100); setRevision(value => value + 1) }} /></View>}
+        {!repositories && !selected && definition && <View style={styles.row}><PillButton label={loading ? 'Loading…' : 'Refresh'} small disabled={loading || paging || needsOrganization || !authenticated} onPress={() => { pagingRequest.current += 1; setVisibleLimit(100); setRevision(value => value + 1) }} /></View>}
         {!authenticated && <InlineNotice message='Sign in to view your workspace.' />}
         {needsOrganization && <InlineNotice message='Select an organization from Organizations to view this page.' />}
         {unsupported && <InlineNotice message='This service does not have a native workflow yet.' />}
         {!!error && <InlineNotice message={error} />}
-        {loading && <GlassCard><Text style={styles.text}>Loading {title.toLowerCase()}…</Text></GlassCard>}
+        {loading && (!repositories || !sections.length && !pulling) && <GlassCard><Text style={styles.text}>Loading {title.toLowerCase()}…</Text></GlassCard>}
         {selected ? <GlassCard style={styles.card}>
             <Text style={styles.heading} accessibilityRole='header'>{selected.title}</Text>
             {detailLoading && <Text style={styles.text}>Loading details…</Text>}
@@ -357,15 +407,18 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
             {detailFiles.map(file => <PillButton key={String(file.id)} label={String(file.name || file.alias || file.id)} small onPress={() => setSelected({ row: file, title: String(file.name || file.id), section: { ...selected.section, detailEndpoint: 'share/:id', detailKey: 'id', detailObjectPath: undefined, detailTreePath: undefined } })} />)}
             {!!error && <PillButton label='Retry details' small onPress={() => setSelected({ ...selected })} />}
         </GlassCard> : <>
-            {sections.length > 1 && <View style={styles.row}>{sections.map((item, index) => <PillButton key={`${item.definition.label}:${index}`} label={`${item.definition.label}${item.definition.listPath === undefined ? '' : ` · ${item.rows.length}`}`} small tone={index === activeSection ? 'accent' : 'default'} onPress={() => { setActiveSection(index); setQuery(''); setVisibleLimit(100) }} />)}</View>}
+            {repositories && sections.length > 1 && <RepositoryTabs sections={sections} index={activeSection} onSelect={index => {
+                if (index !== activeSection) { setActiveSection(index); setQuery(''); setVisibleLimit(100) }
+            }} />}
+            {!repositories && sections.length > 1 && <View style={styles.row}>{sections.map((item, index) => <PillButton key={`${item.definition.label}:${index}`} label={`${item.definition.label}${item.definition.listPath === undefined ? '' : ` · ${item.rows.length}`}`} small tone={index === activeSection ? 'accent' : 'default'} onPress={() => { setActiveSection(index); setQuery(''); setVisibleLimit(100) }} />)}</View>}
             {section && <GlassCard style={styles.card}>
-                <SectionTitle eyebrow={section.definition.statusFeed ? 'Monitoring' : section.definition.listPath === undefined ? 'Overview' : 'Records'} title={section.definition.label} />
+                <SectionTitle eyebrow={repositories ? undefined : section.definition.statusFeed ? 'Monitoring' : section.definition.listPath === undefined ? 'Overview' : 'Records'} title={section.definition.label} />
                 {!!section.error && <InlineNotice message={section.error} />}
                 {!!section.notice && <InlineNotice message={section.notice} />}
                 {section.definition.listPath !== undefined && <>
-                    <VoiceTextInput accessibilityLabel='Search records' value={query} onChangeText={setQuery} onSubmitEditing={() => { if (section.definition.searchParam) setServerSearch(query.trim()) }} placeholder={section.definition.searchParam ? 'Search records' : 'Filter loaded records'} placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} returnKeyType='search' style={styles.input} />
+                    <VoiceTextInput accessibilityLabel='Search records' value={query} onChangeText={setQuery} onSubmitEditing={() => { if (section.definition.searchParam) setServerSearch(query.trim()) }} placeholder={repositories ? 'Search…' : section.definition.searchParam ? 'Search records' : 'Filter loaded records'} placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} returnKeyType='search' style={styles.input} />
                     {section.definition.searchParam && <View style={styles.row}><PillButton label='Search service' small disabled={loading} onPress={() => setServerSearch(query.trim())} />{!!serverSearch && <PillButton label='Clear' small onPress={() => { setQuery(''); setServerSearch('') }} />}</View>}
-                    {!section.error && <Text style={styles.label}>{Math.min(visibleLimit, filteredRows.length)} shown · {filteredRows.length} matching · {section.rows.length} loaded</Text>}
+                    {!section.error && <Text style={styles.label}>{repositories ? repositoryResultCount(filteredRows.length) : `${Math.min(visibleLimit, filteredRows.length)} shown · ${filteredRows.length} matching · ${section.rows.length} loaded`}</Text>}
                 </>}
                 {!section.error && !filteredRows.length && <Text style={styles.text}>{query ? 'No matching records.' : 'No records found.'}</Text>}
                 {section.definition.listPath === undefined ? <>

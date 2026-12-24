@@ -18,6 +18,11 @@ const feedSnapshots = new Map<string, FeedSnapshot>()
 export const IntelFeed = forwardRef<IntelFeedControl, { settings: AppSettings; revision: number; onSearch: (query: string) => void; onLogin?: () => void }>(
     function IntelFeed({ settings, revision, onSearch, onLogin }, ref) {
         const theme = useAppTheme()
+        const [now, setNow] = useState(() => new Date())
+        useEffect(() => {
+            const timer = setInterval(() => setNow(new Date()), 30_000)
+            return () => clearInterval(timer)
+        }, [])
         const cacheKey = JSON.stringify([settings.apiBaseUrl, settings.userId, settings.impersonatingUserId, settings.selectedOrganizationId])
         const [snapshot, setSnapshot] = useState<FeedSnapshot>(() => feedSnapshots.get(cacheKey) || { items: [], nextPage: 1, access: null })
         const { items, nextPage, access } = snapshot
@@ -71,9 +76,9 @@ export const IntelFeed = forwardRef<IntelFeedControl, { settings: AppSettings; r
         return <>
             {!!error && <InlineNotice message={error} />}
             {items.map(item => <GlassCard key={item.id} style={{ gap: 9 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                     {!!item.actorAttribution?.canonicalName && <PillButton small label={item.actorAttribution.canonicalName} onPress={() => onSearch(item.actorAttribution?.canonicalName || '')} />}
-                    <Text style={{ color: theme.textSoft, fontSize: 12 }}>{item.firstSeenAt ? feedDate(item.firstSeenAt) : ''}</Text>
+                    <Text style={{ color: theme.textSoft, fontSize: 12 }}>{item.firstSeenAt ? feedDate(item.firstSeenAt, now, settings.language) : ''}</Text>
                 </View>
                 <Pressable accessibilityRole='button' onPress={() => onSearch(item.actorAttribution?.canonicalName || item.title)}>
                     <Text numberOfLines={4} style={{ color: theme.text, fontWeight: '700', fontSize: 17, lineHeight: 23 }}>{item.title}</Text>

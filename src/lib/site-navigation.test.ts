@@ -1,12 +1,37 @@
 import { nativeToolForPath } from './native-tool-navigation'
 import { describe, expect, it } from 'bun:test'
-import { siteNavigation, toggleNavigationGroup, workspacePageDefinition, type SiteNavigationItem } from '../data/site-navigation'
+import { menuSections, siteNavigation, toggleNavigationGroup, workspacePageDefinition, type SiteNavigationItem } from '../data/site-navigation'
 
 function leaves(items: SiteNavigationItem[]): SiteNavigationItem[] {
     return items.flatMap(item => item.items ? leaves(item.items) : [item])
 }
 
 describe('native website navigation', () => {
+    it('keeps Home available to shortcuts but omits it from the Workspace card', () => {
+        const routes = siteNavigation('test')
+        const workspace = menuSections(routes).find(group => group.label === 'Workspace')
+        expect(workspace?.items?.map(item => item.label)).toEqual(['Scan documents', 'Service status'])
+        expect(leaves(routes).some(item => item.path === '/' && item.tab === 'Home')).toBe(true)
+    })
+
+    it('omits Threat Search only from the Investigations menu and preserves Cases', () => {
+        const routes = siteNavigation('test')
+        const security = menuSections(routes).find(group => group.label === 'Security & intelligence')
+        const investigations = security?.items?.find(group => group.label === 'Investigations')
+        expect(investigations?.items?.map(item => item.path)).toEqual(['/cases'])
+        expect(leaves(routes).some(item => item.path === '/ti')).toBe(true)
+    })
+
+    it('hides Virtual Machines only in Monitoring while keeping Infra and shortcuts', () => {
+        const routes = siteNavigation('test', { hasVMs: true })
+        const menu = menuSections(routes)
+        const security = menu.find(group => group.label === 'Security & intelligence')
+        const monitoring = security?.items?.find(group => group.label === 'Monitoring')
+        expect(monitoring?.items?.map(item => item.path)).toEqual(['/watchlists', '/findings', '/findings/actions', '/repositories'])
+        expect(leaves(menu).some(item => item.path === '/vms')).toBe(true)
+        expect(leaves(routes).some(item => item.path === '/system/virtual-machines')).toBe(true)
+    })
+
     it('toggles collapsed top-level menu groups by their unique path key', () => {
         const initial = { Workspace: true, Automation: true }
         const expanded = toggleNavigationGroup(initial, 'Security & intelligence', false)
@@ -246,7 +271,7 @@ it('fresh case and health handoffs remount even when the requested ID repeats', 
     expect(app).toContain('handoffId: ++navigationHandoff.current')
     expect(app).toContain('key={JSON.stringify([route.params?.automationId, route.params?.handoffId])}')
     expect(app).toContain('key={JSON.stringify([route.params.tool, route.params.caseId, route.params.handoffId])}')
-    const health = app.slice(app.indexOf('function openHealthCheck'), app.indexOf('function openMonitoredActors'))
+    const health = app.slice(app.indexOf('function openHealthCheck'), app.indexOf('function openPage(item:'))
     expect(health.indexOf('sessionTransition.current')).toBeLessThan(health.indexOf('navigation.navigate'))
     expect(app).toContain('onOpenHealthCheck={openHealthCheck}')
     expect(app).toContain('automationId: undefined, handoffId: undefined')

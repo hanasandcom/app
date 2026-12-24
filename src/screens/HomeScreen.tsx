@@ -13,8 +13,10 @@ import { HostPowerControls } from '../features/virtual-machines/HostPowerControl
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { spokenReply } from '../lib/call-reply'
 import { useAgentCall } from '../components/useAgentCall'
-import { useDictating, VoiceTextInput } from '../components/VoiceTextInput'
-import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { ChatDraftInput } from '../components/ChatDraftInput'
+import { useChatViewport } from '../components/useChatViewport'
+import { useDictating } from '../components/VoiceTextInput'
+import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text, TextInput } from '../components/LocalizedText'
 import { randomUUID } from 'expo-crypto'
 import * as ImagePicker from 'expo-image-picker'
@@ -254,8 +256,7 @@ export function HomeScreen({
     const [selectedAgent, setSelectedAgent] = useState<'hanasand' | 'chatgpt'>('hanasand')
     const [modelMenuOpen, setModelMenuOpen] = useState(false)
     const [promptFocused, setPromptFocused] = useState(false)
-    const [keyboardVisible, setKeyboardVisible] = useState(false)
-    const [keyboardHeight, setKeyboardHeight] = useState(0)
+    const { viewport, keyboardVisible, keyboardHeight, aiRootHeight, maxDraftHeight } = useChatViewport()
     const [conversations, setConversations] = useState<AiConversation[]>([])
     const [activeConversationId, setActiveConversationId] = useState('')
     const [workspaceLoading, setWorkspaceLoading] = useState(true)
@@ -267,10 +268,7 @@ export function HomeScreen({
     const [renameDraft, setRenameDraft] = useState('')
     const [tip, setTip] = useState<TipState | null>(null)
     const [headerHeight, setHeaderHeight] = useState(0)
-    const [aiRootHeight, setAiRootHeight] = useState(0)
     const [promptHeight, setPromptHeight] = useState(48)
-    const [draftHeight, setDraftHeight] = useState(40)
-    const maxDraftHeight = Math.max(80, aiRootHeight - keyboardHeight - 124)
     const promptOffset = useRef(new Animated.Value(0)).current
     const [workspaceRevision, setWorkspaceRevision] = useState(0)
     useEffect(() => {
@@ -332,7 +330,7 @@ export function HomeScreen({
     const latestMessages = workspaceMessages([...chatRows, ...previewRows(imageBatches, activeConversationId, chatRows)], portalConversationRef.current === portalScope ? portalItems : [])
     const isNewChat = latestMessages.length === 0
     const suggestions = newChatSuggestions(conversations, activeConversationId)
-    const showNewChatWelcome = !workspaceLoading && !workspaceError && isNewChat
+    const showNewChatWelcome = !keyboardVisible && !promptFocused && !prompt && !workspaceLoading && !workspaceError && isNewChat
     const hasExistingChats = conversations.some(item => item.messages.some(message => message.role === 'user'))
     const tipEligible = !shortcut && isFocused && hasExistingChats && !!settings.userId
     const showTip = tipEligible && tip?.userId === settings.userId && (!tip.historySeen || !tip.newChatSeen)
@@ -386,18 +384,6 @@ export function HomeScreen({
     }, [aiRootHeight, keyboardHeight, promptHeight, promptOffset, showNewChatWelcome])
 
     useEffect(() => { saveAiMessagesRef.current = onSaveAiMessages }, [onSaveAiMessages])
-    useEffect(() => {
-        const updateKeyboard = (event: { endCoordinates: { height: number } }) => {
-            setKeyboardHeight(event.endCoordinates.height)
-            setKeyboardVisible(event.endCoordinates.height > 0)
-        }
-        const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow', updateKeyboard)
-        const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => {
-            setKeyboardHeight(0)
-            setKeyboardVisible(false)
-        })
-        return () => { show.remove(); hide.remove() }
-    }, [])
     useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; runControllerRef.current?.abort() } }, [])
     useEffect(() => {
         if (call.active || !quickPrompt.trim()) return
@@ -874,6 +860,10 @@ export function HomeScreen({
         const voiceCall = transcript !== undefined
         if (call.active && !voiceCall) return
         const trimmed = (transcript ?? prompt).trim()
+        if (!trimmed && !promptImages.length) {
+            if (!voiceCall) Keyboard.dismiss()
+            return
+        }
         const direct = shortcutDefault(routes)
         if (!askAi && direct) return selectRoute(direct)
         if (!askAi && !promptImages.length && onNavigate(trimmed)) { setPrompt(''); return }
@@ -881,7 +871,6 @@ export function HomeScreen({
         const currentContextReady = aiConversationContextReady(accountScope, id, persistedConversationIds.current.has(id), membership, portalHistory)
         if (submittingRef.current || busy || workspaceLoading || !workspaceCurrent || readOnly || !aiAgentCanSubmit(selectedAgent, currentContextReady, accountScope, membership, portalUncertain)) return
         if (selectedAgent === 'hanasand' && activeConversation?.messages.some(message => message.role === 'assistant' && message.pending && !expiredTurn(message, Date.now()))) { setWorkspaceError('A response is pending in this conversation. Refresh before sending another prompt.'); return }
-        if (!trimmed && !promptImages.length) { Alert.alert('Empty prompt', 'Type a prompt or attach an image first.'); return }
         if (promptImages.length && selectedAgent !== 'hanasand') { setWorkspaceError('Image attachments are currently supported with Hanasand GPT.'); return }
         const prior = latestMessages.at(-1)
         const visibleIds = selectedAgent === 'hanasand' && !promptImages.length ? visibleVmIds(prior, visibleLists.current) : undefined
@@ -1027,14 +1016,15 @@ export function HomeScreen({
         <>
             {held && isFocused && workspaceCurrent && <ChatMessageActions key={held.id} settings={settings} conversation={activeConversationId} message={held}
                 capture={() => captureMessage(held)} close={() => hold('')} retry={retryPair(held) ? () => void retryAnswer(held, false) : undefined} />}
-            <Screen onFloatingHeaderLayout={floatHeader ? setHeaderHeight : undefined} transparent={shortcut} title={shortcut ? '' : 'Hanasand AI'} subtitle='' scroll={false}
+            <Screen onTouchEnd={promptFocused ? Keyboard.dismiss : undefined}
+                onFloatingHeaderLayout={floatHeader ? setHeaderHeight : undefined} transparent={shortcut} title={shortcut ? '' : 'Hanasand AI'} subtitle='' scroll={false}
                 left={shortcut ? <Pressable accessibilityLabel='Close chat' accessibilityRole='button' onPress={onClose} style={{ padding: 9, backgroundColor: theme.surface, borderRadius: 18 }}><X color={theme.text} size={20} /></Pressable> : undefined}
                 showWorkspaceControls={!shortcut} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={<View style={{ position: 'relative', flexDirection: 'row', gap: spacing.xs }}>
                     {showTip && tip && <ChatOnboardingTip history={!tip.historySeen} label={historyText(tip.historySeen ? 'New chat' : 'Chat history', settings.language)} onPress={() => setTip(null)} />}
                     <Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => { setTip(null); setHistoryVisible(value => !value) }} disabled={call.active || busy || workspaceLoading} style={{ zIndex: 2, width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable>
                     <Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={call.active || busy || workspaceLoading} style={{ zIndex: 2, width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable>
                 </View>}>
-                <View style={styles.aiRoot} onLayout={event => setAiRootHeight(event.nativeEvent.layout.height)}>
+                <View {...viewport} style={styles.aiRoot}>
                     {showNewChatWelcome && !shortcut && <View pointerEvents='box-none' style={{ position: 'absolute', zIndex: 2, left: spacing.sm, right: spacing.sm, bottom: Math.max(0, (aiRootHeight + promptHeight) / 2) + 14, alignItems: 'center', gap: spacing.sm }}>
                         <Text style={{ color: theme.text, textAlign: 'center', fontSize: 21, fontWeight: '700' }}>{historyText('What can I help you with?', settings.language)}</Text>
                         {suggestions.length > 0 && <View style={{ width: '100%', gap: 6 }}>
@@ -1141,7 +1131,7 @@ export function HomeScreen({
                             <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>{selectedAgent === 'chatgpt' ? 'ChatGPT' : 'Hanasand GPT'}</Text><ChevronDown size={14} color={theme.textMuted} />
                         </Pressable>
                     </View>}
-                    <Animated.View style={{ transform: [{ translateY: promptOffset }] }}>
+                    <Animated.View onTouchEnd={event => event.stopPropagation()} style={{ transform: [{ translateY: promptOffset }] }}>
                         {!!routes.length && <View style={{ backgroundColor: theme.surface, borderRadius: 16, padding: 6, marginBottom: 6 }}>
                             {routes.map(({ item }) => <Pressable key={item.path} accessibilityRole='button' onPress={() => selectRoute(item)} style={{ padding: 9, flexDirection: 'row', gap: 8 }}>
                                 <Text numberOfLines={1} style={{ color: theme.text, flex: 1 }}>{item.label}</Text>
@@ -1161,19 +1151,13 @@ export function HomeScreen({
                                 <ImagePlus color={theme.textMuted} size={17} strokeWidth={2} />
                             </Pressable>
                             <Sparkles color={theme.textMuted} size={15} strokeWidth={2.1} />
-                            <VoiceTextInput
+                            <ChatDraftInput attachmentCount={promptImages.length} maxHeight={maxDraftHeight} color={theme.text}
                                 editable={!call.active}
                                 voiceInput={!call.active}
                                 value={call.label || prompt}
                                 onChangeText={setPrompt}
                                 placeholder={shortcut ? (settings.language === 'nb' ? 'Hva vil du gjøre?' : settings.language === 'es' ? '¿Qué te gustaría hacer?' : 'What would you like to do?') : selectedAgent === 'chatgpt' ? 'Ask ChatGPT…' : 'Ask Hanasand GPT…'}
                                 placeholderTextColor={theme.textSoft}
-                                multiline
-                                submitBehavior='submit'
-                                scrollEnabled={!!prompt && draftHeight > maxDraftHeight}
-                                onContentSizeChange={({ nativeEvent }) => setDraftHeight(Math.max(40, Math.ceil(nativeEvent.contentSize.height)))}
-                                style={[styles.promptInput, { height: prompt ? Math.min(draftHeight, maxDraftHeight) : 40 }]}
-                                returnKeyType='send'
                                 onFocus={() => setPromptFocused(true)}
                                 onBlur={() => { setPromptFocused(false); setModelMenuOpen(false) }}
                                 onSubmitEditing={() => void submitPrompt()}
@@ -1294,7 +1278,6 @@ function createStyles(theme: ThemePalette) {
             backgroundColor: `${theme.backgroundRaised}ee`,
             paddingHorizontal: 12,
         },
-        promptInput: { flexGrow: 1, flexShrink: 1, minWidth: 0, color: theme.text, fontSize: 14, lineHeight: 20, paddingVertical: 10, fontWeight: '400' },
         promptArrowButton: {
             width: 30,
             height: 30,

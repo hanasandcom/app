@@ -49,7 +49,7 @@ function Fixture() {
             <Text style={{ color: '#b2b9c2' }}>{handoff}</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{['Findings', 'Docs', 'JSON'].map(name => <PillButton small key={name} label={`Fixture ${name}`} onPress={() => setMode(name)} />)}</View>
         </View>
-        {mode === 'Findings' ? <FindingsScreen settings={settings} onOpenActor={name => setHandoff(`Native actor search: ${name}`)} onOpenCase={ref => setHandoff(`Case ${ref.caseId} · Alert ${ref.alertId} · Organization ${ref.organizationId || 'Personal'}`)} onOpenMonitoredActors={id => setHandoff(`Monitored actors organization: ${id}`)} />
+        {mode === 'Findings' ? <FindingsScreen settings={settings} onOpenActor={name => setHandoff(`Native actor search: ${name}`)} onOpenCase={ref => setHandoff(`Case ${ref.caseId} · Alert ${ref.alertId} · Organization ${ref.organizationId || 'Personal'}`)} />
             : <ApiReferenceScreen settings={settings} mode={mode === 'JSON' ? 'json' : 'reference'} transport={globalThis.fetch} onOpenJson={() => setMode('JSON')} onOpenGuide={() => setHandoff('Public guide website requested')} />}
     </View>
 }

@@ -1,3 +1,4 @@
+import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
 import { AppState, type ScrollView } from 'react-native'
 import { Text } from '../components/LocalizedText'
@@ -5,7 +6,7 @@ import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
 import { BackupActions } from '../components/BackupActions'
 import { BackupFiles, BackupHistory } from '../components/BackupFiles'
-import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
+import { GlassCard, InlineNotice, Screen, SectionTitle } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import { databaseScope, DatabaseError, loadBackupDashboard, loadDatabaseAccess, performBackupAction, type BackupDashboard, type BackupDraft, type DatabaseAccess } from '../lib/database-operations'
 
@@ -41,7 +42,8 @@ function BackupWorkspace({ settings }: { settings: AppSettings }) {
         } finally { writing.current = false; if (live.current) { setBusy(false); if (current !== epoch.current) { blocked.current = true; setReviewRequired(true) } } }
     }
     const disabled = !active.current || !access?.canWrite || busy || loading || reviewRequired || Boolean(page?.backups.some(service => service.currentOperation)) || Boolean(page?.errors.length)
-    return <Screen scrollViewRef={scroll} title='Backups' subtitle='Configured Core database · Hanasand infrastructure' right={<PillButton small label='Refresh' disabled={busy || loading} onPress={refresh} />}>
+    const pullRefresh = useScreenRefresh(loading, busy, refresh, file || reviewRequired ? undefined : () => setRevision(n => n + 1))
+    return <Screen scrollViewRef={scroll} title='Backups' subtitle='Configured Core database · Hanasand infrastructure' {...pullRefresh}>
         <InlineNotice message={error} /><InlineNotice message={notice} tone='success' />{reviewRequired && <InlineNotice message='Refresh and review the current archives and operation history before another submission. Server operations may continue after this screen closes.' />}{loading && <Text style={meta}>Loading backup information…</Text>}
         {page && <>{page.errors.map((value, index) => <InlineNotice key={index} message={value} />)}{page.backups.map(service => <GlassCard key={service.id} style={{ gap: 10 }}><SectionTitle title={service.database || service.name} eyebrow={service.status} />
             <Text style={meta}>Last attempt: {service.lastAttempt || 'Never'}{`\nLast success: ${service.lastSuccess || 'Never'}\nLast failure: ${service.lastFailure || 'Never'}`}</Text>

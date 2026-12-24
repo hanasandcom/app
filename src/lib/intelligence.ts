@@ -30,7 +30,9 @@ async function request(settings: AppSettings, url: URL, signal: AbortSignal, ini
     if (!response.ok) {
         if (response.status === 404) throw new Error('Intelligence is temporarily unavailable. Try again later.')
         const body = object(payload)
-        throw new Error(text(object(body.error).message) || text(body.message) || text(body.error) || `Intelligence is unavailable (${response.status}).`)
+        const reason = text(object(body.error).message) || text(body.message) || text(body.error) || `Intelligence is unavailable (${response.status}).`
+        if (response.status === 401 || response.status === 403) throw new IntelligenceAccessError(reason, response.status)
+        throw new Error(reason)
     }
     return object(payload)
 }
@@ -53,6 +55,19 @@ export async function loadActorProfiles(settings: AppSettings, input: { query: s
     // The public proxy accepts numeric cursors; upstream nextCursor may be opaque. Follow nextPage.
     return { items: payload.data.map(actorProfile), total: Number(pagination.total), page: input.page, nextPage: pagination.nextPage as number | null }
 }
+// Rebuild the visible pages before replacing them so changed ordering and
+// removed profiles cannot leave duplicates or stale rows in the list.
+export async function refreshActorPages(settings: AppSettings, query: string, pages: number, signal: AbortSignal) {
+    let result = await loadActorProfiles(settings, { query, page: 1 }, signal)
+    let loaded = 1
+    while (loaded < pages && result.nextPage !== null) {
+        const next = await loadActorProfiles(settings, { query, page: result.nextPage }, signal)
+        result = { ...next, items: mergeIntelligencePage(result.items, next.items) }
+        loaded++
+    }
+    return { ...result, loaded }
+}
+
 export const deliveryStatuses = [
     { value: '', label: 'All records' }, { value: 'unresolved_reference', label: 'Needs first report' },
     { value: 'anomaly', label: 'Timestamp anomalies' }, { value: 'awaiting_alert', label: 'Awaiting alert' },
@@ -161,4 +176,21 @@ export function formatActorActivityTime(value: string, locale?: string, timeZone
         hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
         ...(timeZone ? { timeZone } : {}),
     })
+}
+
+export class IntelligenceAccessError extends Error {
+    constructor(message: string, readonly status: number) { super(message) }
+}
+
+export async function refreshDeliveryPages(settings: AppSettings, filter: DeliveryFilter, pages: number, signal: AbortSignal) {
+    let snapshot = await loadDeliveryHealth(settings, filter, null, signal)
+    let loaded = 1
+    const seen = new Set<string>()
+    while (loaded < pages && snapshot.nextCursor !== null && !seen.has(snapshot.nextCursor)) {
+        seen.add(snapshot.nextCursor)
+        const next = await loadDeliveryHealth(settings, filter, snapshot.nextCursor, signal)
+        snapshot = { ...snapshot, items: mergeIntelligencePage(snapshot.items, next.items), nextCursor: next.nextCursor }
+        loaded++
+    }
+    return { snapshot, loaded }
 }

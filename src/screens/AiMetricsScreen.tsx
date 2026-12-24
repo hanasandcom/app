@@ -1,3 +1,4 @@
+import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
 import { AppState, ScrollView, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
@@ -145,8 +146,9 @@ function MetricsWorkspace({ settings, live, onViewLogs }: { settings: AppSetting
     }
     function closeTest() { stopTest(); pending.current = false; setBusy(false); clearTest(); setDisplayEpoch(++epoch.current); setRevision(value => value + 1) }
     const summary = aiSummary(clients), testDisabled = !active.current || busy || needsReview || authBlocked.current || connection !== 'connected' || !snapshot.current || Boolean(settings.impersonationToken || settings.impersonatingUserId)
+    const pullRefresh = useScreenRefresh(loading, busy, manualRefresh)
     return <Screen title='AI Metrics' subtitle='Model clients and AI operations' scrollViewRef={scroll}
-        right={<PillButton small label='Refresh' disabled={busy || loading} onPress={manualRefresh} />}>
+        {...pullRefresh}>
         {errors.map((error, index) => <InlineNotice key={`${error}:${index}`} message={error} />)}
         {needsReview && <InlineNotice message='Refresh and review before another test. A submitted prompt may still be running. No test is retried automatically.' />}
         {selected && <AiMetricsPrompt key={selected} clientName={selected} epoch={displayEpoch} disabled={testDisabled} busy={busy} status={testStatus} messages={messages} partial={partial} onSend={send} onStop={stopTest} onClose={closeTest} />}

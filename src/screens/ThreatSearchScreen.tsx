@@ -84,7 +84,6 @@ function AccountThreatSearch({ settings, initialQuery, guestProfile, covered, on
     const resultsScroll = useRef<ScrollView>(null)
     const feed = useRef<IntelFeedControl>(null)
     const viewportHeight = useRef(0)
-    const fieldBottom = useRef(0)
     const [query, setQuery] = useState(initialQuery)
     const focused = useIsFocused(), [foreground, setForeground] = useState(AppState.currentState === 'active')
     const [result, setResult] = useState<ThreatSearchResult | null>(null)
@@ -138,7 +137,7 @@ function AccountThreatSearch({ settings, initialQuery, guestProfile, covered, on
         setResult(null); setSaved([]); setBusy(false); setSavedBusy(false); setError(''); setSavedError(''); setAutoRefreshPaused(true)
     }
     useEffect(() => {
-        if (guestProfile || !focused || !foreground) return
+        if (!searchOpen || guestProfile || !focused || !foreground) return
         const controller = new AbortController()
         let current = true
         const timeout = setTimeout(() => controller.abort(), 15000)
@@ -148,14 +147,14 @@ function AccountThreatSearch({ settings, initialQuery, guestProfile, covered, on
             .finally(() => clearTimeout(timeout))
         const interval = setInterval(() => setSavedRevision(revision => revision + 1), 30_000)
         return () => { current = false; controller.abort(); clearTimeout(timeout); clearInterval(interval) }
-    }, [savedRevision, focused, foreground, guestProfile])
+    }, [savedRevision, focused, foreground, guestProfile, searchOpen])
     function cancel(clear = false) {
         attempt.current += 1; request.current?.abort(); refreshBudget.current.cancel(); setAutoRefreshPaused(true); if (pollTimer.current) clearTimeout(pollTimer.current); setBusy(false)
         if (clear) { setQuery(''); setResult(null); setError('') }
     }
     async function search(value = query, automatic = false) {
         if (!active.current) return
-        if (guestProfile && !automatic) {
+        if (!automatic) {
             Keyboard.dismiss()
             setSearchOpen(true)
             resultsScroll.current?.scrollTo({ y: 0, animated: false })
@@ -204,9 +203,9 @@ function AccountThreatSearch({ settings, initialQuery, guestProfile, covered, on
     const suggestionRows = useMemo(() => packSuggestions(suggestions, suggestionWidths, suggestionAreaWidth), [suggestions, suggestionWidths, suggestionAreaWidth])
     const evidence = (url: string | null) => url ? <PillButton small label='Open source' onPress={() => { void Linking.openURL(url).catch(() => setError('Unable to open this source.')) }} /> : null
     const field = (
-        <View onLayout={({ nativeEvent: { layout } }) => { fieldBottom.current = layout.y + layout.height }}
+        <View
             style={{ minHeight: 50, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface, borderRadius: 18, paddingLeft: 14, paddingRight: 8 }}>
-            <ThreatSearchInput ref={hint} autoFocus={!!guestProfile && !query} active={focused && foreground && !covered} accessibilityLabel='Threat search query' value={query} onChangeText={value => { cancel(); setQuery(value); setResult(null); setError('') }} onSubmitEditing={() => { if (!busy && query.trim().length >= 2) void search() }} placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} maxLength={200} returnKeyType='search' style={{ flex: 1, minHeight: 48, color: theme.text, paddingVertical: 8 }} />
+            <ThreatSearchInput ref={hint} autoFocus={!query} active={focused && foreground && !covered} accessibilityLabel='Threat search query' value={query} onChangeText={value => { cancel(); setQuery(value); setResult(null); setError('') }} onSubmitEditing={() => { if (!busy && query.trim().length >= 2) void search() }} placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} maxLength={200} returnKeyType='search' style={{ flex: 1, minHeight: 48, color: theme.text, paddingVertical: 8 }} />
             {!!query && <Pressable accessibilityRole='button' accessibilityLabel='Clear search' onPress={() => { cancel(!busy); setQuery(''); setResult(null); setError('') }} hitSlop={8} style={{ padding: 5 }}><X size={18} color={theme.textMuted} /></Pressable>}
             {!!query.trim() && <Pressable accessibilityRole='button' accessibilityLabel='Search threat intelligence' disabled={busy || query.trim().length < 2} onPress={() => void search()} hitSlop={8} style={{ padding: 5, opacity: busy || query.trim().length < 2 ? 0.45 : 1 }}><Search size={19} color={theme.accent} /></Pressable>}
         </View>
@@ -235,84 +234,68 @@ function AccountThreatSearch({ settings, initialQuery, guestProfile, covered, on
         </GlassCard>
     </>
 
-    if (guestProfile) {
-        function toggleSearch() {
-            if (searchOpen) {
-                Keyboard.dismiss()
-                cancel(true)
-            }
-            setSearchOpen(!searchOpen)
+    function toggleSearch() {
+        if (searchOpen) {
+            Keyboard.dismiss()
+            cancel(true)
         }
-        const actions = <View style={{ flexDirection: 'row', gap: 10 }}>
-            <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search'}
-                accessibilityState={{ expanded: searchOpen }} hitSlop={5} onPress={toggleSearch}
-                style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' }}>
-                {searchOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={theme.text} />}
-            </Pressable>
-            {guestProfile}
-        </View>
-        const panel = searchOpen && <View pointerEvents='box-none' style={{ position: 'absolute', top: viewportTop, left: 0, right: 0, bottom: 0 }}>
-            <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.md, backgroundColor: theme.background }}>
-                {field}
-                {busy && <ActivityIndicator style={{ marginTop: spacing.md }} color={theme.accent} />}
-                {!!error && <InlineNotice message={error} />}
-            </View>
-            {results && <ScrollView ref={resultsScroll} keyboardShouldPersistTaps='handled' style={{ backgroundColor: theme.background }}
-                contentContainerStyle={{ paddingHorizontal: spacing.lg, gap: spacing.md, paddingBottom: 168 }}>
-                {results}
-            </ScrollView>}
-        </View>
-        return <Screen title='Feed' right={actions} overlay={panel}
-            onViewportLayout={event => { setViewportTop(event.nativeEvent.layout.y); viewportHeight.current = event.nativeEvent.layout.height }}
-            onScroll={({ nativeEvent }) => {
-                hint.current?.onScroll(true)
-                if (!searchOpen && nativeEvent.contentOffset.y + viewportHeight.current >= nativeEvent.contentSize.height - 500) feed.current?.loadMore()
-            }}
-            refreshing={false} onRefresh={() => { setSavedRevision(revision => revision + 1); setFeedRevision(revision => revision + 1) }}>
-            {focused && foreground && <IntelFeed ref={feed} settings={settings} revision={feedRevision} onSearch={search} onLogin={onLogin} />}
-        </Screen>
+        setSearchOpen(!searchOpen)
     }
-
-    return <Screen title='Threat search'
-        onViewportLayout={event => { viewportHeight.current = event.nativeEvent.layout.height }}
-        onScroll={({ nativeEvent }) => {
-            hint.current?.onScroll(nativeEvent.contentOffset.y < fieldBottom.current)
-            if (nativeEvent.contentOffset.y + viewportHeight.current >= nativeEvent.contentSize.height - 500) feed.current?.loadMore()
-        }}
-        refreshing={savedBusy} onRefresh={() => { setSavedRevision(revision => revision + 1); setFeedRevision(revision => revision + 1) }}>
-        <GlassCard style={{ gap: 12 }}>
+    const actions = <View style={{ flexDirection: 'row', gap: 10 }}>
+        <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search'}
+            accessibilityState={{ expanded: searchOpen }} hitSlop={5} onPress={toggleSearch}
+            style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' }}>
+            {searchOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={theme.text} />}
+        </Pressable>
+        {guestProfile}
+    </View>
+    const panel = searchOpen && <View style={{ position: 'absolute', top: viewportTop, left: 0, right: 0, bottom: 0, backgroundColor: theme.background }}>
+        <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.md }}>
             {field}
+            {busy && <ActivityIndicator style={{ marginTop: spacing.md }} color={theme.accent} />}
             {!!error && <InlineNotice message={error} />}
-        </GlassCard>
-        {saved.length > 0 ? <GlassCard style={{ gap: 10 }}>
-            <Text style={heading}>Saved searches</Text>
+        </View>
+        <ScrollView ref={resultsScroll} keyboardShouldPersistTaps='handled' automaticallyAdjustKeyboardInsets
+            keyboardDismissMode='on-drag' onScroll={() => hint.current?.onScroll(true)}
+            contentContainerStyle={{ paddingHorizontal: spacing.lg, gap: spacing.md, paddingBottom: 168 }}>
+            {results}
             {!!savedError && <InlineNotice message={savedError} />}
-            <View style={row}>{saved.map(item => <View key={item.query} style={{ gap: 4 }}><PillButton small label={item.query} onPress={() => void search(item.query)} /><PillButton small label={`Remove ${item.query}`} disabled={savedBusy} onPress={() => void changeSaved(item.query, false)} /></View>)}</View>
-            <View style={row}><PillButton small label={savedBusy ? 'Updating…' : 'Save current search'} disabled={savedBusy || !result || busy || !!settings.impersonationToken || !!settings.impersonatingUserId} onPress={() => void changeSaved(result?.query || query, true)} /></View>
-        </GlassCard> : !result && !query.trim() ? <GlassCard style={{ gap: 10 }}>
-            <Text style={heading}>Suggested searches</Text>
-            <View style={{ width: '100%', gap: SUGGESTION_GAP }} onLayout={event => {
-                const width = event.nativeEvent.layout.width
-                setSuggestionAreaWidth(current => Math.abs(current - width) < 0.5 ? current : width)
-            }}>
-                {!suggestionRows.length && <View
-                    pointerEvents='none'
-                    accessibilityElementsHidden
-                    importantForAccessibility='no-hide-descendants'
-                    style={{ position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', flexWrap: 'wrap', opacity: 0 }}
-                >
-                    {suggestions.map(item => <View key={item} collapsable={false} onLayout={event => {
-                        const width = event.nativeEvent.layout.width
-                        setSuggestionWidths(current => Math.abs((current[item] || 0) - width) < 0.5 ? current : { ...current, [item]: width })
-                    }}><PillButton small singleLine label={item} onPress={() => {}} /></View>)}
-                </View>}
-                {suggestionRows.map((items, rowIndex) => <View key={`suggestion-row-${rowIndex}`} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: SUGGESTION_GAP }}>
-                    {items.map(item => <PillButton key={item} small singleLine label={item} disabled={busy} onPress={() => void search(item.split(' · ')[0])} />)}
-                </View>)}
-            </View>
-            {!!savedError && <InlineNotice message={savedError} />}
-        </GlassCard> : null}
-        {results}
-        {!query.trim() && !result && <IntelFeed ref={feed} settings={settings} revision={feedRevision} onSearch={search} />}
+            {!guestProfile && saved.length > 0 && <GlassCard style={{ gap: 10 }}>
+                <Text style={heading}>Saved searches</Text>
+                <View style={row}>{saved.map(item => <View key={item.query} style={{ gap: 4 }}><PillButton small label={item.query} onPress={() => void search(item.query)} /><PillButton small label={`Remove ${item.query}`} disabled={savedBusy} onPress={() => void changeSaved(item.query, false)} /></View>)}</View>
+                <View style={row}><PillButton small label={savedBusy ? 'Updating…' : 'Save current search'} disabled={savedBusy || !result || busy || !!settings.impersonationToken || !!settings.impersonatingUserId} onPress={() => void changeSaved(result?.query || query, true)} /></View>
+            </GlassCard>}
+            {!guestProfile && !result && !query.trim() && <GlassCard style={{ gap: 10 }}>
+                <Text style={heading}>Suggested searches</Text>
+                <View style={{ width: '100%', gap: SUGGESTION_GAP }} onLayout={event => {
+                    const width = event.nativeEvent.layout.width
+                    setSuggestionAreaWidth(current => Math.abs(current - width) < 0.5 ? current : width)
+                }}>
+                    {!suggestionRows.length && <View
+                        pointerEvents='none'
+                        accessibilityElementsHidden
+                        importantForAccessibility='no-hide-descendants'
+                        style={{ position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', flexWrap: 'wrap', opacity: 0 }}
+                    >
+                        {suggestions.map(item => <View key={item} collapsable={false} onLayout={event => {
+                            const width = event.nativeEvent.layout.width
+                            setSuggestionWidths(current => Math.abs((current[item] || 0) - width) < 0.5 ? current : { ...current, [item]: width })
+                        }}><PillButton small singleLine label={item} onPress={() => {}} /></View>)}
+                    </View>}
+                    {suggestionRows.map((items, rowIndex) => <View key={`suggestion-row-${rowIndex}`} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: SUGGESTION_GAP }}>
+                        {items.map(item => <PillButton key={item} small singleLine label={item} disabled={busy} onPress={() => void search(item.split(' · ')[0])} />)}
+                    </View>)}
+                </View>
+            </GlassCard>}
+        </ScrollView>
+    </View>
+    return <Screen title='Feed' right={actions} overlay={panel}
+        onViewportLayout={event => { setViewportTop(event.nativeEvent.layout.y); viewportHeight.current = event.nativeEvent.layout.height }}
+        onScroll={({ nativeEvent }) => {
+            hint.current?.onScroll(true)
+            if (!searchOpen && nativeEvent.contentOffset.y + viewportHeight.current >= nativeEvent.contentSize.height - 500) feed.current?.loadMore()
+        }}
+        refreshing={false} onRefresh={() => { setSavedRevision(revision => revision + 1); setFeedRevision(revision => revision + 1) }}>
+        {focused && foreground && <IntelFeed ref={feed} settings={settings} revision={feedRevision} onSearch={search} onLogin={onLogin} />}
     </Screen>
 }

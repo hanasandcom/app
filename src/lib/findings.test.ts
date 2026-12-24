@@ -5,7 +5,7 @@ let handle: (url: URL, init: RequestInit) => Response | Promise<Response>
 mock.module('./api', () => ({ apiFetch: async (settings: AppSettings, path: string, init: RequestInit) => {
     const url = new URL(path); calls.push({ settings, url, init }); return handle(url, init)
 } }))
-const { loadFindings, filterFindings, findingCaseRef, findingsScope, findingExcerpt, findingText } = await import('./findings')
+const { loadFindings, readFindingsList, filterFindings, findingCaseRef, findingsScope, findingExcerpt, findingText } = await import('./findings')
 const settings = { siteBaseUrl: 'https://website.synthetic.invalid', apiBaseUrl: 'https://api.synthetic.invalid/api', userId: 'user', authToken: 'synthetic-token', selectedOrganizationId: 'org', impersonationToken: '', impersonatingUserId: '' } as AppSettings
 const source = (change = {}) => ({
     id: 'finding', tenantId: 'org', organizationId: 'org', company: 'Example', actor: 'Actor name', matchedTerm: { value: 'example.test' }, severity: 'high', reviewState: 'new', deliveryState: 'pending',
@@ -111,13 +111,16 @@ test('aborted and late responses cannot be acknowledged as current results', asy
 test('screen wires native investigation and explicit scoped handoffs, no invented mutation/detail endpoints', async () => {
     const source = await Bun.file(new URL('../screens/FindingsScreen.tsx', import.meta.url)).text()
     expect(source).toContain('key={findingsScope(props.settings)}')
-    expect(source).toContain('current === epoch.current && active.current')
-    expect(source).toContain('controller.abort()')
+    expect(source).toContain('controller.signal.aborted || !active.current')
+    expect(source).toContain('read.current?.abort()')
     expect(source).toContain('label=\'Search actor\'')
     expect(source).toContain('label=\'Open case\'')
-    expect(source).toContain('onOpenMonitoredActors(page.organizationId)')
+    expect(source).not.toContain('onOpenMonitoredActors')
     expect(source).toContain('filterFindings(page?.items || [], query, reviewOnly)')
-    expect(source).not.toContain('setInterval'); expect(source).not.toContain('POST')
+    expect(source).toContain('setInterval')
+    expect(source).toContain('onRefresh=')
+    expect(source).toContain('onEndReached=')
+    expect(source).not.toContain('POST')
 })
 
 test('a valid personal case preserves absent organization instead of inventing a workspace', async () => {
@@ -163,4 +166,31 @@ test('Unicode-escaped JSON string layers are decoded before metadata classificat
     let deep = hidden
     for (let i = 0; i < 5; i++) deep = JSON.stringify(deep)
     expect(findingExcerpt(deep)).toBe('Evidence metadata is available.')
+})
+
+test('scrolling deduplicates overlapping pages and a refresh replays the loaded depth', async () => {
+    handle = url => Response.json(url.searchParams.has('cursor')
+        ? feed({ alerts: [source(), source({ id: 'second' })], nextCursor: null })
+        : feed())
+    const signal = new AbortController().signal
+    const first = await readFindingsList(settings, signal)
+    const combined = await readFindingsList(settings, signal, first)
+    expect(combined.items.map(item => item.id)).toEqual(['finding', 'second'])
+    expect(first.items.length).toBe(1)
+    expect(combined.nextCursor).toBeNull()
+    expect(calls[1].url.searchParams.get('cursor')).toBe('opaque:/+=cursor')
+    handle = () => Response.json(feed({ alerts: [source({ id: 'replacement' })], nextCursor: null }))
+    const refreshed = await readFindingsList(settings, signal, undefined, combined.cursors.size + 1)
+    expect(refreshed.items.map(item => item.id)).toEqual(['replacement'])
+    expect(calls.length).toBe(3)
+})
+
+test('rejects cursor cycles and cross-workspace appends', async () => {
+    handle = url => Response.json(feed({ nextCursor: url.searchParams.get('cursor') === 'a' ? 'b' : 'a' }))
+    const signal = new AbortController().signal
+    const first = await readFindingsList(settings, signal)
+    await expect(readFindingsList({ ...settings, selectedOrganizationId: 'other' }, signal, first)).rejects.toThrow('workspace changed')
+    expect(calls.length).toBe(1)
+    const second = await readFindingsList(settings, signal, first)
+    await expect(readFindingsList(settings, signal, second)).rejects.toThrow('repeated')
 })

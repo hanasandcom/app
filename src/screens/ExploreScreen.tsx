@@ -3,12 +3,29 @@ import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useFocusEffect } from '@react-navigation/native'
 import { Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
-import { ChevronDown, ChevronRight, ExternalLink, Settings2 } from 'lucide-react-native'
+import {
+    BookOpen, Building2, ChevronDown, ChevronRight, ExternalLink, Folder, LayoutGrid,
+    MessagesSquare, NotebookPen, ScrollText, Server, Settings2, Shield, UserRound, Users, Zap,
+} from 'lucide-react-native'
 import type { AppSettings } from '../types'
 import { Screen } from '../components/ui'
-import { siteNavigation, siteNavigationFromSections, toggleNavigationGroup, type NavigationAccess, type NavigationItem, type SiteNavigationItem } from '../data/site-navigation'
+import { menuSections, siteNavigation, siteNavigationFromSections, toggleNavigationGroup, type NavigationAccess, type NavigationItem, type SiteNavigationItem } from '../data/site-navigation'
 import { loadDashboardNavigation } from '../lib/dashboard-navigation'
 import { useAppTheme } from '../theme/context'
+
+const sectionIcons = new Map([
+    ['Workspace', LayoutGrid],
+    ['Security & intelligence', Shield],
+    ['Logs & rules', ScrollText],
+    ['Infrastructure', Server],
+    ['Automation', Zap],
+    ['Content', NotebookPen],
+    ['Communication', MessagesSquare],
+    ['Organization', Building2],
+    ['Administration', Users],
+    ['Resources', BookOpen],
+    ['Account', UserRound],
+])
 
 export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest }: { guest?: { pages: SiteNavigationItem[]; profile: ReactNode }; settings: AppSettings; access?: Omit<NavigationAccess, 'id'>; onOpen: (item: SiteNavigationItem) => void; onOpenSettings: () => void }) {
     const theme = useAppTheme()
@@ -16,7 +33,7 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest 
     const [expanded, setExpanded] = useState<Record<string, boolean>>({ Workspace: true, Communication: true, Content: true, Organization: true, Account: true, Automation: true })
     const [serverSections, setServerSections] = useState<NavigationItem[] | null>(null)
     const [refreshing, setRefreshing] = useState(false)
-    const groups = useMemo(() => guest?.pages ?? (serverSections
+    const groups = useMemo(() => guest?.pages ?? menuSections(serverSections
         ? siteNavigationFromSections(settings.userId, serverSections)
         : siteNavigation(settings.userId, access)), [settings.userId, access, serverSections, guest?.pages])
     const refreshNavigation = useCallback(async (active: () => boolean) => {
@@ -42,23 +59,40 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest 
         return item.label.toLowerCase().includes(query) || !!item.items?.some(contains)
     })
 
+    const card = { borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundAlt, overflow: 'hidden' as const }
+
     function rows(items: SiteNavigationItem[], parents: string[] = [], depth = 0): ReactNode {
         return items.map(item => {
             const key = [...parents, item.label].join('/')
             if (item.items) {
                 const contains = (entry: SiteNavigationItem): boolean => entry.label.toLowerCase().includes(query) || !!entry.items?.some(contains)
                 if (query && !contains(item)) return null
-                const open = query || expanded[key]
-                return <View key={key} style={{ marginTop: depth === 0 ? 10 : 1 }}>
-                    <Pressable accessibilityRole='button' accessibilityLabel={`${item.label} section`} accessibilityState={{ expanded: !!open }} onPress={() => setExpanded(current => toggleNavigationGroup(current, key, !!open))} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 13, paddingHorizontal: 12 + depth * 10, gap: 8 }}>
-                        {open ? <ChevronDown size={16} color={theme.textMuted} /> : <ChevronRight size={16} color={theme.textMuted} />}
-                        <Text style={{ flex: 1, color: depth ? theme.textMuted : theme.text, fontSize: depth ? 13 : 15, fontWeight: '700' }}>{item.label}</Text>
+                const open = !!query || !!expanded[key]
+                const Icon = sectionIcons.get(item.label) ?? Folder
+                const Chevron = open ? ChevronDown : ChevronRight
+                return <View key={key} style={depth === 0 ? card : undefined}>
+                    <Pressable accessibilityRole='button' accessibilityLabel={`${item.label} section`} accessibilityState={{ expanded: open }}
+                        onPress={() => setExpanded(current => toggleNavigationGroup(current, key, open))}
+                        style={({ pressed }) => ({
+                            flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: depth ? 44 : 56,
+                            paddingVertical: 10, paddingLeft: depth ? 36 + depth * 12 : 16, paddingRight: 16,
+                            backgroundColor: pressed ? theme.accentSoft : 'transparent',
+                        })}>
+                        {!depth && <Icon size={20} color={theme.text} />}
+                        <Text style={{ flex: 1, color: depth ? theme.textMuted : theme.text, fontSize: depth ? 14 : 16, fontWeight: '700' }}>{item.label}</Text>
+                        <Chevron size={depth ? 15 : 18} color={theme.textSoft} />
                     </Pressable>
-                    {!!open && rows(item.items, [...parents, item.label], depth + 1)}
+                    {open && <View style={depth ? undefined : { paddingBottom: 6 }}>
+                        {rows(item.items, [...parents, item.label], depth + 1)}
+                    </View>}
                 </View>
             }
             if (query && !item.label.toLowerCase().includes(query) && !parents.some(parent => parent.toLowerCase().includes(query))) return null
-            return <Pressable key={key} accessibilityRole='button' accessibilityLabel={`${item.label}${item.opensWebsite ? ', opens website' : ''}`} onPress={() => onOpen(item)} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 10, paddingVertical: 13, paddingLeft: 14 + Math.min(depth, 2) * 12, paddingRight: 12, borderRadius: 12, backgroundColor: pressed ? theme.accentSoft : 'transparent' })}>
+            return <Pressable key={key} accessibilityRole='button' accessibilityLabel={`${item.label}${item.opensWebsite ? ', opens website' : ''}`} onPress={() => onOpen(item)} style={({ pressed }) => ({
+                ...(depth ? {} : card), flexDirection: 'row', alignItems: 'center', gap: 8,
+                paddingVertical: 12, minHeight: depth ? 44 : 52, paddingLeft: depth ? 36 + Math.min(depth, 2) * 12 : 16, paddingRight: 16,
+                ...(pressed && { backgroundColor: theme.accentSoft }),
+            })}>
                 <Text style={{ flex: 1, color: theme.text, fontSize: 14 }}>{item.label}</Text>
                 {item.opensWebsite ? <ExternalLink size={13} color={theme.textSoft} /> : <ChevronRight size={14} color={theme.textSoft} />}
             </Pressable>
@@ -66,7 +100,7 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest 
     }
 
     return <Screen title='Menu' right={guest?.profile}>
-        {!guest && <Pressable accessibilityRole='button' accessibilityLabel='Settings' onPress={onOpenSettings} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: pressed ? theme.accentSoft : theme.backgroundAlt, paddingHorizontal: 16, paddingVertical: 16 })}>
+        {!guest && <Pressable accessibilityRole='button' accessibilityLabel='Settings' onPress={onOpenSettings} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, ...card, backgroundColor: pressed ? theme.accentSoft : theme.backgroundAlt, paddingHorizontal: 16, paddingVertical: 16 })}>
             <Settings2 color={theme.text} size={20} strokeWidth={2} />
             <View style={{ flex: 1 }}>
                 <Text style={{ color: theme.text, fontSize: 16, fontWeight: '700' }}>Settings</Text>
@@ -76,7 +110,7 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest 
         </Pressable>}
         {refreshing && !serverSections && <Text style={{ color: theme.textMuted, fontSize: 12 }}>Loading your pages…</Text>}
         <VoiceTextInput value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize='none' placeholder='Find a page' placeholderTextColor={theme.textSoft} accessibilityLabel='Search navigation' style={{ color: theme.text, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }} />
-        <View style={{ borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundAlt, paddingBottom: 10 }}>
+        <View style={{ gap: 10 }}>
             {hasMatch ? rows(groups) : <Text style={{ color: theme.textMuted, padding: 18, textAlign: 'center' }}>No pages match “{search.trim()}”. Try another name.</Text>}
         </View>
     </Screen>

@@ -1,3 +1,4 @@
+import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
 import { AppState, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
@@ -82,7 +83,8 @@ function TrafficMapWorkspace({ settings, streamTransport }: { settings: AppSetti
     const current = snapshot?.domain === domain ? snapshot : null, records = current?.records || [], countries = locatedTrafficCountries(records), located = countries.reduce((sum, item) => sum + item.count, 0)
     const selectedCountry = countries.some(item => item.iso === selected) ? selected : countries[0]?.iso || selected
     const country = countries.find(item => item.iso === selectedCountry), selectedRecords = records.filter(item => item.country_iso === selectedCountry)
-    return <Screen title='Live traffic map' subtitle='Global traffic · not scoped to the selected workspace' right={<PillButton small label='Refresh' onPress={() => { setBlocked(false); setRevision(value => value + 1) }} />}>
+    const pullRefresh = useScreenRefresh(loading, false, () => { setBlocked(false); setRevision(value => value + 1) })
+    return <Screen title='Live traffic map' subtitle='Global traffic · not scoped to the selected workspace' {...pullRefresh}>
         <InlineNotice message={error} /><InlineNotice message={streamNotice} />
         <Text accessibilityLiveRegion='polite' style={{ color: theme.text, fontWeight: '700' }}>{!foreground || !focused ? 'Paused while this page is inactive' : status}</Text>
         {blocked && <Text style={meta}>Automatic reconnect and snapshot requests are paused. Refresh after checking account access.</Text>}

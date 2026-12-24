@@ -1,25 +1,41 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { createContext, memo, useCallback, useContext, type ReactNode, useMemo, useRef, useState } from 'react'
 import { Alert, Modal, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
-import { Filter, X } from 'lucide-react-native'
+import { Clock3, Filter, X } from 'lucide-react-native'
 import { Screen, PillButton } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import { spacing } from '../theme/tokens'
+import { useAppLanguage } from '../lib/localization'
+import { checkAge, headline, normalizeFeed, type Check, type Feed } from '../lib/public-status'
 
-type Check = {
-    service: string; check_name: string; status: string; checked_at?: string; latency_ms?: number
-    uptime_90d?: string | number; fresh?: boolean; sourceService?: string; message?: string
-}
-type History = { service: string; check_name: string; date: string; status: string; samples?: number; healthy_samples?: number; failed_samples?: number; degraded_samples?: number; history_backfilled?: boolean }
-type Incident = { id: string; service: string; check_name: string; title: string; impact: string; status: string; started_at: string; resolved_at?: string; summary: string }
-type Feed = { checks: Check[]; history: History[]; incidents: Incident[]; overall: string; last_verified_at?: string; history_available?: boolean; monitoring?: string }
-const labels: Record<string, string> = { core: 'Core platform', website: 'Website', ai: 'AI', 'browser-sandbox': 'Browser sandbox', 'dark-web-monitoring': 'Dark web monitoring', 'threat-intelligence': 'Threat intelligence' }
-const required = [['core', 'API'], ['website', 'Website'], ['threat-intelligence', 'TI']] as const
 const categoryLabels: Record<string, string> = { api: 'API', website: 'Website', content: 'Content', ai: 'AI', security: 'Security', infrastructure: 'Infrastructure' }
+
+// One timer for all labels. The uptime charts do not need to redraw on ticks.
+const StatusTime = createContext(0)
+
+function StatusClock({ children }: { children: ReactNode }) {
+    const [now, setNow] = useState(Date.now)
+    useFocusEffect(useCallback(() => {
+        setNow(Date.now())
+        const timer = setInterval(() => setNow(Date.now()), 1000)
+        return () => clearInterval(timer)
+    }, []))
+    return <StatusTime.Provider value={now}>{children}</StatusTime.Provider>
+}
+
+const CheckedAt = memo(function CheckedAt({ value, size = 12 }: { value?: string; size?: number }) {
+    const color = useAppTheme().textMuted
+    const label = checkAge(value, useContext(StatusTime), useAppLanguage())
+    return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <Clock3 size={size} color={color} />
+        <Text style={{ color, fontSize: size, fontVariant: ['tabular-nums'] }}>{label}</Text>
+    </View>
+})
 
 export function PublicStatusScreen() {
     const theme = useAppTheme()
+    const [pulling, setPulling] = useState(false)
     const [feed, setFeed] = useState<Feed | null>(null)
     const feedRef = useRef<Feed | null>(null)
     const request = useRef<AbortController | null>(null)
@@ -59,7 +75,9 @@ export function PublicStatusScreen() {
     const border = theme.surfaceBorderSoft
     const muted = theme.textMuted
 
-    return <Screen title='Status' subtitle='Service monitoring' refreshing={false} onRefresh={() => void refresh(false)} contentStyle={{ gap: spacing.lg, paddingBottom: 36 }}>
+    return <StatusClock><Screen title='Status' right={!incidentsOpen && (
+        <Pressable accessibilityRole='button' accessibilityLabel='Filter services by category' accessibilityState={{ expanded: filterOpen }} hitSlop={5} onPress={() => setFilterOpen(true)} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: border, borderRadius: 19 }}><Filter size={17} color={muted} /></Pressable>
+    )} refreshing={pulling} onRefresh={() => { setPulling(true); void refresh(incidentsOpen).finally(() => setPulling(false)) }} contentStyle={{ gap: spacing.lg, paddingBottom: 36 }}>
         {incidentsOpen ? <>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <Text style={{ color: theme.text, fontSize: 20, fontWeight: '600' }}>Incident history</Text>
@@ -78,12 +96,9 @@ export function PublicStatusScreen() {
                 <PillButton small label='Incident history' onPress={() => setIncidentsOpen(true)} />
             </View>}
             <View style={{ gap: spacing.md }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
-                    <View style={{ flex: 1 }}>
-                        <Text style={{ color: theme.text, fontSize: 20, fontWeight: '600' }}>Status</Text>
-                        <Text style={{ color: muted, fontSize: 13, lineHeight: 19 }}>Uptime over the past 90 days · Last checked {feed?.last_verified_at ? dateLabel(feed.last_verified_at) : 'unavailable'}</Text>
-                    </View>
-                    <Pressable accessibilityRole='button' accessibilityLabel='Filter services by category' accessibilityState={{ expanded: filterOpen }} onPress={() => setFilterOpen(true)} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: border, borderRadius: 8 }}><Filter size={17} color={muted} /></Pressable>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 10 }}>
+                    <Text style={{ color: muted, fontSize: 13, lineHeight: 19 }}>Uptime over the past 90 days</Text>
+                    <CheckedAt value={feed?.last_verified_at} size={13} />
                 </View>
                 {error && feed && <Text style={{ color: muted, fontSize: 12 }}>Showing saved results</Text>}
                 {!feed && <Text style={{ color: muted, paddingVertical: 24, textAlign: 'center' }}>{error ? 'Status is temporarily unavailable.' : 'Loading status…'}</Text>}
@@ -103,7 +118,7 @@ export function PublicStatusScreen() {
                 </Pressable>
             </Pressable>
         </Modal>
-    </Screen>
+    </Screen></StatusClock>
 }
 
 function StatusRow({ check, feed, theme, last }: { check: Check; feed: Feed; theme: ReturnType<typeof useAppTheme>; last: boolean }) {
@@ -129,36 +144,12 @@ function StatusRow({ check, feed, theme, last }: { check: Check; feed: Feed; the
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, columnGap: 14 }}>
             <Text style={{ color: theme.textMuted, fontSize: 12 }}>90 days ago</Text><Text style={{ color: theme.textMuted, fontSize: 12 }}>{uptime} uptime</Text><Text style={{ color: theme.textMuted, fontSize: 12 }}>Today</Text>
-            <Text style={{ color: theme.textMuted, fontSize: 12 }}>Checked {dateLabel(check.checked_at)}</Text>
+            <CheckedAt value={check.checked_at} />
             {check.service !== 'docker' && status !== 'unknown' && check.latency_ms !== undefined && <Text style={{ color: theme.textMuted, fontSize: 12 }}>{Number(check.latency_ms) < 1 ? '<1ms' : `${Math.round(Number(check.latency_ms))}ms`}</Text>}
         </View>
     </View>
 }
 
-function normalizeFeed(raw: Partial<Feed>, previous?: Feed | null): Feed {
-    const checks = (raw.checks || []).map(check => {
-        const sourceService = check.sourceService || check.service
-        const checkName = check.service === 'docker' ? normalizeDocker(check.check_name) : check.check_name
-        const age = Date.now() - Date.parse(check.checked_at || '')
-        const vm = check.service === 'virtual-machines' && check.check_name === 'Virtual Machines'
-        const fresh = check.fresh !== false && Number.isFinite(age) && age >= -60_000 && age <= (vm ? 7 * 60 * 60_000 : 300_000)
-        return { ...check, sourceService, service: labels[check.service] || check.service, check_name: checkName, fresh }
-    })
-    const known = new Set(checks.map(check => `${check.sourceService}\n${check.check_name}`))
-    for (const [service, check_name] of required) if (!known.has(`${service}\n${check_name}`)) checks.unshift({ service: labels[service] || service, sourceService: service, check_name, status: 'unknown', fresh: false, checked_at: '', uptime_90d: 'unverified' })
-    const freshChecks = checks.filter(check => check.fresh)
-    const overall = !freshChecks.length ? 'unknown' : freshChecks.some(check => check.status === 'down') ? 'down' : freshChecks.some(check => check.status === 'degraded') ? 'degraded' : checks.some(check => !check.fresh) ? 'unknown' : 'up'
-    return { ...raw, checks, overall, history: (raw.history || previous?.history || []).map(row => row.service === 'docker' ? { ...row, check_name: normalizeDocker(row.check_name) } : row), incidents: (raw.incidents || previous?.incidents || []).map(row => row.service === 'docker' ? { ...row, title: normalizeDocker(row.title) } : row) } as Feed
-}
-function normalizeDocker(name: string) {
-    const clean = name.replace(/^Container ·\s*/i, '')
-    if (/^browsers?(?:\s+(?:(?:warm\s+)?\d+|turn))?$/i.test(clean)) return 'Browsers'
-    if (/mail/i.test(clean)) return 'Mail'
-    if (/^(?:ti web|ti scraper|scanner)$/i.test(clean)) return 'TI'
-    if (/^(?:auth|identity)\s+(?:primary|secondary)$/i.test(clean)) return 'Authentication'
-    if (/^support api$/i.test(clean)) return 'Support API'
-    return clean
-}
 function categoryFor(check: Check) {
     const name = check.check_name.replace(/^Container ·\s*/i, '')
     const key = ['core', 'Core platform'].includes(check.service) || check.sourceService === 'core' ? 'api'
@@ -180,22 +171,3 @@ function dateLabel(value?: string) {
     return new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Oslo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value))
 }
 function overallColor(status: string) { return status === 'up' ? '#7de0a2' : status === 'down' ? '#ffb8b0' : '#d29922' }
-function headline(feed: Feed) {
-    const affected = new Map<string, string>()
-    for (const check of feed.checks.filter(row => row.sourceService !== 'infrastructure' && row.fresh && ['down', 'degraded'].includes(row.status))) {
-        let name = check.check_name.replace(/^Container ·\s*/i, '')
-        if (check.sourceService === 'core' || name.toLowerCase() === 'api health') name = 'API'
-        else if (name === 'Public website') name = 'Website'
-        else if (name === 'Processing backlog') name = 'Threat intelligence processing'
-        affected.set(name, affected.get(name) === 'down' || check.status === 'down' ? 'down' : 'degraded')
-    }
-    const services = [...affected]
-    if (services.length === 1) return `${services[0][0]} ${services[0][1] === 'down' ? 'unavailable' : 'degraded'}`
-    if (services.length > 2) return feed.overall === 'down' ? 'Service interruption' : 'Some systems degraded'
-    if (services.length === 2) return services.map(([name, status]) => `${name} ${status === 'down' ? 'unavailable' : 'degraded'}`).join(' and ')
-    const unverified = [...new Set(feed.checks.filter(check => check.fresh === false || check.status === 'unknown').map(check => check.check_name.replace(/^Container ·\s*/i, '')))]
-    if (unverified.length === 1) return `${unverified[0]} unverified`
-    if (unverified.length === 2) return `${unverified.join(' and ')} unverified`
-    if (unverified.length > 2) return 'Some checks unverified'
-    return feed.overall === 'up' ? 'Everything operational' : feed.overall === 'down' ? 'Service interruption' : feed.overall === 'degraded' ? 'Some systems degraded' : 'Status checks out of date'
-}

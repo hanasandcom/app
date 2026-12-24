@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useMemo, useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActivityIndicator, Alert, AppState, Pressable, View } from 'react-native'
+import { Search, X } from 'lucide-react-native'
+import { ActivityIndicator, Alert, AppState, FlatList, Keyboard, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import * as WebBrowser from 'expo-web-browser'
 import type { AppSettings } from '../types'
-import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
-import { loadTiSources, setTiSourceStatus, tiSourcesAccountKey, tiSourcesWebsiteUrl, type TiSourcesPage, type TiSource } from '../lib/ti-sources'
+import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
+import { TiSourcesAccessError, mergeTiPages, nextTiPage, tiFeedCount, uniqueTiSources, loadTiSources, setTiSourceStatus, tiSourcesAccountKey, tiSourcesWebsiteUrl, type TiSourcesPage, type TiSource } from '../lib/ti-sources'
 import { useAppTheme } from '../theme/context'
 
-type Snapshot = { page: number; query: string; data: TiSourcesPage | null; loading: boolean; error: string }
+type Mode = 'refresh' | 'pull' | 'more'
 
 export function TiSourcesScreen({ settings }: { settings: AppSettings }) {
     return <TiSourcesWorkspace key={tiSourcesAccountKey(settings)} settings={settings} />
@@ -18,33 +19,65 @@ export function TiSourcesScreen({ settings }: { settings: AppSettings }) {
 function TiSourcesWorkspace({ settings }: { settings: AppSettings }) {
     const theme = useAppTheme(), focused = useIsFocused()
     const [foreground, setForeground] = useState(AppState.currentState === 'active')
-    const [page, setPage] = useState(1), [revision, setRevision] = useState(0)
+    const [searchOpen, setSearchOpen] = useState(false)
     const [query, setQuery] = useState(''), [activeQuery, setActiveQuery] = useState('')
     const [busyId, setBusyId] = useState(''), [error, setError] = useState('')
-    const [snapshot, setSnapshot] = useState<Snapshot>({ page: 1, query: '', data: null, loading: true, error: '' })
-    const epoch = useRef(0), read = useRef<AbortController | null>(null), busy = useRef(false)
-    const current = snapshot.page === page && snapshot.query === activeQuery ? snapshot : null
-    const data = current?.data || null, loading = !current || current.loading
+    const [moreFailed, setMoreFailed] = useState(false)
+    const [pending, setPending] = useState<Mode | null>(null)
+    const [pages, setPages] = useState<TiSourcesPage[]>([])
+    const loaded = useRef<TiSourcesPage[]>([])
+    const visible = useRef(1), busy = useRef(false), read = useRef<AbortController | null>(null)
+    const sources = useMemo(() => uniqueTiSources(pages), [pages])
+    const trackVisible = useCallback(({ viewableItems }: { viewableItems: { index: number | null }[] }) => {
+        if (viewableItems.length) visible.current = Math.floor((viewableItems[0].index ?? 0) / 25) + 1
+    }, [])
+
+    const load = useCallback(async (mode: Mode) => {
+        if (!focused || !foreground || busy.current || read.current) return
+        const previous = loaded.current
+        const next = nextTiPage(previous)
+        if (mode === 'more' && !next) return
+        // Refresh the first and visible pages without downloading the whole inventory.
+        const target = Math.min(visible.current, previous.length)
+        const numbers = mode === 'more' && next ? [next] : target > 1 ? [1, target] : [1]
+        const controller = new AbortController()
+        read.current = controller
+        setPending(mode)
+        try {
+            const updates = await Promise.all(numbers.map(page => loadTiSources(settings, page, activeQuery, controller.signal)))
+            if (controller.signal.aborted) return
+            loaded.current = mergeTiPages(previous, updates)
+            setPages(loaded.current)
+            if (mode === 'more') setMoreFailed(false)
+            setError('')
+        } catch (cause) {
+            if (controller.signal.aborted) return
+            if (mode === 'more') setMoreFailed(true)
+            if (cause instanceof TiSourcesAccessError) { loaded.current = []; setPages([]) }
+            setError(cause instanceof Error ? cause.message : 'The TI source inventory is unavailable.')
+        } finally {
+            if (read.current === controller) { read.current = null; setPending(null) }
+        }
+    }, [focused, foreground, activeQuery, settings])
 
     useEffect(() => {
-        const subscription = AppState.addEventListener('change', state => {
-            if (state !== 'active') { epoch.current++; read.current?.abort() }
-            setForeground(state === 'active')
-        })
-        return () => subscription.remove()
+        const listener = AppState.addEventListener('change', state => setForeground(state === 'active'))
+        return () => listener.remove()
     }, [])
     useEffect(() => {
-        if (!focused || !foreground) { epoch.current++; read.current?.abort(); return }
-        const controller = new AbortController(), generation = ++epoch.current
-        read.current = controller
-        setSnapshot(previous => ({ page, query: activeQuery, data: previous.page === page && previous.query === activeQuery ? previous.data : null, loading: true, error: '' }))
-        void loadTiSources(settings, page, activeQuery, controller.signal).then(value => {
-            if (!controller.signal.aborted && generation === epoch.current) setSnapshot({ page, query: activeQuery, data: value, loading: false, error: '' })
-        }).catch(cause => {
-            if (!controller.signal.aborted && generation === epoch.current) setSnapshot(previous => ({ page, query: activeQuery, data: previous.page === page && previous.query === activeQuery ? previous.data : null, loading: false, error: cause instanceof Error ? cause.message : 'The TI source inventory is unavailable.' }))
-        })
-        return () => { controller.abort(); epoch.current++ }
-    }, [focused, foreground, page, activeQuery, revision, settings])
+        if (!focused || !foreground) return
+        void load('refresh')
+        const timer = setInterval(() => void load('refresh'), 30_000)
+        return () => { clearInterval(timer); read.current?.abort(); read.current = null }
+    }, [focused, foreground, load])
+
+    function search(value: string) {
+        Keyboard.dismiss()
+        if (value === activeQuery) return
+        read.current?.abort(); read.current = null
+        visible.current = 1; loaded.current = []
+        setPages([]); setMoreFailed(false); setError(''); setActiveQuery(value)
+    }
 
     async function changeStatus(source: TiSource) {
         if (busy.current || source.status === 'unknown') return
@@ -58,10 +91,12 @@ function TiSourcesWorkspace({ settings }: { settings: AppSettings }) {
 
     async function applyStatus(source: TiSource, next: 'active' | 'paused') {
         if (busy.current) return
+        read.current?.abort(); read.current = null; setPending(null)
         busy.current = true; setBusyId(source.id); setError('')
         try {
             await setTiSourceStatus(settings, source.id, next)
-            setRevision(value => value + 1)
+            loaded.current = loaded.current.map(page => ({ ...page, sources: page.sources.map(item => item.id === source.id ? { ...item, status: next } : item) }))
+            setPages(loaded.current)
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : 'The source status could not be changed.')
         } finally { busy.current = false; setBusyId('') }
@@ -72,44 +107,48 @@ function TiSourcesWorkspace({ settings }: { settings: AppSettings }) {
         catch { setError('The TI website could not be opened. Try again shortly.') }
     }
 
-    const sources = data?.sources || []
-    const nextPage = data?.nextPage || (data && data.page * data.limit < data.total ? data.page + 1 : null)
-    return <Screen title='TI sources' subtitle='Global feed inventory · internal access required' right={<PillButton small label={loading ? 'Loading…' : 'Refresh'} disabled={loading} onPress={() => setRevision(value => value + 1)} />}>
-        {!!error && <InlineNotice message={error} />}
-        {!!current?.error && <InlineNotice message={current.error} />}
-        {data && <GlassCard style={{ gap: 12 }}>
-            <SectionTitle eyebrow='Source inventory' title={`${data.total.toLocaleString()} feeds`} body={`Page ${data.page} · ${sources.length} shown`} />
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <PillButton small label='Previous page' disabled={loading || !data.previousPage} onPress={() => { if (data.previousPage) setPage(data.previousPage) }} />
-                <PillButton small label='Next page' disabled={loading || !nextPage} onPress={() => { if (nextPage) setPage(nextPage) }} />
-            </View>
-        </GlassCard>}
-        <GlassCard style={{ gap: 10 }}>
-            <Text style={{ color: theme.text, fontSize: 15, fontWeight: '700' }}>Find a feed</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <VoiceTextInput accessibilityLabel='Search TI sources' value={query} onChangeText={setQuery} onSubmitEditing={() => { setPage(1); setActiveQuery(query.trim()) }} placeholder='Name, domain, or source type' placeholderTextColor={theme.textSoft} returnKeyType='search' style={{ flex: 1, minHeight: 44, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 12, color: theme.text, backgroundColor: theme.backgroundRaised }} />
-                <PillButton small label='Search' disabled={loading || query.trim().length > 100} onPress={() => { setPage(1); setActiveQuery(query.trim()) }} />
-            </View>
-            <PillButton small label='Open full feed controls' onPress={() => void openWebsite()} />
-        </GlassCard>
-        {!data && loading && <ActivityIndicator accessibilityLabel='Loading TI source inventory' color={theme.accent} />}
-        {!data && !loading && <GlassCard><Text style={{ color: theme.textMuted }}>The TI source inventory could not be loaded. Refresh to try again.</Text></GlassCard>}
-        {data && <GlassCard style={{ gap: 8 }}>
-            <SectionTitle eyebrow='Feeds' title={sources.length ? `${sources.length} on this page` : 'No matching feeds'} body={activeQuery ? `Results for “${activeQuery}”.` : 'Search, check status, and pause or activate collection.'} />
-            {!sources.length && <Text style={{ color: theme.textMuted, lineHeight: 20 }}>No sources match this page. Try a different search or move to another page.</Text>}
-            {sources.map(source => <SourceCard key={source.id} source={source} busy={busyId === source.id} onStatus={() => void changeStatus(source)} onOpen={() => void openWebsite(`/dashboard/ti/sources/${encodeURIComponent(source.id)}?scope=global`)} />)}
-        </GlassCard>}
-        {data && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <PillButton small label='Previous page' disabled={loading || !data.previousPage} onPress={() => { if (data.previousPage) setPage(data.previousPage) }} />
-            <PillButton small label='Next page' disabled={loading || !nextPage} onPress={() => { if (nextPage) setPage(nextPage) }} />
-        </View>}
+    return <Screen title='TI sources' scroll={false} contentStyle={{ paddingBottom: 0, paddingHorizontal: 0 }}
+        right={<Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search TI sources'}
+            accessibilityState={{ expanded: searchOpen }} hitSlop={5}
+            onPress={() => {
+                if (searchOpen) { setQuery(''); search('') }
+                setSearchOpen(!searchOpen)
+            }}
+            style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' }}>
+            {searchOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={theme.text} />}
+        </Pressable>}
+        belowHeader={searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <VoiceTextInput autoFocus accessibilityLabel='Search TI sources' value={query} maxLength={100} onChangeText={setQuery}
+                onSubmitEditing={() => search(query.trim())} placeholder='Name, domain, or source type' placeholderTextColor={theme.textSoft}
+                returnKeyType='search' autoCapitalize='none' autoCorrect={false}
+                style={{ flex: 1, minHeight: 44, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 12, color: theme.text, backgroundColor: theme.backgroundRaised }} />
+            <PillButton small label='Search' onPress={() => search(query.trim())} />
+        </View>}>
+        <FlatList key={activeQuery} data={sources} keyExtractor={item => item.id} onViewableItemsChanged={trackVisible}
+            style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 168, gap: 12 }}
+            keyboardShouldPersistTaps='handled' keyboardDismissMode='on-drag' showsVerticalScrollIndicator indicatorStyle={theme.isLight ? 'black' : 'white'}
+            refreshing={pending === 'pull'} onRefresh={() => void load('pull')}
+            onEndReachedThreshold={0.75} onEndReached={() => { if (!error && !moreFailed) void load('more') }}
+            ListHeaderComponent={<View style={{ gap: 8 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    {pages.length > 0 && <Text style={{ color: theme.textMuted, fontSize: 14 }}>{tiFeedCount(pages[0].total)}</Text>}
+                    <PillButton small label='Open full feed controls' onPress={() => void openWebsite()} />
+                </View>
+                <InlineNotice message={error} />
+            </View>}
+            ListEmptyComponent={pending === 'refresh' ? <ActivityIndicator accessibilityLabel='Loading TI sources' color={theme.accent} />
+                : pages.length && !error ? <Text style={{ color: theme.textMuted }}>No matching feeds.</Text> : null}
+            ListFooterComponent={pending === 'more' ? <ActivityIndicator accessibilityLabel='Loading more feeds' color={theme.accent} />
+                : moreFailed && nextTiPage(pages) ? <PillButton label='Retry loading more feeds' onPress={() => void load('more')} /> : null}
+            renderItem={({ item }) => <GlassCard><SourceCard source={item} busy={busyId === item.id} onStatus={() => void changeStatus(item)}
+                onOpen={() => void openWebsite(`/dashboard/ti/sources/${encodeURIComponent(item.id)}?scope=global`)} /></GlassCard>} />
     </Screen>
 }
 
 function SourceCard({ source, busy, onStatus, onOpen }: { source: TiSource; busy: boolean; onStatus: () => void; onOpen: () => void }) {
     const theme = useAppTheme()
     const statusColor = source.status === 'active' ? theme.success : source.status === 'unknown' ? theme.warning : theme.textMuted
-    return <View style={{ gap: 7, paddingVertical: 12, borderBottomWidth: 1, borderColor: theme.surfaceBorderSoft }}>
+    return <View style={{ gap: 7 }}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
             <View style={{ flex: 1 }}>
                 <Text style={{ color: theme.text, fontSize: 15, fontWeight: '700' }}>{source.name}</Text>

@@ -1,3 +1,4 @@
+import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { Alert, AppState, View } from 'react-native'
@@ -121,7 +122,8 @@ function PrivacyWorkspace({ settings, transport, exportFile = sharePrivacyExport
         clearPassword(); draft.current.confirmation = ''; setConfirmation('')
         setTab(next); setDetail(item); publish()
     }
-    return <Screen title='Privacy & retention' subtitle={snapshot?.organization.name || 'Organization data and protection'} right={<PillButton key={`refresh-${captured}`} label={ops.reading ? 'Loading…' : 'Refresh'} disabled={disabled || !ownOrganization} onPress={() => void refresh(captured, true)} />}>
+    const pullRefresh = useScreenRefresh(ops.reading, disabled || !ownOrganization, () => void refresh(captured, true), ops.locked || detail || confirmation || password || exported ? undefined : () => void refresh(captured, false, snapshot?.page.offset))
+    return <Screen title='Privacy & retention' subtitle={snapshot?.organization.name || 'Organization data and protection'} refreshKey={`refresh-${captured}`} {...pullRefresh}>
         {!ownOrganization && <InlineNotice tone='info' message='Select an organization to view its privacy and retention.' />}
         {!!error && <InlineNotice message={error} />}
         {!!notice && <InlineNotice tone='info' message={notice} />}

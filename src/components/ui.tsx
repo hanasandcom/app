@@ -61,7 +61,10 @@ export function Screen({
     contentStyle,
     scrollViewRef,
     onScroll,
+    onTouchEnd,
+    belowHeader,
     onViewportLayout,
+    refreshKey,
     refreshing = false,
     onRefresh,
     appearance = 'quiet',
@@ -80,7 +83,10 @@ export function Screen({
     contentStyle?: object
     scrollViewRef?: Ref<ScrollView>
     onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void
+    onTouchEnd?: () => void
+    belowHeader?: ReactNode
     onViewportLayout?: (event: LayoutChangeEvent) => void
+    refreshKey?: string
     refreshing?: boolean
     onRefresh?: () => void
     appearance?: 'ambient' | 'quiet'
@@ -103,6 +109,8 @@ export function Screen({
     const body = scroll
         ? <ScrollView
             ref={scrollViewRef}
+            showsVerticalScrollIndicator
+            indicatorStyle={theme.isLight ? 'black' : 'white'}
             onLayout={onViewportLayout}
             onScroll={event => {
                 if (userScrollActive.current) settingsDrawer?.onContentScroll?.(event.nativeEvent.contentOffset.y)
@@ -120,13 +128,13 @@ export function Screen({
             onMomentumScrollEnd={() => { userScrollActive.current = false }}
             scrollEventThrottle={100}
             keyboardShouldPersistTaps='handled'
-            refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.accent} colors={[theme.accent]} /> : undefined}
+            refreshControl={onRefresh ? <RefreshControl key={refreshKey} refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.accent} colors={[theme.accent]} /> : undefined}
             contentContainerStyle={[styles.content, contentStyle]}
         >{children}</ScrollView>
         : <View style={[styles.content, styles.staticContent, contentStyle]}>{children}</View>
 
     return (
-        <LinearGradient colors={transparent ? ['transparent', 'transparent', 'transparent', 'transparent'] : appearance === 'quiet' ? [theme.background, theme.background, theme.background, theme.background] : [theme.backgroundRaised, theme.backgroundAlt, theme.background, theme.background]} locations={[0, 0.28, 0.72, 1]} style={[styles.root, transparent && { backgroundColor: 'transparent' }]}>
+        <LinearGradient onTouchEnd={onTouchEnd} colors={transparent ? ['transparent', 'transparent', 'transparent', 'transparent'] : appearance === 'quiet' ? [theme.background, theme.background, theme.background, theme.background] : [theme.backgroundRaised, theme.backgroundAlt, theme.background, theme.background]} locations={[0, 0.28, 0.72, 1]} style={[styles.root, transparent && { backgroundColor: 'transparent' }]}>
             {appearance !== 'quiet' && <View pointerEvents='none' style={styles.atmosphere}>
                 <LinearGradient
                     colors={theme.isLight ? ['rgba(36,38,42,0.035)', 'rgba(36,38,42,0.01)', 'rgba(0,0,0,0)'] : ['rgba(255,255,255,0.055)', 'rgba(255,255,255,0.012)', 'rgba(0,0,0,0)']}
@@ -170,6 +178,7 @@ export function Screen({
                         {right}
                     </View>
                 </View>
+                {belowHeader}
                 {body}
                 {overlay}
             </View>

@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, AppState, View } from 'react-native'
+import { Alert, AppState, Keyboard, Pressable, type ScrollView, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { randomUUID } from 'expo-crypto'
-import { Menu } from 'lucide-react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { Filter, Menu, Search, X } from 'lucide-react-native'
 import { DropdownMenu, GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import type { AppSettings } from '../types'
 import { caseServices, type CaseServices } from '../features/cases/api'
 import { CaseController, caseCallbackAllowed, caseReadComplete, type CaseIntent } from '../features/cases/controller'
 import { CaseError, caseId, caseWorkspaceKey, filterCases, intentScope, own, type CaseChange, type CaseItem, type Repository } from '../features/cases/model'
-import { Actions, CaseInput, CaseText, Options } from '../features/cases/ui'
+import { Actions, CaseText, Options } from '../features/cases/ui'
 import { CaseDetail, type CasePanel } from '../features/cases/CaseDetail'
 import { Development, type CommitPage, type DevelopmentPage } from '../features/cases/Development'
 export type CasesScreenProps = { settings: AppSettings; initialCaseId?: string; onOpenIntelligence?: () => void; onOpenHealth?: (automationId: string) => void; services?: CaseServices }
@@ -37,6 +38,9 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
     const [owner, setOwner] = useState('all'), [resolution, setResolution] = useState('all')
     const drafts = useRef({ comment, ai, repoDraft, mergeSources: [] as string[] })
     const [listLimit, setListLimit] = useState(50)
+    const scroll = useRef<ScrollView>(null)
+    const [searchOpen, setSearchOpen] = useState(false)
+    const [refreshing, setRefreshing] = useState(false)
     const [filtersExpanded, setFiltersExpanded] = useState(false)
     const [mergeSources, setMergeSources] = useState<string[]>([]), [error, setError] = useState(''), [notice, setNotice] = useState(''), [, render] = useState(0)
     const mounted = useRef(true), focused = useRef(false), foreground = useRef(AppState.currentState === 'active')
@@ -45,11 +49,12 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
     const host = ops.generation
     const publish = () => { if (mounted.current) render(n => n + 1) }
     function hide() {
-        ops.hide(); setSecret(null); setRepoDraft(v => ({ ...v, url: '' })); setDetail(null); setItems(null); setRepositories(null); setDevelopment(null); setCommits(null); setCanConnect(false); publish()
+        setRefreshing(false); ops.hide(); setSecret(null); setRepoDraft(v => ({ ...v, url: '' })); setDetail(null); setItems(null); setRepositories(null); setDevelopment(null); setCommits(null); setCanConnect(false); publish()
     }
     async function refresh(generation: number, manual: boolean) {
         const read = ops.beginRead(generation, manual)
         if (!read) return
+        if (manual) setRefreshing(true)
         setError(''); setCanConnect(false); publish()
         let complete = false
         try {
@@ -78,12 +83,35 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
             }
             complete = caseReadComplete(unknown?.kind, { list: listResult.status === 'fulfilled', detail: itemResult.status === 'fulfilled', repositories: reposResult.status === 'fulfilled', development: changesResult.status === 'fulfilled', connection: connectionResult.status === 'fulfilled' })
         } catch (cause) { if (ops.current(read.ticket.generation)) { setError(message(cause)); setDetail(null); setDevelopment(null); setCanConnect(false) } }
-        finally { if (ops.finishRead(read.ticket, complete)) publish() }
+        finally {
+            if (ops.finishRead(read.ticket, complete)) {
+                if (manual) setRefreshing(false)
+                publish()
+            }
+        }
     }
     useFocusEffect(useCallback(() => {
         mounted.current = true; focused.current = true; ops.visible = foreground.current
         if (ops.visible) void refresh(ops.generation, false)
-        return () => { focused.current = false; hide() }
+        // Poll without remounting the controls or blocking navigation. A manual
+        // refresh, workspace change or edit invalidates the captured generation.
+        let pending: AbortController | undefined
+        const timer = setInterval(async () => {
+            const generation = ops.generation
+            if (pending || !ops.idle(generation) || ops.unknown || current.current.selected || drafts.current.mergeSources.length) return
+            if (ops.needsRead) {
+                await refresh(generation, false)
+                return
+            }
+            const controller = new AbortController()
+            pending = controller
+            try {
+                const rows = await services.list(controller.signal)
+                if (!controller.signal.aborted && ops.idle(generation) && !ops.locked && !drafts.current.mergeSources.length) setItems(rows)
+            } catch { /* Keep the last successful list until the next refresh. */ }
+            finally { pending = undefined }
+        }, 30_000)
+        return () => { clearInterval(timer); pending?.abort(); focused.current = false; hide() }
     }, [services]))
     useEffect(() => {
         mounted.current = true
@@ -162,15 +190,41 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
         Alert.alert('Finish reviewing this uncertain change?', 'Current records were loaded after your Refresh. This does not prove whether the previous change succeeded. Check the case history or repository connections before continuing. A lost repository secret cannot be recovered here.', [{ text: 'Keep locked', style: 'cancel' }, { text: 'I have reviewed current records', onPress: () => { if (ops.acknowledge(generation, token)) { setNotice('Review acknowledged; the earlier outcome remains unconfirmed.'); publish() } } }])
     }
     const shown = items ? filterCases(items, query, status, severity, review, owner, resolution) : []
+    const filtered = activeCaseFilters(status, severity, owner, resolution, review) > 0
+    function toggleSearch() {
+        if (searchOpen) {
+            Keyboard.dismiss()
+            setQuery('')
+            setFiltersExpanded(false)
+        }
+        setSearchOpen(!searchOpen)
+    }
     return <Screen
         title='Cases'
-        subtitle={settings.selectedOrganizationId && settings.selectedOrganizationId !== 'personal' ? 'Selected organization' : 'Personal workspace'}
-        right={<PillButton
-            key={`refresh:${host}`}
-            label={ops.reading ? 'Refreshing…' : 'Refresh'}
-            disabled={!ops.idle(host)}
-            onPress={() => { if (ops.idle(host)) void refresh(host, true) }}
-        />}
+        scrollViewRef={scroll}
+        refreshing={refreshing}
+        onRefresh={() => { if (ops.idle(host)) void refresh(host, true) }}
+        right={!selected && <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search cases'}
+            accessibilityState={{ expanded: searchOpen }} onPress={toggleSearch} hitSlop={5}
+            style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: theme.surfaceBorder }}>
+            {searchOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={filtered ? theme.accent : theme.text} />}
+        </Pressable>}
+        belowHeader={!selected && searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12, paddingLeft: 14, paddingRight: 4,
+            flexDirection: 'row', alignItems: 'center', backgroundColor: theme.backgroundRaised, borderWidth: 1, borderColor: theme.surfaceBorder, borderRadius: 16 }}>
+            <VoiceTextInput autoFocus placeholder='Search cases' accessibilityLabel='Search cases' placeholderTextColor={theme.textSoft}
+                value={query} maxLength={200} autoCorrect={false} returnKeyType='search' onSubmitEditing={Keyboard.dismiss}
+                onChangeText={value => { setQuery(value); scroll.current?.scrollTo({ y: 0, animated: false }) }}
+                style={{ flex: 1, minHeight: 46, color: theme.text }} />
+            <Pressable accessibilityRole='button' accessibilityLabel='Filters' accessibilityState={{ expanded: filtersExpanded, selected: filtered }}
+                style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                onPress={() => {
+                    Keyboard.dismiss()
+                    if (!filtersExpanded) scroll.current?.scrollTo({ y: 0, animated: false })
+                    setFiltersExpanded(!filtersExpanded)
+                }}>
+                <Filter size={19} color={filtersExpanded || filtered ? theme.accent : theme.textMuted} />
+            </Pressable>
+        </View>}
     >
 
         {!!error && <InlineNotice message={error} />}
@@ -181,7 +235,7 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
         {ops.unknown && <GlassCard>
             <View style={{ gap: 8 }}>
                 <CaseText heading>Previous change is unconfirmed</CaseText>
-                <CaseText>{ops.unknown.kind} · {ops.unknown.target}{ '\n' }Refresh manually, review current records, then acknowledge before another change. No change will be retried automatically.</CaseText>
+                <CaseText>{ops.unknown.kind} · {ops.unknown.target}{ '\n' }Pull down to refresh, review current records, then acknowledge before another change. No change will be retried automatically.</CaseText>
                 <PillButton
                     key={`ack:${host}`}
                     label='Acknowledge after reviewing'
@@ -250,68 +304,55 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
                     hideSecret={() => { if (ops.idle(host)) setSecret(null) }}
                 />}
             </> : <>
-                <GlassCard>
+                {searchOpen && filtersExpanded && <GlassCard>
                     <View style={{ gap: 10 }}>
-                        <CaseText heading>Monitoring case queue</CaseText>
-                        <CaseText>Health checks · {items === null ? ops.reading ? 'Loading…' : 'Not loaded' : `${shown.length} ${status === 'active' ? 'active' : 'matching'} · ${items.length} loaded`}</CaseText>
-
-                        <CaseInput label='Search monitoring cases' value={query} onChange={setQuery} ops={ops} host={host} limit={200} />
-
-                        <PillButton
-                            label={`${filtersExpanded ? 'Hide filters' : 'Filters'}${filtersExpanded || activeCaseFilters(status, severity, owner, resolution, review) === 0 ? '' : ` · ${activeCaseFilters(status, severity, owner, resolution, review)}`}`}
+                        <Options
+                            label='Status'
+                            values={['active', 'all', 'open', 'in_progress', 'resolved', 'closed']}
+                            value={status}
                             disabled={!ops.idle(host)}
-                            onPress={() => { if (ops.idle(host)) setFiltersExpanded(value => !value) }}
+                            choose={v => { if (ops.idle(host)) setStatus(v) }}
                         />
 
-                        {filtersExpanded && <>
-                            <Options
-                                label='Status'
-                                values={['active', 'all', 'open', 'in_progress', 'resolved', 'closed']}
-                                value={status}
-                                disabled={!ops.idle(host)}
-                                choose={v => { if (ops.idle(host)) setStatus(v) }}
-                            />
+                        <Options
+                            label='Severity'
+                            values={['all', 'low', 'medium', 'high', 'critical']}
+                            value={severity}
+                            disabled={!ops.idle(host)}
+                            choose={v => { if (ops.idle(host)) setSeverity(v) }}
+                        />
 
-                            <Options
-                                label='Severity'
-                                values={['all', 'low', 'medium', 'high', 'critical']}
-                                value={severity}
-                                disabled={!ops.idle(host)}
-                                choose={v => { if (ops.idle(host)) setSeverity(v) }}
-                            />
+                        <Options
+                            label='Assigned owner'
+                            values={['all', 'unassigned', ...new Set((items || []).map(c => c.assignedOwner).filter(Boolean))]}
+                            value={owner}
+                            disabled={!ops.idle(host)}
+                            choose={v => { if (ops.idle(host)) setOwner(v) }}
+                        />
 
-                            <Options
-                                label='Assigned owner'
-                                values={['all', 'unassigned', ...new Set((items || []).map(c => c.assignedOwner).filter(Boolean))]}
-                                value={owner}
-                                disabled={!ops.idle(host)}
-                                choose={v => { if (ops.idle(host)) setOwner(v) }}
-                            />
+                        <Options
+                            label='Resolution method'
+                            values={['all', 'human', 'ai', 'automation', 'unknown']}
+                            value={resolution}
+                            disabled={!ops.idle(host)}
+                            choose={v => { if (ops.idle(host)) { setResolution(v); if (v !== 'all') setStatus('all') } }}
+                        />
 
-                            <Options
-                                label='Resolution method'
-                                values={['all', 'human', 'ai', 'automation', 'unknown']}
-                                value={resolution}
-                                disabled={!ops.idle(host)}
-                                choose={v => { if (ops.idle(host)) { setResolution(v); if (v !== 'all') setStatus('all') } }}
-                            />
+                        <Options
+                            label='Human review'
+                            values={['all', 'pending', 'confirmed']}
+                            value={review}
+                            disabled={!ops.idle(host)}
+                            choose={v => { if (ops.idle(host)) { setReview(v); if (v !== 'all') setStatus('all') } }}
+                        />
 
-                            <Options
-                                label='Human review'
-                                values={['all', 'pending', 'confirmed']}
-                                value={review}
-                                disabled={!ops.idle(host)}
-                                choose={v => { if (ops.idle(host)) { setReview(v); if (v !== 'all') setStatus('all') } }}
-                            />
-
-                            <PillButton
-                                label='Reset filters'
-                                disabled={!ops.idle(host)}
-                                onPress={() => { if (ops.idle(host)) { setQuery(''); setStatus('active'); setSeverity('all'); setOwner('all'); setResolution('all'); setReview('all') } }}
-                            />
-                        </>}
+                        <PillButton
+                            label='Reset filters'
+                            disabled={!ops.idle(host)}
+                            onPress={() => { if (ops.idle(host)) { setQuery(''); setStatus('active'); setSeverity('all'); setOwner('all'); setResolution('all'); setReview('all') } }}
+                        />
                     </View>
-                </GlassCard>
+                </GlassCard>}
                 {shown.slice(0, listLimit).map(item => <GlassCard key={item.id}>
                     <View style={{ gap: 8 }}>
                         <CaseText heading>{item.title}</CaseText>

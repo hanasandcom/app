@@ -1,3 +1,4 @@
+import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useMemo, useState } from 'react'
 import { useIsFocused } from '@react-navigation/native'
 import { Alert, Platform, View } from 'react-native'
@@ -67,7 +68,6 @@ export function ProfileScreen({ settings, onLogout, onDeleted, initialSection }:
                 const value = await fetchAccountPasskeys(settings)
                 if (active) setPasskeys(value)
             } else if (section === 'Sessions') {
-                if (active) setSessions([])
                 const value = await fetchAccountSessions(settings)
                 if (active) setSessions(value)
             } else if (section === 'SSH keys') {
@@ -99,9 +99,10 @@ export function ProfileScreen({ settings, onLogout, onDeleted, initialSection }:
         ])
     }
 
+    const pullRefresh = useScreenRefresh(loading, busy, () => setRevision(n => n + 1), addingKey || editingPasskey || section === 'Profile' && identity && (name !== (identity.name || '') || username !== (identity.username || identity.id)) ? undefined : () => setRevision(n => n + 1))
     return (
         <Screen title='Profile' subtitle={identity ? `@${identity.username || identity.id}` : settings.userId}
-            right={<PillButton small label='Refresh' disabled={loading || busy} onPress={() => setRevision(value => value + 1)} />}>
+            {...pullRefresh}>
             <DropdownMenu label={section} title='Profile sections' disabled={busy} items={sections.map(item => ({ label: item, selected: section === item, onPress: () => { setSection(item); setNotice(''); setError('') } }))} />
             <InlineNotice message={error} />
             <InlineNotice message={notice} tone='success' />

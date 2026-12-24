@@ -265,6 +265,21 @@ export type SiteNavigationItem = {
     opensWebsite?: boolean
 }
 
+export function menuSections(groups: SiteNavigationItem[]) {
+    return groups.map(group => {
+        if (!group.items) return group
+        if (group.label === 'Workspace') return { ...group, items: group.items.filter(item => item.path !== '/') }
+        if (group.label !== 'Security & intelligence') return group
+        const items = group.items.map(section => {
+            if (!section.items) return section
+            if (section.label === 'Investigations') return { ...section, items: section.items.filter(item => item.path !== '/ti') }
+            if (section.label === 'Monitoring') return { ...section, items: section.items.filter(item => item.path !== '/system/virtual-machines' && item.path !== '/vms') }
+            return section
+        }).filter(section => !section.items || section.items.length > 0)
+        return { ...group, items }
+    }).filter(group => !group.items || group.items.length > 0)
+}
+
 export function toggleNavigationGroup(expanded: Record<string, boolean>, key: string, isOpen: boolean) {
     return { ...expanded, [key]: !isOpen }
 }

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import type { AppSettings } from '../types'
 const calls: Array<{ settings: AppSettings; url: URL; init: RequestInit }> = []
 let payload: unknown = {}, status = 200
-mock.module('./api', () => ({ apiFetch: async (settings: AppSettings, input: string, init: RequestInit) => { calls.push({ settings, url: new URL(input), init }); if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError'); return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } }) } }))
+mock.module('./api', () => ({ apiFetch: async (settings: AppSettings, input: string, init: RequestInit) => { calls.push({ settings, url: new URL(input), init }); if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError'); return new Response(JSON.stringify(Array.isArray(payload) ? payload[calls.length - 1] : payload), { status, headers: { 'content-type': 'application/json' } }) } }))
 const intel = await import('./intelligence')
 const settings = { siteBaseUrl: 'https://hanasand.com', apiBaseUrl: 'https://api.hanasand.com/api', authToken: 'synthetic-session', userId: 'synthetic-user', impersonationToken: '', selectedOrganizationId: 'personal' } as AppSettings
 const filter = { scope: 'global', tenantId: '', status: '', query: '' } as const
@@ -13,6 +13,24 @@ const evidence = { role: 'publisher', timestamp: '2026-10-22T10:00:00+02:00', re
 beforeEach(() => { calls.length = 0; payload = {}; status = 200 })
 
 describe('native intelligence routes and contracts', () => {
+    it('refreshes all loaded actor pages using the current search and updated nextPage', async () => {
+        payload = [
+            { data: [{ id: 'one' }, { id: 'two' }], pagination: { page: 1, nextPage: 3, total: 4 } },
+            { data: [{ id: 'two', canonicalName: 'Updated' }, { id: 'three' }], pagination: { page: 3, nextPage: 4, total: 4 } },
+        ]
+        const page = await intel.refreshActorPages(settings, 'Actor', 2, signal())
+        expect(page.items.map(item => item.id)).toEqual(['one', 'two', 'three'])
+        expect(page.items[1].name).toBe('Updated')
+        expect(page.nextPage).toBe(4)
+        expect(calls.map(call => call.url.searchParams.get('q'))).toEqual(['Actor', 'Actor'])
+    })
+
+    it('stops refreshing when the result set has shrunk', async () => {
+        payload = { data: [], pagination: { page: 1, nextPage: null, total: 0 } }
+        expect((await intel.refreshActorPages(settings, '', 3, signal())).loaded).toBe(1)
+        expect(calls.length).toBe(1)
+    })
+
     it('uses the public actors collection and numbered nextPage, never the opaque backend cursor', async () => {
         payload = { data: [{ id: 'actor-1', canonicalName: 'Synthetic actor', aliases: ['Alias'], confidence: 0.8, evidenceCount: 2, sourceIds: ['source-1'], captureIds: ['capture-1'], reviewState: 'reviewed', firstSeenAt: '2026-10-20T12:00:00Z', lastSeenAt: '2026-10-22T12:00:00Z', updatedAt: '2026-10-22T12:01:00Z', secret: 'do-not-render' }], pagination: { page: 2, limit: 50, total: 101, nextPage: 3, nextCursor: 'opaque-backend-cursor' } }
         const data = await intel.loadActorProfiles(settings, { query: '  Synthetic actor  ', page: 2 }, signal())
@@ -119,5 +137,21 @@ describe('native intelligence routes and contracts', () => {
         expect(intel.formatActorActivityTime('2026-10-25T01:24:13Z', 'en-GB', 'Europe/Oslo')).toContain('CET')
         expect(intel.formatActorActivityTime('2026-10-25T00:31:56Z', 'en-GB', 'Europe/Oslo')).toContain('CEST')
         expect(intel.formatActorActivityTime('', 'en-GB')).toBe('Not reported')
+    })
+})
+
+describe('Delivery Health refresh', () => {
+    it('follows fresh cursors without losing the search or duplicating records', async () => {
+        payload = [snapshot(), { ...snapshot(), items: [record(), { ...record(), id: 'record-2' }], page: { total: 2, nextCursor: null } }]
+        const fresh = await intel.refreshDeliveryPages(settings, { ...filter, query: 'Synthetic' }, 3, signal())
+        expect(fresh.loaded).toBe(2)
+        expect(fresh.snapshot.items.map(item => item.id)).toEqual(['record-1', 'record-2'])
+        expect(calls.map(call => call.url.searchParams.get('q'))).toEqual(['Synthetic', 'Synthetic'])
+        expect(calls.map(call => call.url.searchParams.get('cursor'))).toEqual([null, '50'])
+    })
+    it('returns an empty view only for a successful empty response', async () => {
+        payload = { ...snapshot(), items: [], page: { total: 0, nextCursor: null } }
+        expect((await intel.refreshDeliveryPages(settings, filter, 2, signal())).snapshot.items).toEqual([])
+        for (status of [401, 403]) await expect(intel.refreshDeliveryPages(settings, filter, 1, signal())).rejects.toBeInstanceOf(intel.IntelligenceAccessError)
     })
 })

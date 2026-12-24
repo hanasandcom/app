@@ -113,14 +113,14 @@ export function ScannerScreen() {
     }
 
     if (!permission) {
-        return <Screen title='Scanner' subtitle=''><GlassCard><Text style={{ color: theme.text }}>Checking camera access...</Text></GlassCard></Screen>
+        return <Screen title='Scan Documents' subtitle=''><GlassCard><Text style={{ color: theme.text }}>Checking camera access...</Text></GlassCard></Screen>
     }
 
     if (!permission.granted) {
         return (
-            <Screen title='Scanner' subtitle=''>
+            <Screen title='Scan Documents' subtitle=''>
                 <GlassCard>
-                    <SectionTitle eyebrow='Permission required' title='Camera access needed' />
+                    <SectionTitle title='Camera access needed' />
                     <View style={{ marginTop: spacing.md }}>
                         <PillButton label='Allow camera access' onPress={() => void requestPermission()} tone='accent' />
                     </View>
@@ -130,7 +130,7 @@ export function ScannerScreen() {
     }
 
     return (
-        <Screen title='Scanner' subtitle='' scroll={false}>
+        <Screen title='Scan Documents' subtitle='' scroll={false}>
             <View style={{ flex: 1, gap: spacing.md }}>
                 <GlassCard>
                     <SectionTitle eyebrow='Capture' title={showCamera ? 'Camera ready' : 'Batch scan'} />

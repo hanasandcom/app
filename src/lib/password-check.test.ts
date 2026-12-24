@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, mock } from 'bun:test'
 import { zlibSync } from 'fflate'
 import type { AppSettings } from '../types'
-import { checkPasswordHash, normalizePasswordHash } from './password-check'
+import { checkPasswordHash, localPasswordHash, normalizePasswordHash } from './password-check'
 import { parseCompactRange } from './pwned-prefix'
 const originalFetch = globalThis.fetch
 const settings = { siteBaseUrl: 'https://hanasand.com', authToken: 'must-not-send', userId: 'must-not-send' } as AppSettings
@@ -81,4 +81,33 @@ describe('native private password-prefix lookup', () => {
         globalThis.fetch = (async () => new Response(frame(), { headers: { 'content-type': 'application/vnd.hanasand.pwned-prefix' } })) as unknown as typeof fetch
         await expect(checkPasswordHash(settings, hash, controller.signal)).rejects.toThrow('cancelled')
     })
+})
+
+let lastBuffer: Uint8Array<ArrayBuffer>
+mock.module('expo-crypto', () => ({
+    CryptoDigestAlgorithm: { SHA1: 'SHA-1' },
+    digest: (algorithm: string, bytes: Uint8Array<ArrayBuffer>) => {
+        lastBuffer = bytes
+        return crypto.subtle.digest(algorithm, bytes)
+    },
+}))
+
+it('hashes the exact entered password locally, including spaces and Unicode, before sending only a prefix', async () => {
+    const calls: RequestInit[] = []
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+        calls.push(init)
+        return new Response(null, { status: 503 })
+    }) as unknown as typeof fetch
+    const password = '  Føø🔑  '
+    const digest = await localPasswordHash(password)
+    expect(lastBuffer.byteLength).toBeGreaterThan(0)
+    expect(lastBuffer.every(byte => byte === 0)).toBe(true)
+    expect(await localPasswordHash('abc')).toBe('A9993E364706816ABA3E25717850C26C9CD0D89D')
+    expect(digest).not.toEqual(await localPasswordHash(password.trim()))
+    expect(await localPasswordHash(hash)).not.toBe(hash)
+    expect(calls).toHaveLength(0)
+    await expect(checkPasswordHash(settings, digest, new AbortController().signal)).rejects.toThrow('Unable to check')
+    expect(calls[0].body).toBe(JSON.stringify({ prefix: digest.slice(0, 5) }))
+    expect(JSON.stringify(calls)).not.toContain(password)
+    expect(JSON.stringify(calls)).not.toContain(digest)
 })

@@ -161,6 +161,27 @@ export async function loadFindings(settings: AppSettings, cursor: string | null 
         throw new FindingsError('Findings is unavailable. Refresh to try again.')
     } finally { clearTimeout(timeout); signal?.removeEventListener('abort', abort) }
 }
+export type FindingsList = FindingsPage & { cursors: Set<string> }
+
+export async function readFindingsList(settings: AppSettings, signal: AbortSignal, previous?: FindingsList, depth = 1): Promise<FindingsList> {
+    if (previous && previous.scope !== findingsScope(settings)) throw new FindingsError('Findings workspace changed.', 403)
+    const cursors = new Set(previous?.cursors)
+    const rows = new Map(previous?.items.map(item => [item.id, item]))
+    let cursor = previous?.nextCursor ?? null
+    let page: FindingsPage
+    do {
+        if (cursor !== null) {
+            if (cursors.has(cursor)) throw new FindingsError('The next page repeated an earlier cursor. Pull down to refresh.')
+            cursors.add(cursor)
+        }
+        page = await loadFindings(settings, cursor, signal)
+        for (const item of page.items) rows.set(item.id, item)
+        cursor = page.nextCursor
+        if (cursor && cursors.has(cursor)) throw new FindingsError('The next page repeated an earlier cursor. Pull down to refresh.')
+    } while (cursor && cursors.size + 1 < depth)
+    return { ...page, items: [...rows.values()], cursors }
+}
+
 export function filterFindings(items: Finding[], query: string, reviewOnly: boolean) {
     const search = query.toLowerCase()
     return [...items].filter(row => (!reviewOnly || !['resolved', 'closed', 'false_positive', 'suppressed'].includes(row.reviewState) && row.deliveryState !== 'muted')

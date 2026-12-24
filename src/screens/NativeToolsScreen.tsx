@@ -37,12 +37,12 @@ import { TiSourcesScreen } from './TiSourcesScreen'
 import { SandboxScreen } from './SandboxScreen'
 import { SecurityScannerScreen } from './SecurityScannerScreen'
 
-export function NativeToolsScreen({ settings, tool, onManageSshKeys, onSelectOrganization, onConfigureDelivery, onOpenCase, onViewAiLogs, onOpenVms, onOpenHealthCheck, onOpenVmCheckout, onOpenIntelligenceCases, onOpenActor, onOpenMonitoredActors, onOpenApiJson, onOpenGuide, initialQuery, initialCaseId }: {
+export function NativeToolsScreen({ settings, tool, onManageSshKeys, onSelectOrganization, onConfigureDelivery, onOpenCase, onViewAiLogs, onOpenVms, onOpenHealthCheck, onOpenVmCheckout, onOpenIntelligenceCases, onOpenActor, onOpenApiJson, onOpenGuide, initialQuery, initialCaseId }: {
     settings: AppSettings; tool: RootTabParamList['Tools']['tool']; onManageSshKeys: () => void
     onSelectOrganization: (id: string) => void; onConfigureDelivery: () => void
     onOpenCase: (ref: WebsiteCaseRef) => void; onViewAiLogs: (containerName?: string) => void; onOpenVms: () => void
     onOpenHealthCheck: (id: string) => void; onOpenVmCheckout: (url: string) => Promise<void> | void; onOpenIntelligenceCases: () => void
-    onOpenActor: (name: string) => void; onOpenMonitoredActors: (organizationId: string) => void
+    onOpenActor: (name: string) => void
     onOpenApiJson: () => void; onOpenGuide: () => void; initialQuery?: string; initialCaseId?: string
 }) {
     switch (tool) {
@@ -56,7 +56,7 @@ export function NativeToolsScreen({ settings, tool, onManageSshKeys, onSelectOrg
         case 'thesis': return <ThesisScreen settings={settings} />
         case 'load-tests': return <LoadTestsScreen settings={settings} />
         case 'user-management': return <UserManagementScreen settings={settings} onSelectOrganization={onSelectOrganization} />
-        case 'findings': return <FindingsScreen settings={settings} onOpenCase={ref => onOpenCase({ ...ref, route: 'alert_queue' })} onOpenActor={onOpenActor} onOpenMonitoredActors={onOpenMonitoredActors} />
+        case 'findings': return <FindingsScreen settings={settings} onOpenCase={ref => onOpenCase({ ...ref, route: 'alert_queue' })} onOpenActor={onOpenActor} />
         case 'actors': return <IntelligenceScreen settings={settings} mode='profiles' title='Actors' />
         case 'latest-activity': return <IntelligenceScreen settings={settings} mode='activity' title='Latest Activity' />
         case 'rule-tuning': return <RuleTuningScreen settings={settings} />

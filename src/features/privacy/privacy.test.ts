@@ -184,7 +184,7 @@ test('lifecycle aborts actual controller and discards late response; old native 
     expect(targets.get(oldTarget)?.()).toBeUndefined()
     const source = readFileSync(new NodeURL('../../screens/OrganizationPrivacyScreen.tsx', import.meta.url), 'utf8')
     expect(source).toContain('key={`privacy-hosts-${captured}`}')
-    expect(source).toContain('key={`refresh-${captured}`}')
+    expect(source).toContain('refreshKey={`refresh-${captured}`}')
     expect(source).toContain('ops.beginRead(generation, manual)')
     expect(source).toContain('clearPassword(); setError')
     expect(source).toContain('useFocusEffect')

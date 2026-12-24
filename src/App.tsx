@@ -1,6 +1,6 @@
 import { useWidgets } from './lib/widget-store'
 import { widgetPage } from './lib/widgets'
-import { caseWebsitePath, monitoringCaseInWorkspace, monitoredActorsWebsitePath, websitePageUrl, type WebsiteCaseRef } from './lib/workspace-links'
+import { caseWebsitePath, monitoringCaseInWorkspace, websitePageUrl, type WebsiteCaseRef } from './lib/workspace-links'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef } from '@react-navigation/native'
 import { BottomTabBar, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
@@ -344,10 +344,6 @@ export default function App() {
         const target = new URL(url)
         if (target.origin !== 'https://checkout.stripe.com' || target.username || target.password || target.port) throw new Error('The checkout link is invalid.')
         await WebBrowser.openBrowserAsync(target.href)
-    }
-    function openMonitoredActors(id: string) {
-        try { openWebsite(monitoredActorsWebsitePath(id)) }
-        catch (error) { Alert.alert('Unable to open actors', String(error)) }
     }
     function openPage(item: SiteNavigationItem) {
         if (!navigation.isReady() || !sessionTransition.current(sessionIntentVersion, settings, currentSettings.current)) return
@@ -791,7 +787,6 @@ export default function App() {
                                             onOpenVmCheckout={openVmCheckout}
                                             onOpenIntelligenceCases={() => openWebsite('/cases')}
                                             onOpenActor={name => navigation.navigate('Tools', { tool: 'threat-search', query: name })}
-                                            onOpenMonitoredActors={openMonitoredActors}
                                             onOpenApiJson={() => navigation.navigate('Tools', { tool: 'openapi-json' })}
                                             onOpenGuide={() => openWebsite('/developers')} />}
                                     </Tab.Screen>

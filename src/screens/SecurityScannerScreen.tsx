@@ -19,6 +19,7 @@ export function SecurityScannerScreen({ settings }: { settings: AppSettings }) {
 function ScannerWorkspace({ settings }: { settings: AppSettings }) {
     const theme = useAppTheme(), focused = useIsFocused()
     const [foreground, setForeground] = useState(AppState.currentState === 'active')
+    const [pulling, setPulling] = useState(false)
     const [dashboard, setDashboard] = useState<ScannerDashboard | null>(null)
     const [hostname, setHostname] = useState(''), [authorized, setAuthorized] = useState<Record<string, boolean>>({})
     const [assessmentEngines, setAssessmentEngines] = useState<ScannerEngineId[]>(['nmap'])
@@ -185,11 +186,17 @@ function ScannerWorkspace({ settings }: { settings: AppSettings }) {
         ])
     }
 
-    return <Screen title='Security Scanner' subtitle={personal ? 'Select an organization workspace to continue' : 'Organization-scoped · runs on Hanasand servers'} right={<PillButton small label={loading ? 'Loading…' : 'Refresh'} disabled={loading || personal} onPress={() => setRevision(value => value + 1)} />}>
+    function pullToRefresh() {
+        if (pending.current || !focused || !foreground) return
+        setPulling(true)
+        void refresh(true).finally(() => { if (mounted.current) setPulling(false) })
+    }
+
+    return <Screen title='Security Scanner' refreshing={pulling} onRefresh={personal ? undefined : pullToRefresh}>
         {personal && <InlineNotice tone='info' message='Choose an organization workspace from the workspace selector to view and run security scans.' />}
-        {!!error && <InlineNotice title='Scanner service' message={error} />}
+        {!!error && <InlineNotice title='Scanner service' message={error === 'authentication_required' ? 'Sign in again to view scanner data.' : error} />}
         {!personal && loading && !dashboard && <ActivityIndicator accessibilityLabel='Loading scanner workspace' color={theme.accent} />}
-        {!personal && !loading && !dashboard && <GlassCard style={{ gap: 8 }}><SectionTitle eyebrow='Scanner workspace' title='No scanner data yet' body='Refresh to check the organization scanner API. No scan is started automatically.' /><PillButton label='Try again' onPress={() => setRevision(value => value + 1)} /></GlassCard>}
+        {!personal && !loading && !dashboard && !error && <GlassCard style={{ gap: 8 }}><SectionTitle title='No scanner data yet' body='Pull down to refresh. No scan is started automatically.' /></GlassCard>}
         {!!dashboard && <>
             <GlassCard style={{ gap: 12 }}>
                 <SectionTitle eyebrow='Organization assets' title={`${dashboard.assets.length} ${dashboard.assets.length === 1 ? 'asset' : 'assets'}`} body='Add an owned domain, publish its DNS proof, then queue scans against verified assets.' />

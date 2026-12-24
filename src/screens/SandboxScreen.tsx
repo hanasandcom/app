@@ -1,71 +1,189 @@
-import { useRef, useState } from 'react'
-import { ActivityIndicator, Linking, Pressable, View } from 'react-native'
+import { useCallback, useRef, useState } from 'react'
+import { ActivityIndicator, AppState, Image, Keyboard, Pressable, View } from 'react-native'
+import { useFocusEffect } from '@react-navigation/native'
+import { randomUUID } from 'expo-crypto'
+import { Globe, History, Play, Square } from 'lucide-react-native'
 import { Text } from '../components/LocalizedText'
-import { ArrowLeft, RotateCw } from 'lucide-react-native'
-import { WebView } from 'react-native-webview'
+import { VoiceTextInput } from '../components/VoiceTextInput'
+import { LiveBrowser, type BrowserView } from '../components/LiveBrowser'
 import type { AppSettings } from '../types'
-import { InlineNotice, PillButton, Screen } from '../components/ui'
+import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
 import { useAppTheme } from '../theme/context'
-import { isSandboxFirstPartyNavigation } from '../lib/sandbox-navigation'
+import { SandboxAccessError, sandboxBroker, sandboxCommands, sandboxFrame, sandboxOverview, sandboxTarget, triageTools } from '../lib/native-sandbox'
+
+type Overview = Awaited<ReturnType<typeof sandboxOverview>>
+type Capture = { name: string; title: string; image?: string }
+const NativeSocket = WebSocket as unknown as new (url: string, protocols: undefined, options: { headers: Record<string, string> }) => WebSocket
 
 export function SandboxScreen({ settings }: { settings: AppSettings }) {
-    const key = JSON.stringify([settings.siteBaseUrl, settings.userId, settings.authToken])
-    if (!settings.userId || !settings.authToken) return <Screen title='Sandbox' subtitle='Sign in to your Hanasand account'><InlineNotice tone='info' message='Sign in to open the remote browser in the app.' /></Screen>
-    return <SandboxViewport key={key} settings={settings} />
+    if (!settings.userId || !settings.authToken || settings.impersonationToken || settings.impersonatingUserId) {
+        return <Screen title='Sandbox'><InlineNotice tone='info' message='Sign in with your own account to use Sandbox.' /></Screen>
+    }
+    return <SandboxViewport key={JSON.stringify([settings.userId, settings.authToken])} settings={settings} />
 }
 
 function SandboxViewport({ settings }: { settings: AppSettings }) {
-    const theme = useAppTheme(), web = useRef<WebView>(null)
-    const [loading, setLoading] = useState(true), [progress, setProgress] = useState(0), [error, setError] = useState('')
-    const siteOrigin = 'https://hanasand.com'
-    const initialUrl = `${siteOrigin}/sandbox`
-    const cookieBootstrap = `(()=>{try{if(window.location.origin!==${JSON.stringify(siteOrigin)})return;document.cookie='id='+encodeURIComponent(${JSON.stringify(settings.userId)})+'; Path=/; Secure; SameSite=Lax';document.cookie='access_token='+encodeURIComponent(${JSON.stringify(settings.authToken)})+'; Path=/; Secure; SameSite=Lax'}catch(e){window.ReactNativeWebView.postMessage(JSON.stringify({type:'auth_error'}))}})();true;`
+    const theme = useAppTheme()
+    const [data, setData] = useState<Overview | null>(null)
+    const [pulling, setPulling] = useState(false), [error, setError] = useState('')
+    const [target, setTarget] = useState(''), [triage, setTriage] = useState(false)
+    const [running, setRunning] = useState(false), [problem, setProblem] = useState('')
+    const [preview, setPreview] = useState<BrowserView | null>(null)
+    const [captures, setCaptures] = useState<Record<string, Capture>>({})
+    const socket = useRef<WebSocket | null>(null), read = useRef<AbortController | null>(null)
+    const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    const heartbeat = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
+    const stop = useCallback(() => {
+        const current = socket.current
+        socket.current = null
+        clearInterval(heartbeat.current); clearTimeout(timeout.current)
+        if (current?.readyState === WebSocket.OPEN) current.send(JSON.stringify({ type: 'end' }))
+        current?.close()
+        setRunning(false); setPreview(null)
+    }, [])
+    const refresh = useCallback(async (manual = false) => {
+        if (read.current && !manual) return
+        read.current?.abort()
+        const controller = new AbortController()
+        read.current = controller
+        setPulling(manual)
+        const timer = setTimeout(() => controller.abort(), 15000)
+        try {
+            const overview = await sandboxOverview(settings, controller.signal)
+            if (read.current === controller) { setData(overview); setError('') }
+        } catch (cause) {
+            if (read.current !== controller) return
+            if (cause instanceof SandboxAccessError) { stop(); setData(null); setCaptures({}) }
+            setError(cause instanceof SandboxAccessError ? cause.message : 'Could not refresh Sandbox. Pull down to retry.')
+        } finally {
+            clearTimeout(timer)
+            if (read.current === controller) { read.current = null; setPulling(false) }
+        }
+    }, [settings, stop])
 
-    function shouldLoad(request: { url: string; isTopFrame: boolean }) {
-        if (request.url === 'about:blank') return true
-        let target: URL
-        try { target = new URL(request.url) } catch { return false }
-        if (target.protocol !== 'https:') return false
-        if (!request.isTopFrame) return true
-        if (isSandboxFirstPartyNavigation(target.href)) return true
-        void Linking.openURL(target.href).catch(() => setError('This link could not be opened.'))
-        return false
+    useFocusEffect(useCallback(() => {
+        const update = () => { if (AppState.currentState === 'active') void refresh() }
+        update()
+        const listener = AppState.addEventListener('change', update)
+        const timer = setInterval(update, 30_000)
+        return () => { clearInterval(timer); listener.remove(); read.current?.abort(); read.current = null }
+    }, [refresh]))
+    useFocusEffect(useCallback(() => () => { stop(); setCaptures({}) }, [stop]))
+
+    function start() {
+        if (socket.current) return
+        Keyboard.dismiss()
+        const address = sandboxTarget(target)
+        if (!address) { setProblem('Enter a valid domain or HTTP(S) URL.'); return }
+        const id = 'regular-' + randomUUID()
+        const channel = new NativeSocket(sandboxBroker + id, undefined, {
+            headers: { Authorization: 'Bearer ' + settings.authToken, id: settings.userId, origin: 'https://hanasand.com' },
+        })
+        socket.current = channel
+        setRunning(true); setProblem(''); setCaptures({})
+        function finish(reason = '') {
+            if (socket.current !== channel) return
+            stop(); setProblem(reason); void refresh()
+        }
+        timeout.current = setTimeout(() => finish('The browser took too long to start.'), 60_000)
+        channel.onopen = () => {
+            if (socket.current !== channel) return
+            channel.send(JSON.stringify({ type: 'start', sessionId: id, ...address, width: 1024, height: 720,
+                resumeToken: randomUUID(), profileTools: triage ? triageTools : [] }))
+            heartbeat.current = setInterval(() => {
+                if (channel.readyState === WebSocket.OPEN) channel.send(JSON.stringify({ type: 'ping' }))
+            }, 10_000)
+        }
+        channel.onmessage = event => {
+            if (socket.current !== channel || typeof event.data !== 'string') return
+            let packet
+            try { packet = JSON.parse(event.data) } catch { return }
+            if (!packet || (packet.sessionId && packet.sessionId !== id)) return
+            if (packet.type === 'error' || packet.type === 'navigation_error') {
+                finish(String(packet.message || 'Unable to open this address.').slice(0, 240)); return
+            }
+            if (packet.type === 'ended') {
+                finish(['quota_exhausted', 'concurrency_limit', 'launch_failed'].includes(packet.reason)
+                    ? String(packet.reason).replaceAll('_', ' ') : '')
+                return
+            }
+            if (packet.type === 'tool_capture') {
+                const tool = triageTools.find(item => item.id === packet.id)
+                if (!tool) return
+                const image = typeof packet.image === 'string' && packet.image.startsWith('/9j/') && packet.image.length < 4_000_000 ? packet.image : undefined
+                const capture = { name: tool.name, title: String(packet.error || packet.title || '').slice(0, 180), image }
+                setCaptures(previous => ({ ...previous, [tool.id]: capture }))
+                return
+            }
+            const frame = sandboxFrame(id, packet)
+            if (frame) { clearTimeout(timeout.current); setPreview(frame) }
+        }
+        channel.onerror = () => finish('Could not connect to the isolated browser.')
+        channel.onclose = () => finish('The browser connection closed.')
     }
 
-    return <Screen title='Sandbox' subtitle='Remote browser · Hanasand session' scroll={false} right={<PillButton small label='Reload' onPress={() => { setError(''); setLoading(true); web.current?.reload() }} />} contentStyle={{ flex: 1, paddingBottom: 0 }}>
-        <View style={{ flex: 1, minHeight: 320, overflow: 'hidden', borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.background }}>
-            {loading && <View pointerEvents='none' style={{ position: 'absolute', zIndex: 2, top: 0, left: 0, right: 0, height: 2, backgroundColor: theme.surface }}><View style={{ width: `${Math.max(5, Math.round(progress * 100))}%`, height: 2, backgroundColor: theme.accent }} /></View>}
-            {!!error && <View style={{ position: 'absolute', zIndex: 3, top: 8, left: 8, right: 8, padding: 10, borderRadius: 12, backgroundColor: theme.backgroundRaised }}><Text accessibilityRole='alert' style={{ color: theme.danger, fontSize: 13 }}>{error}</Text></View>}
-            <WebView
-                ref={web}
-                source={{ uri: initialUrl }}
-                originWhitelist={['https://*']}
-                injectedJavaScriptBeforeContentLoaded={cookieBootstrap}
-                onShouldStartLoadWithRequest={shouldLoad}
-                onLoadStart={() => { setLoading(true); setError('') }}
-                onLoadProgress={event => setProgress(event.nativeEvent.progress)}
-                onLoadEnd={() => setLoading(false)}
-                onError={event => { setLoading(false); setError(event.nativeEvent.description || 'Sandbox could not be loaded. Check your connection and try again.') }}
-                onHttpError={event => { if (event.nativeEvent.statusCode >= 400) setError(`Sandbox returned HTTP ${event.nativeEvent.statusCode}.`) }}
-                onMessage={event => { if (event.nativeEvent.data.includes('auth_error')) setError('Your app sign-in could not be connected to Sandbox. Sign in again and retry.') }}
-                incognito
-                cacheEnabled={false}
-                sharedCookiesEnabled={false}
-                javaScriptEnabled
-                domStorageEnabled
-                allowsInlineMediaPlayback
-                mediaPlaybackRequiresUserAction={false}
-                allowFileAccess={false}
-                setSupportMultipleWindows={false}
-                mixedContentMode='never'
-                style={{ flex: 1, backgroundColor: theme.background }}
-            />
-            {loading && <View pointerEvents='none' style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={theme.accent} /></View>}
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 8, borderTopWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }}>
-                <Pressable accessibilityRole='button' accessibilityLabel='Go back in Sandbox' onPress={() => web.current?.goBack()} style={{ padding: 8 }}><ArrowLeft color={theme.textMuted} size={18} /></Pressable>
-                <Text numberOfLines={1} style={{ color: theme.success, fontSize: 12, alignSelf: 'center' }}>🔒 https://hanasand.com</Text>
-                <Pressable accessibilityRole='button' accessibilityLabel='Reload Sandbox' onPress={() => web.current?.reload()} style={{ padding: 8 }}><RotateCw color={theme.textMuted} size={18} /></Pressable>
+    function send(event: object) {
+        const channel = socket.current
+        if (channel?.readyState === WebSocket.OPEN) {
+            for (const command of sandboxCommands(event)) channel.send(JSON.stringify(command))
+        }
+    }
+
+    const row = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10 }
+    const muted = { color: theme.textMuted, fontSize: 13, lineHeight: 19 }
+    return <Screen title='Sandbox' refreshing={pulling} onRefresh={() => void refresh(true)}>
+        <GlassCard style={{ gap: 14 }}>
+            {running ? <>
+                {preview ? <LiveBrowser row={preview} theme={theme} send={send} norwegian={settings.language === 'nb'} />
+                    : <View style={row}><ActivityIndicator color={theme.accent} /><Text style={muted}>Opening isolated browser…</Text></View>}
+                <Pressable accessibilityRole='button' onPress={() => { stop(); void refresh() }}
+                    style={{ ...row, minHeight: 44, justifyContent: 'center', backgroundColor: theme.surfaceStrong, borderRadius: 22 }}>
+                    <Square size={16} color={theme.danger} /><Text style={{ color: theme.danger, fontWeight: '600' }}>End session</Text>
+                </Pressable>
+            </> : <>
+                <View style={row}><Globe color={theme.text} size={20} /><Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Investigate</Text></View>
+                <VoiceTextInput accessibilityLabel='URL to investigate' placeholder='Domain or URL' placeholderTextColor={theme.textSoft}
+                    autoCorrect={false} autoCapitalize='none' keyboardType='url' returnKeyType='go' maxLength={2048}
+                    value={target} onChangeText={setTarget} onSubmitEditing={start}
+                    style={{ minHeight: 48, paddingHorizontal: 12, color: theme.text, borderRadius: 16, backgroundColor: theme.backgroundRaised, borderWidth: 1, borderColor: theme.surfaceBorder }} />
+                <View style={{ ...row, gap: 4, backgroundColor: theme.backgroundRaised, borderRadius: 24, padding: 4 }}>
+                    {['Browser only', 'SOC triage'].map((label, index) => <Pressable key={label} accessibilityRole='tab'
+                        accessibilityState={{ selected: triage === !!index }} onPress={() => setTriage(!!index)}
+                        style={{ flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 40, borderRadius: 20, backgroundColor: triage === !!index ? theme.surfaceStrong : 'transparent' }}>
+                        <Text style={{ color: triage === !!index ? theme.text : theme.textMuted, fontWeight: '600' }}>{label}</Text>
+                    </Pressable>)}
+                </View>
+                {triage && <Text style={muted}>Uses VirusTotal, urlquery and WebCrack. The URL may be shared with external services.</Text>}
+                <Pressable accessibilityRole='button' disabled={!target.trim()} onPress={start}
+                    style={{ ...row, justifyContent: 'center', minHeight: 46, borderRadius: 23, backgroundColor: theme.text, opacity: target.trim() ? 1 : 0.45 }}>
+                    <Play size={17} color={theme.background} /><Text style={{ color: theme.background, fontWeight: '700' }}>Start</Text>
+                </Pressable>
+            </>}
+            {!!problem && <InlineNotice message={problem} />}
+        </GlassCard>
+        {Object.values(captures).map(item => <GlassCard key={item.name} style={{ gap: 8 }}>
+            <SectionTitle title={item.name} body={item.title} />
+            {item.image && <Image resizeMode='contain' style={{ width: '100%', aspectRatio: 1.6 }} source={{ uri: 'data:image/jpeg;base64,' + item.image }} />}
+        </GlassCard>)}
+        {!!error && <InlineNotice message={error} />}
+        {data && <>
+            <View style={row}>
+                {[['Active', data.active], ['Runs · 24h', data.total], ['Onion · 24h', data.dark]].map(([label, value]) =>
+                    <GlassCard key={label} style={{ flex: 1, padding: 10, gap: 5 }}>
+                        <Text style={muted} adjustsFontSizeToFit numberOfLines={1}>{label}</Text>
+                        <Text style={{ color: theme.text, fontSize: 19, fontWeight: '700' }}>{value ?? '—'}</Text>
+                    </GlassCard>)}
             </View>
-        </View>
+            <View style={row}><History size={18} color={theme.textMuted} /><Text style={{ fontSize: 17, fontWeight: '700', color: theme.text }}>Recent runs</Text></View>
+            {!data.runs.length && <Text style={muted}>Your recent investigations will appear here.</Text>}
+            {data.runs.map(run => <GlassCard key={run.id} style={{ gap: 6 }}>
+                <Text numberOfLines={2} style={{ color: theme.text, fontWeight: '600' }}>{run.title || new URL(run.target).hostname}</Text>
+                <Text numberOfLines={2} style={muted}>{run.target}</Text>
+                <View style={{ ...row, justifyContent: 'space-between' }}>
+                    <Text style={{ ...muted, flex: 1 }}>{run.status} · {new Date(run.started).toLocaleDateString()}</Text>
+                    <PillButton small label='Use URL' disabled={running} onPress={() => setTarget(run.target)} />
+                </View>
+            </GlassCard>)}
+        </>}
     </Screen>
 }

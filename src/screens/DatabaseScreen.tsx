@@ -1,3 +1,4 @@
+import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
 import { AppState } from 'react-native'
 import { Text } from '../components/LocalizedText'
@@ -48,7 +49,8 @@ function DatabaseWorkspace({ settings }: { settings: AppSettings }) {
         const current = epoch.current; setLoading(true)
         try { const value = await loadDatabaseOverview(settings, controller.current?.signal, true); if (current === epoch.current && active.current) { setPage(value); setQueries(true) } } catch (cause) { if (current === epoch.current) setError(message(cause)) } finally { if (current === epoch.current) setLoading(false) }
     }
-    return <Screen title='Database' subtitle='Hanasand infrastructure · Core SQL target' right={<PillButton small label='Refresh' disabled={busy || loading} onPress={refresh} />}>
+    const pullRefresh = useScreenRefresh(loading, busy, refresh, queries || reviewRequired ? undefined : () => setRevision(n => n + 1))
+    return <Screen title='Database' subtitle='Hanasand infrastructure · Core SQL target' {...pullRefresh}>
         <InlineNotice message={error} />{reviewRequired && <InlineNotice message='A statement may have executed. Refresh and review the current database state before another SQL submission. Closing the screen does not cancel server work.' />}{loading && <Text style={meta}>Loading database information…</Text>}
         {page && <><GlassCard style={{ gap: 10 }}><SectionTitle title={page.status === 'healthy' ? 'Database overview' : 'Database unavailable'} eyebrow={page.generatedAt} body={page.health?.message} /><Text style={meta}>{health}</Text><Text style={meta}>Database storage: {databaseBytes(page.totalSizeBytes)} · Active queries: {page.querySummary?.count ?? page.activeQueries ?? 'Unavailable'}</Text>{page.storage && <><Text style={meta}>Disk free: {databaseBytes(page.storage.disk.availableBytes)} / {databaseBytes(page.storage.disk.totalBytes)}</Text><Text style={meta}>Growth/day: {databaseBytes(page.storage.disk.dailyGrowthBytes)} · Full in: {page.storage.disk.daysUntilFull == null ? 'Not reported' : `${page.storage.disk.daysUntilFull.toFixed(1)} days`}</Text><Text style={meta}>Sample: {page.storage.sampledAt}{page.storage.stale ? ' · Stale' : ''}</Text></>}</GlassCard>
             <DatabaseBrowser settings={settings} instances={page.storage?.instances || []} stale={!page.storage || Boolean(page.storage.stale)} signal={signal} />

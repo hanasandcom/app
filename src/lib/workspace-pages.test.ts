@@ -7,12 +7,13 @@ const publicRequests: Array<{ url: string; init?: RequestInit }> = []
 const requests: Array<{ settings: AppSettings; url: string; init: RequestInit }> = []
 let response = () => Response.json({ checks: [] })
 mock.module('./api', () => ({ apiFetch: async (settings: AppSettings, url: string, init: RequestInit) => { requests.push({ settings, url, init }); return response() } }))
-mock.module('react-native', () => ({ BackHandler: {}, Pressable: () => null, Text: () => null, TextInput: () => null, View: () => null }))
+mock.module('@react-navigation/native', () => ({ useIsFocused: () => true }))
+mock.module('react-native', () => ({ Animated: {}, AppState: {}, BackHandler: {}, Pressable: () => null, Text: () => null, TextInput: () => null, View: () => null }))
 mock.module('../components/VoiceTextInput', () => ({ VoiceTextInput: () => null }))
 mock.module('../screens/PublicStatusScreen', () => ({ PublicStatusScreen: () => null }))
 mock.module('../components/ui', () => ({ GlassCard: () => null, InlineNotice: () => null, PillButton: () => null, Screen: () => null, SectionTitle: () => null }))
 mock.module('../theme/context', () => ({ useAppTheme: () => ({}) }))
-const { workspaceRequestUrl, fetchWorkspaceSection, workspaceRows, workspaceChecksNeedingAttention, workspaceSectionNotice, workspaceFieldValue, workspaceDetailRow } = await import('../screens/WorkspacePageScreen')
+const { repositoryResultCount, workspaceRequestUrl, fetchWorkspaceSection, workspaceRows, workspaceChecksNeedingAttention, workspaceSectionNotice, workspaceFieldValue, workspaceDetailRow } = await import('../screens/WorkspacePageScreen')
 const settings = { apiBaseUrl: 'https://api.example.test/api', siteBaseUrl: 'https://site.example.test', userId: 'synthetic-user', authToken: 'synthetic-token', selectedOrganizationId: 'synthetic-org', impersonationToken: '' } as AppSettings
 beforeEach(() => { globalThis.fetch = originalFetch; publicRequests.length = 0; requests.length = 0; response = () => Response.json({ checks: [] }) })
 
@@ -200,4 +201,13 @@ describe('maintained workspace API contracts', () => {
         expect(() => workspaceRows({ items: {} }, definition)).toThrow('invalid list')
         expect(workspaceRows({ items: [{ id: 1 }, null, 2] }, definition)).toEqual([{ id: 1 }])
     })
+})
+
+it('uses the same repository tabs and concise counts for both entry paths', () => {
+    for (const path of ['/repositories', '/shares']) {
+        const page = workspacePageDefinition(path)
+        expect(page?.path).toBe('/repositories')
+        expect(page?.sections.map(section => section.label)).toEqual(['Repositories', 'Files'])
+    }
+    expect([0, 1, 20].map(repositoryResultCount)).toEqual(['0 results', '1 result', '20 results'])
 })

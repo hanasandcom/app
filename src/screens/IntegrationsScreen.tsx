@@ -1,3 +1,4 @@
+import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { Alert, AppState, Platform, View, type ScrollView, type TextInputProps } from 'react-native'
@@ -77,8 +78,9 @@ function WorkspaceIntegrations({ settings }: { settings: AppSettings }) {
     }
     const visible = filterIntegrations(page?.items || [], query, kind, status)
     const personal = !settings.selectedOrganizationId || settings.selectedOrganizationId === 'personal' || settings.selectedOrganizationId === settings.userId
+    const pullRefresh = useScreenRefresh(loading, busy, () => setRevision(n => n + 1), draft || mustRefresh ? undefined : () => setRevision(n => n + 1))
     return <Screen title='Integrations' subtitle={personal ? 'Personal destinations' : 'Organization destinations'} scrollViewRef={scroll}
-        right={<PillButton small label='Refresh' disabled={busy || loading} onPress={() => { setRevision(value => value + 1); top() }} />}>
+        {...pullRefresh}>
         <InlineNotice message={error} /><InlineNotice message={warning} /><InlineNotice message={notice} tone='success' />
         {mustRefresh && <InlineNotice message='Refresh and review the current destinations before trying again. The previous change may have been saved.' />}
         {loading && <Text accessibilityRole='progressbar' style={meta}>Loading destinations…</Text>}

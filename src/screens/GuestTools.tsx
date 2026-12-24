@@ -2,12 +2,14 @@ import { VisualizationCard } from '../components/VisualizationCard'
 import type { Visualization } from '../lib/visualization'
 import { publicAnswer } from '../lib/ai-transcript'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, View } from 'react-native'
+import { Image, Keyboard, Platform, Pressable, ScrollView, Share, View } from 'react-native'
 import { ArrowUp, ImagePlus, Sparkles, Square, X } from 'lucide-react-native'
 import { randomUUID } from 'expo-crypto'
 import * as Picker from 'expo-image-picker'
 import * as Manipulator from 'expo-image-manipulator'
-import { Text, TextInput } from '../components/LocalizedText'
+import { useChatViewport } from '../components/useChatViewport'
+import { ChatDraftInput } from '../components/ChatDraftInput'
+import { Text } from '../components/LocalizedText'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { MarkdownView } from '../components/MarkdownView'
 import { useAppTheme } from '../theme/context'
@@ -69,6 +71,7 @@ export function GuestImages({ settings, profile }: Props) {
 
 type Turn = PromptContextMessage & { thumbnails?: string[]; charts?: Visualization[] }
 export function GuestChat({ settings, profile }: Props) {
+    const { viewport, keyboardHeight, maxDraftHeight } = useChatViewport()
     const theme = useAppTheme()
     const [id] = useState(() => randomUUID())
     const [messages, setMessages] = useState<Turn[]>([])
@@ -117,8 +120,8 @@ export function GuestChat({ settings, profile }: Props) {
             if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Unable to send.')
         } finally { request.current = null; setPending(null) }
     }
-    return <Screen title='Hanasand AI' right={profile} scroll={false} contentStyle={{ paddingBottom: 104 }}>
-        <KeyboardAvoidingView style={{ flex: 1, gap: 10 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    return <Screen onTouchEnd={Keyboard.dismiss} title='Hanasand AI' right={profile} scroll={false} contentStyle={{ paddingBottom: 104 }}>
+        <View {...viewport} style={{ flex: 1, gap: 10, paddingBottom: keyboardHeight }}>
             <ScrollView ref={scroll} onContentSizeChange={() => scroll.current?.scrollToEnd()} contentContainerStyle={{ flexGrow: 1, gap: 16 }}>
                 {!messages.length && <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
                     <Sparkles color={theme.accent} size={32} />
@@ -140,13 +143,15 @@ export function GuestChat({ settings, profile }: Props) {
                 <Image source={{ uri: image.uri }} style={{ width: 66, height: 66, borderRadius: 12, marginRight: 6 }} />
                 <X size={18} color='white' style={{ position: 'absolute', right: 8, top: 2, backgroundColor: '#0009', borderRadius: 9 }} />
             </Pressable>)}</ScrollView>}
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, borderRadius: 20, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
+            <View onTouchEnd={event => event.stopPropagation()} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 12, paddingHorizontal: 14, borderRadius: 20, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
                 <Pressable hitSlop={8} accessibilityLabel='Choose photos' disabled={picking || images.length >= 10 || pending !== null} onPress={() => void attach()}><ImagePlus size={21} color={theme.textMuted} /></Pressable>
-                <TextInput multiline editable={pending === null} value={text} onChangeText={setText} placeholder='Ask Hanasand GPT…' placeholderTextColor={theme.textSoft} style={{ flex: 1, color: theme.text, minHeight: 48, maxHeight: 160, paddingVertical: 14 }} />
+                <ChatDraftInput attachmentCount={images.length} voiceInput={false} color={theme.text} maxHeight={maxDraftHeight} editable={pending === null}
+                    value={text} onChangeText={setText} placeholder='Ask Hanasand GPT…' placeholderTextColor={theme.textSoft}
+                    onSubmitEditing={() => void submit()} />
                 <Pressable hitSlop={8} accessibilityLabel={pending === null ? 'Send' : 'Stop'} onPress={() => pending === null ? void submit() : request.current?.abort()}>
                     {pending === null ? <ArrowUp color={theme.text} size={22} /> : <Square color={theme.text} size={18} />}
                 </Pressable>
             </View>
-        </KeyboardAvoidingView>
+        </View>
     </Screen>
 }

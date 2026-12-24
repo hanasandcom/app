@@ -1,3 +1,4 @@
+import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { Alert, AppState, Switch, View } from 'react-native'
@@ -18,6 +19,7 @@ export function TrafficBlocklistScreen({ settings }: { settings: AppSettings }) 
 function TrafficBlocklistWorkspace({ settings }: { settings: AppSettings }) {
     const theme = useAppTheme(), focused = useIsFocused()
     const [foreground, setForeground] = useState(AppState.currentState === 'active')
+    const [revision, setRevision] = useState(0)
     const [entries, setEntries] = useState<BlocklistEntry[] | null>(null)
     const [loading, setLoading] = useState(false)
     const [query, setQuery] = useState(''), [filterType, setFilterType] = useState<'all' | BlocklistType>('all')
@@ -52,7 +54,7 @@ function TrafficBlocklistWorkspace({ settings }: { settings: AppSettings }) {
             if (!controller.signal.aborted && generation === epoch.current) setLoading(false)
         })
         return () => { controller.abort(); epoch.current++ }
-    }, [focused, foreground, settings])
+    }, [focused, foreground, settings, revision])
 
     function beginCreate() {
         setEditing(null); setDraft(emptyDraft()); setError(''); setNotice(''); setEditorOpen(true)
@@ -113,7 +115,8 @@ function TrafficBlocklistWorkspace({ settings }: { settings: AppSettings }) {
         } finally { setLoading(false) }
     }
 
-    return <Screen title='Traffic blocklist' subtitle='Global traffic controls · requires system admin' right={<PillButton small label={loading ? 'Loading…' : 'Refresh'} disabled={loading || saving} onPress={() => { void manualRefresh() }} />}>
+    const pullRefresh = useScreenRefresh(loading, saving, () => void manualRefresh(), editorOpen || needsRefresh ? undefined : () => setRevision(n => n + 1))
+    return <Screen title='Traffic blocklist' subtitle='Global traffic controls · requires system admin' {...pullRefresh}>
         {!!error && !editorOpen && <InlineNotice title={needsRefresh ? 'Review required' : undefined} message={error} />}
         {!!notice && <InlineNotice message={notice} tone='success' />}
         {needsRefresh && <Text style={meta}>Refresh the list to check the result before making another change.</Text>}

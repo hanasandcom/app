@@ -2,12 +2,26 @@ import type { AppSettings } from '../types'
 import { parseCompactRange } from './pwned-prefix'
 import { getHeader } from './headers'
 
+export function localPasswordHash(password: string) {
+    return digestPasswordBytes(new TextEncoder().encode(password))
+}
+
+async function digestPasswordBytes(bytes: Uint8Array<ArrayBuffer>) {
+    try {
+        const { CryptoDigestAlgorithm, digest } = await import('expo-crypto')
+        const result = await digest(CryptoDigestAlgorithm.SHA1, bytes)
+        return normalizePasswordHash(Array.from(new Uint8Array(result), byte => byte.toString(16).padStart(2, '0')).join(''))
+    } finally {
+        bytes.fill(0)
+    }
+}
+
 export function normalizePasswordHash(value: string) {
     const hash = value.replace(/\s+/g, '').toUpperCase()
     if (!/^[A-F0-9]{40}$/.test(hash)) throw new Error('Enter a complete 40-character SHA-1 hash.')
     return hash
 }
-export async function checkPasswordHash(settings: AppSettings, value: string, signal: AbortSignal) {
+export async function checkPasswordHash(settings: Pick<AppSettings, 'siteBaseUrl'>, value: string, signal: AbortSignal) {
     const hash = normalizePasswordHash(value)
     const url = new URL('/api/pwned', settings.siteBaseUrl)
     if (url.protocol !== 'https:') throw new Error('Password checks require HTTPS.')

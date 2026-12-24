@@ -244,7 +244,16 @@ test('old native Refresh target cannot mint a manual reconciliation ticket after
     await targets.get(fresh)?.()
     expect(calls).toHaveLength(1); expect(locked).toBe(false)
     const source = await Bun.file(new URL('../screens/LoadTestsScreen.tsx', import.meta.url)).text()
-    expect(source).toContain('key={`refresh:${hostRevision}`}')
+    expect(source).toContain('refreshKey={`refresh:${hostRevision}`}')
     expect(source).toContain('if (readableInput()) void refresh(true)')
     expect(source).toContain('pending.current || manual && !readableInput()')
+})
+
+test('cached load history rows omit query secrets, credentials and full output', () => {
+    const item = api.parseLoadTest(row({ url: 'https://user:secret@endpoint.invalid/check?token=secret#secret', logs: ['secret'], errors: ['secret'] }))
+    const cached = api.loadHistoryRow(item)
+    expect(cached.url).toBe('https://endpoint.invalid/check')
+    expect(cached.id).toBe(item.id)
+    expect(JSON.stringify(cached)).not.toContain('secret')
+    expect(cached).not.toHaveProperty('logs')
 })

@@ -55,3 +55,37 @@ describe('native TI collection run contract', () => {
         expect(response.runs[0].status).toBe('unknown')
     })
 })
+
+describe('continuous TI collection history', () => {
+    async function batch(page: number, start: number, total = 140) {
+        payload = { page, limit: 50, total, previousPage: page === 1 ? null : page - 1, nextPage: page * 50 < total ? page + 1 : null,
+            runs: Array.from({ length: Math.min(50, total - (page - 1) * 50) }, (_, i) => ({ ...run(), id: String(start + i) })) }
+        return runsApi.loadTiCollectionRuns(settings, page)
+    }
+    it('keeps the loaded tail when new runs arrive and stops at the final batch', async () => {
+        const first = runsApi.mergeTiRuns(null, await batch(1, 0))
+        const second = runsApi.mergeTiRuns(first, await batch(2, 50))
+        const fresh = runsApi.mergeTiRuns(second, await batch(1, -2, 142))
+        expect(fresh.runs).toHaveLength(102)
+        expect(fresh.nextPage).toBe(3)
+        const last = runsApi.mergeTiRuns(fresh, await batch(3, 98, 142))
+        expect(last.runs.map(item => item.id)).toEqual(Array.from({ length: 142 }, (_, i) => String(i - 2)))
+        expect(last.nextPage).toBeNull()
+        expect(runsApi.tiRunTotals(last.runs)).toEqual({ Active: 0, Completed: 142, Failed: 0, Captures: 426 })
+    })
+    it('restarts at the latest batch after a gap and handles an empty inventory', async () => {
+        const first = runsApi.mergeTiRuns(null, await batch(1, 0))
+        const fresh = runsApi.mergeTiRuns(first, await batch(1, -60, 200))
+        expect(fresh.runs).toHaveLength(50)
+        expect(fresh.nextPage).toBe(2)
+        const empty = runsApi.mergeTiRuns(fresh, await batch(1, 0, 0))
+        expect(empty.runs).toEqual([])
+        expect(empty.nextPage).toBeNull()
+    })
+    it('counts queued and running together and updates refreshed statuses', async () => {
+        const first = await batch(1, 0, 4)
+        const statuses = ['queued', 'running', 'failed', 'completed'] as const
+        const updated = runsApi.mergeTiRuns(first, { ...first, runs: first.runs.map((row, i) => ({ ...row, status: statuses[i] })) })
+        expect(runsApi.tiRunTotals(updated.runs)).toEqual({ Active: 2, Completed: 1, Failed: 1, Captures: 12 })
+    })
+})

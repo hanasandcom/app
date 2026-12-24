@@ -11,6 +11,7 @@ export type TiSource = {
 export type TiSourcesPage = { sources: TiSource[]; page: number; limit: number; total: number; previousPage: number | null; nextPage: number | null }
 
 function object(value: unknown): Record<string, unknown> { return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {} }
+export class TiSourcesAccessError extends Error {}
 function invalid(): never { throw new Error('TI source inventory returned an invalid response. Refresh to try again.') }
 function string(value: unknown, max = 500) { return typeof value === 'string' && value.length <= max ? value : invalid() }
 function count(value: unknown) { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : invalid() }
@@ -62,10 +63,10 @@ async function request(settings: AppSettings, url: URL, init: RequestInit = {}, 
         if (!response.ok) {
             if (response.status === 404) throw new Error('TI source inventory is temporarily unavailable. Try again later.')
             const detail = object(body.error)
-            throw new Error(response.status === 401 ? 'Sign in again to view TI sources.'
-                : response.status === 403 ? 'TI source inventory requires access to internal pages.'
-                    : response.status === 429 ? 'TI source requests are limited. Wait before refreshing.'
-                        : typeof detail.message === 'string' ? detail.message : `TI sources are temporarily unavailable (${response.status}).`)
+            if (response.status === 401 || response.status === 403) throw new TiSourcesAccessError(response.status === 401 ? 'Sign in again to view TI sources.'
+                : 'TI source inventory requires access to internal pages.')
+            throw new Error(response.status === 429 ? 'TI source requests are limited. Wait before refreshing.'
+                : typeof detail.message === 'string' ? detail.message : `TI sources are temporarily unavailable (${response.status}).`)
         }
         if (controller.signal.aborted) throw new Error('TI source request was canceled.')
         return body
@@ -100,4 +101,28 @@ export async function setTiSourceStatus(settings: AppSettings, sourceId: string,
 export function tiSourcesWebsiteUrl(settings: AppSettings, path = '/dashboard/ti/sources') {
     const url = new URL(path, tiOrigin(settings))
     return url.toString()
+}
+
+export function tiFeedCount(total: number) {
+    return `${total.toLocaleString('en-US').replaceAll(',', ' ')} ${total === 1 ? 'feed' : 'feeds'}`
+}
+
+export function nextTiPage(pages: TiSourcesPage[]) {
+    const last = pages.at(-1)
+    if (!last?.sources.length || last.page >= 1000 || last.page * last.limit >= pages[0].total) return null
+    return last.nextPage ?? last.page + 1
+}
+
+export function mergeTiPages(previous: TiSourcesPage[], updates: TiSourcesPage[]) {
+    const pages = previous.slice()
+    for (const page of updates) pages[page.page - 1] = page
+    const total = updates[0].total
+    return pages.slice(0, Math.max(1, Math.ceil(total / pages[0].limit)))
+        .map(page => page.total === total ? page : { ...page, total })
+}
+
+export function uniqueTiSources(pages: TiSourcesPage[]) {
+    const sources = new Map<string, TiSource>()
+    for (const page of pages) for (const source of page.sources) sources.set(source.id, source)
+    return Array.from(sources.values())
 }

@@ -149,7 +149,7 @@ test('transient system stream closure reconnects with a fresh device proof and s
 })
 test('actual screen binds native host generations and fresh authority before mutation without retry commands', () => {
     const source = readFileSync(fileURLToPath(import.meta.url).replace(/features\/system\/system.test.ts$/, 'screens/SystemScreen.tsx'), 'utf8')
-    expect(source).toContain('key={`refresh:${captured}`}'); expect(source).toContain('ops.beginWrite(generation, intent)')
+    expect(source).toContain('refreshKey={`refresh:${captured}`}'); expect(source).toContain('ops.beginWrite(generation, intent)')
     expect(source.indexOf('await services.access(write.controller.signal)')).toBeLessThan(source.indexOf('await services.restart(permission'))
     expect(source).toContain('ops.acknowledge(generation, intent.token)'); expect(source).toContain('useFocusEffect')
     const ops = new SystemController('native-target'); ops.visible = true

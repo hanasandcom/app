@@ -52,3 +52,28 @@ describe('native TI source contract', () => {
         await expect(api.setTiSourceStatus(settings, 'source-1', 'paused')).rejects.toThrow('not confirmed')
     })
 })
+
+describe('scrolling TI source inventory', () => {
+    it('formats a compact feed count', () => {
+        expect([0, 1, 1745].map(api.tiFeedCount)).toEqual(['0 feeds', '1 feed', '1 745 feeds'])
+    })
+    it('appends, deduplicates and refreshes without dropping later pages', async () => {
+        const second = await api.loadTiSources(settings, 2, '')
+        const first = { ...second, page: 1, nextPage: 2, previousPage: null }
+        expect(api.nextTiPage([])).toBeNull()
+        expect(api.nextTiPage([first])).toBe(2)
+        const pages = api.mergeTiPages([first], [second])
+        expect(api.uniqueTiSources(pages)).toHaveLength(1)
+        const fresh = { ...first, sources: [{ ...first.sources[0], id: 'new' }] }
+        const refreshed = api.mergeTiPages(pages, [fresh])
+        expect(api.uniqueTiSources(refreshed).map(item => item.id)).toEqual(['new', 'source-1'])
+        expect(api.nextTiPage(refreshed)).toBe(3)
+        const smaller = api.mergeTiPages(refreshed, [{ ...fresh, total: 1 }])
+        expect(smaller).toHaveLength(1)
+        expect(api.nextTiPage(smaller)).toBeNull()
+        expect(api.nextTiPage([{ ...first, sources: [] }])).toBeNull()
+    })
+    it('distinguishes a revoked session from transient refresh errors', async () => {
+        for (status of [401, 403]) await expect(api.loadTiSources(settings, 1, '')).rejects.toBeInstanceOf(api.TiSourcesAccessError)
+    })
+})

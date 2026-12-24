@@ -16,6 +16,8 @@ export type TiCollectionRun = {
 }
 export type TiCollectionRunsPage = { runs: TiCollectionRun[]; page: number; limit: number; total: number; previousPage: number | null; nextPage: number | null }
 
+export class TiRunsAccessError extends Error {}
+
 function object(value: unknown): Record<string, unknown> {
     return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
@@ -76,10 +78,10 @@ export async function loadTiCollectionRuns(settings: AppSettings, page: number, 
         if (!response.ok) {
             if (response.status === 404) throw new Error('Collection history is temporarily unavailable. Try again later.')
             const detail = object(body.error)
-            throw new Error(response.status === 401 ? 'Sign in again to view collection history.'
-                : response.status === 403 ? 'Collection history requires access to internal pages.'
-                    : response.status === 429 ? 'Collection history requests are limited. Wait before refreshing.'
-                        : typeof detail.message === 'string' ? detail.message : typeof body.message === 'string' ? body.message : `Collection history is temporarily unavailable (${response.status}).`)
+            if (response.status === 401 || response.status === 403) throw new TiRunsAccessError(response.status === 401 ? 'Sign in again to view collection history.'
+                : 'Collection history requires access to internal pages.')
+            throw new Error(response.status === 429 ? 'Collection history requests are limited. Wait before refreshing.'
+                : typeof detail.message === 'string' ? detail.message : typeof body.message === 'string' ? body.message : `Collection history is temporarily unavailable (${response.status}).`)
         }
         if (!Array.isArray(body.runs) || body.runs.length > 50 || body.page !== page || body.limit !== 50) return fail()
         const total = count(body.total), previousPage = body.previousPage, nextPage = body.nextPage
@@ -91,4 +93,35 @@ export async function loadTiCollectionRuns(settings: AppSettings, page: number, 
     } finally {
         clearTimeout(timer); signal?.removeEventListener('abort', cancel)
     }
+}
+
+export function mergeTiRuns(previous: TiCollectionRunsPage | null, incoming: TiCollectionRunsPage): TiCollectionRunsPage {
+    const fresh = new Map(incoming.runs.map(run => [run.id, run]))
+    const old = previous?.runs ?? []
+    let runs: TiCollectionRun[]
+    if (incoming.page === 1) {
+        // New runs shift page boundaries. Keep the older tail only when the refreshed window overlaps.
+        const boundary = old.findIndex(run => fresh.has(run.id))
+        runs = [...fresh.values()]
+        if (boundary >= 0) runs.push(...old.slice(boundary).filter(run => !fresh.has(run.id)))
+    } else {
+        const merged = new Map(old.map(run => [run.id, run]))
+        for (const [id, run] of fresh) merged.set(id, run)
+        runs = [...merged.values()]
+    }
+    runs = runs.slice(0, incoming.total)
+    const next = Math.max(incoming.page + 1, Math.floor(runs.length / incoming.limit) + 1)
+    const more = incoming.runs.length > 0 && runs.length < incoming.total && next <= 10_000
+    return { ...incoming, runs, nextPage: more ? next : null }
+}
+
+export function tiRunTotals(runs: TiCollectionRun[]) {
+    const totals = { Active: 0, Completed: 0, Failed: 0, Captures: 0 }
+    for (const run of runs) {
+        if (run.status === 'queued' || run.status === 'running') totals.Active++
+        if (run.status === 'completed') totals.Completed++
+        if (run.status === 'failed') totals.Failed++
+        totals.Captures += run.captures
+    }
+    return totals
 }

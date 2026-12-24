@@ -1,3 +1,4 @@
+import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { AppState, View, type ScrollView } from 'react-native'
@@ -54,8 +55,9 @@ function TrafficWorkspace({ settings, mode }: { settings: AppSettings; mode: Mod
     function resetFilters() { setPage(1); setSelected(null); setQuery(''); setMethod(''); setStatus(''); setShowDetailedStats(false); top() }
     function refresh() { setSelected(null); setRevision(value => value + 1); top() }
     const metrics = current?.metrics, visible = filterTrafficPage(records?.result || [], query, method, status)
+    const pullRefresh = useScreenRefresh(loading, false, refresh)
     return <Screen title={view === 'overview' ? 'Traffic overview' : 'Recent traffic'} subtitle='Global traffic · not limited to the selected workspace' scrollViewRef={scroll}
-        right={<PillButton small label='Refresh' disabled={loading} onPress={refresh} />}>
+        {...pullRefresh}>
         {selected ? <>
             <PillButton label='Back to requests' onPress={() => { setSelected(null); top() }} />
             <GlassCard style={{ gap: 10 }}><SectionTitle eyebrow='Request' title={`${selected.method || 'Unknown method'} · ${selected.status || 'Unknown status'}`} body={`${selected.domain}${selected.path}`} />

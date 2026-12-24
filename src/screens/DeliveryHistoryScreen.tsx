@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { Alert, AppState, View } from 'react-native'
+import { Search, X } from 'lucide-react-native'
+import { Alert, AppState, Pressable, type ScrollView, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
@@ -8,7 +9,7 @@ import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../co
 import { DeliveryAttempt } from '../components/DeliveryAttempt'
 import { useAppTheme } from '../theme/context'
 import {
-    deliveryCaseRef, deliveryHistoryScope, deliveryHistorySelection, deliveryRetryTarget, DeliveryHistoryError, filterDeliveryAlerts,
+    attemptCountLabel, deliveryCaseRef, deliveryHistoryScope, deliveryHistorySelection, deliveryRetryTarget, DeliveryHistoryError, filterDeliveryAlerts,
     loadDeliveryHistory, orderDeliveryAttempts, performDeliveryAction, selectedDeliveryAttempts,
     type DeliveryAction, type DeliveryCaseRef, type DeliveryHistoryPage,
 } from '../lib/delivery-history'
@@ -24,6 +25,8 @@ function WorkspaceDelivery({ settings, onConfigure, onOpenCase }: Props) {
     const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false)
     const [error, setError] = useState(''), [notice, setNotice] = useState('')
     const [revision, setRevision] = useState(0), [selectedId, setSelectedId] = useState('')
+    const scroll = useRef<ScrollView>(null)
+    const [pulling, setPulling] = useState(false)
     const [pickerOpen, setPickerOpen] = useState(false)
     const [query, setQuery] = useState(''), [reviewOnly, setReviewOnly] = useState(false)
     const [pickerPage, setPickerPage] = useState(0), [historyPage, setHistoryPage] = useState(0)
@@ -41,15 +44,23 @@ function WorkspaceDelivery({ settings, onConfigure, onOpenCase }: Props) {
             if (state !== 'active') {
                 active.current = false; epoch.current++; request.current?.abort(); write.current?.abort()
                 if (saving.current) { review.current = true; setMustRefresh(true) }
-                setPage(null)
+                setPulling(false)
             }
             setForeground(state === 'active')
         })
         return () => { mounted.current = false; active.current = false; epoch.current++; request.current?.abort(); write.current?.abort(); listener.remove() }
     }, [])
+    // Keep the last successful page in this session and workspace only.
+    useEffect(() => {
+        if (!focused || !foreground || personal) return
+        const timer = setInterval(() => {
+            if (active.current && !saving.current && !request.current) setRevision(value => value + 1)
+        }, 30_000)
+        return () => clearInterval(timer)
+    }, [focused, foreground, personal])
     useEffect(() => {
         active.current = focused && foreground
-        if (!active.current || personal) return
+        if (!active.current || personal) { setPulling(false); return }
         const current = ++epoch.current, controller = new AbortController()
         request.current = controller
         setLoading(true); setError('')
@@ -59,15 +70,20 @@ function WorkspaceDelivery({ settings, onConfigure, onOpenCase }: Props) {
             setSelectedId(id => deliveryHistorySelection(value, id))
             if (allowReconcile.current) { review.current = false; setMustRefresh(false) }
         }).catch(cause => {
-            if (!controller.signal.aborted && current === epoch.current) { setError(message(cause)); setPage(null) }
-        }).finally(() => { if (!controller.signal.aborted && current === epoch.current) setLoading(false) })
+            if (controller.signal.aborted || current !== epoch.current) return
+            setError(message(cause))
+            if (cause instanceof DeliveryHistoryError && [401, 403, 404].includes(cause.status)) setPage(null)
+        }).finally(() => {
+            if (request.current === controller) request.current = null
+            if (!controller.signal.aborted && current === epoch.current) { setLoading(false); setPulling(false) }
+        })
         return () => {
             active.current = false; epoch.current++; controller.abort(); write.current?.abort()
             if (saving.current) { review.current = true; setMustRefresh(true) }
         }
         // Account, session, API and workspace changes remount this component.
     }, [focused, foreground, personal, revision, settings])
-    const disabled = loading || busy || mustRefresh || !active.current
+    const disabled = loading || busy || mustRefresh || !!error || !active.current
     const selected = page?.alerts.find(row => row.id === selectedId)
     const attempts = page ? selectedDeliveryAttempts(page, selectedId) : []
     const lastSuccess = attempts.find(row => row.status === 'delivered' && !row.dryRun)
@@ -77,6 +93,7 @@ function WorkspaceDelivery({ settings, onConfigure, onOpenCase }: Props) {
     const currentHistoryPage = Math.min(historyPage, Math.max(0, Math.ceil(attempts.length / 10) - 1))
     function refresh() {
         if (saving.current) return
+        setPulling(true)
         allowReconcile.current = true
         epoch.current++; request.current?.abort(); setRevision(value => value + 1)
     }
@@ -125,35 +142,42 @@ function WorkspaceDelivery({ settings, onConfigure, onOpenCase }: Props) {
         epoch.current++; setSelectedId(id); setHistoryPage(0); setPickerOpen(false); setNotice('')
     }
     const caseRef = page ? deliveryCaseRef(page, selectedId) : undefined
-    return <Screen title='Delivery history' subtitle='Organization customer delivery'
-        right={<PillButton small label='Refresh' disabled={loading || busy || personal} onPress={refresh} />}>
+    return <Screen title='Delivery history' scrollViewRef={scroll} refreshing={pulling} onRefresh={personal ? undefined : refresh}
+        right={!personal && <Pressable accessibilityRole='button' accessibilityLabel={pickerOpen ? 'Close finding picker' : 'Choose finding'}
+            accessibilityState={{ expanded: pickerOpen }} disabled={!page || busy} hitSlop={5}
+            style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' }}
+            onPress={() => {
+                if (!pickerOpen) scroll.current?.scrollTo({ y: 0, animated: true })
+                setPickerOpen(value => !value)
+            }}>
+            {pickerOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={theme.text} />}
+        </Pressable>}>
         <InlineNotice message={error} />
         <InlineNotice message={notice} />
         {personal ? <GlassCard style={{ gap: 10 }}>
             <SectionTitle eyebrow='Workspace' title='Choose an organization' body='Select an organization workspace to review customer delivery and its destinations.' />
         </GlassCard> : <>
             <PillButton label='Configure destinations' disabled={busy} onPress={() => { if (active.current && !saving.current) onConfigure() }} />
-            {loading && <Text accessibilityRole='progressbar' style={meta}>Loading delivery history…</Text>}
+            {loading && !page && !pulling && <Text accessibilityRole='progressbar' style={meta}>Loading delivery history…</Text>}
             {!!page?.notice && <Text style={meta}>{page.notice}</Text>}
             {mustRefresh && <InlineNotice message='Refresh and review the latest history before another action. A previous request may already have been recorded.' />}
-            {!!page && <>
-                <View style={row}>
+            {!!page && <View style={{ gap: 16, opacity: foreground ? 1 : 0 }}>
+                {selected && <View style={row}>
                     <PillButton label='All retained attempts' tone={!selected ? 'accent' : 'default'} disabled={busy || loading} onPress={() => choose('')} />
-                    <PillButton label={pickerOpen ? 'Close finding picker' : 'Choose finding'} disabled={busy || loading} onPress={() => setPickerOpen(value => !value)} />
-                </View>
+                </View>}
                 {pickerOpen && <>
                     <Input label='Search findings' value={query} onChangeText={value => { setQuery(value); setPickerPage(0) }} />
                     <View style={row}>
                         <PillButton small label='All findings' tone={!reviewOnly ? 'accent' : 'default'} onPress={() => { setReviewOnly(false); setPickerPage(0) }} />
                         <PillButton small label='Needs review' tone={reviewOnly ? 'accent' : 'default'} onPress={() => { setReviewOnly(true); setPickerPage(0) }} />
                     </View>
-                    <Text style={meta}>{filtered.length} loaded findings · {page.attempts.length} retained attempts (latest 100 maximum)</Text>
+                    <Text style={meta}>{filtered.length} loaded findings</Text>
                     {!filtered.length && <Text style={meta}>No findings match this view.</Text>}
                     <View style={{ gap: 8 }}>{filtered.slice(currentPickerPage * 20, (currentPickerPage + 1) * 20).map(alert => <PillButton key={alert.id}
                         label={`${alert.title}${alert.actor ? ` · ${alert.actor}` : ''}`} tone={selectedId === alert.id ? 'accent' : 'default'} disabled={busy || loading} onPress={() => choose(alert.id)} />)}</View>
                     <Pages page={currentPickerPage} total={filtered.length} size={20} disabled={busy} onChange={setPickerPage} />
                 </>}
-                <Text style={meta}>{page.attempts.length} retained attempts (latest 100 maximum)</Text>
+                <Text style={meta}>{attemptCountLabel(attempts.length)}</Text>
                 <GlassCard style={{ gap: 10 }}>
                     <SectionTitle eyebrow={selected ? 'Selected finding' : 'History'} title={selected?.title || 'All retained attempts'}
                         body={selected ? `${selected.actor || 'Actor not recorded'} · ${selected.reviewState || 'Review state not recorded'}` : 'Latest retained attempts across this organization, including findings no longer listed.'} />
@@ -169,7 +193,7 @@ function WorkspaceDelivery({ settings, onConfigure, onOpenCase }: Props) {
                 {!attempts.length && <Text style={meta}>{selected ? 'No delivery attempt yet for this finding.' : 'No delivery attempts available.'}</Text>}
                 {attempts.slice(currentHistoryPage * 10, (currentHistoryPage + 1) * 10).map(attempt => <DeliveryAttempt key={attempt.id} attempt={attempt} disabled={disabled || !page.canRetry} onRetry={() => confirm('retry', attempt.id)} />)}
                 <Pages page={currentHistoryPage} total={attempts.length} size={10} disabled={busy} onChange={setHistoryPage} />
-            </>}
+            </View>}
         </>}
     </Screen>
 }

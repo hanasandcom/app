@@ -272,7 +272,7 @@ describe('scoped operation lifecycle and actual callback guards', () => {
         const screen = await Bun.file(new URL('../../screens/CasesScreen.tsx', import.meta.url)).text()
         const input = await Bun.file(new URL('./ui.tsx', import.meta.url)).text()
         expect(screen).toContain('key={`case-controls:${host}`}')
-        expect(screen).toContain('key={`refresh:${host}`}')
+        expect(screen).toContain('onRefresh={() => { if (ops.idle(host)) void refresh(host, true) }}')
         expect(screen).toContain('caseCallbackAllowed(ops, generation, context, current.current, fingerprint, JSON.stringify(drafts.current))')
         expect(screen).toContain('complete = caseReadComplete(unknown?.kind,')
         expect(input).toContain('key={`${label}:${host}`}')

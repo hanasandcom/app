@@ -135,6 +135,20 @@ async function request(settings: AppSettings, path: string, signal: AbortSignal,
         throw new LoadTestError(write && dispatched ? 'Submission outcome is unknown. Refresh history before another request.' : 'Checks are unavailable. Refresh to try again.', 0, write && dispatched)
     } finally { clearTimeout(timer); signal.removeEventListener('abort', abort) }
 }
+// Keep only the list fields in the mounted account workspace. Reports are fetched on demand.
+export function loadHistoryRow(test: LoadTest) {
+    let url = 'Endpoint'
+    try {
+        const parsed = new URL(test.url)
+        if (['https:', 'http:'].includes(parsed.protocol)) url = parsed.origin + parsed.pathname
+    } catch { /* Invalid historical endpoint */ }
+    return {
+        id: test.id, url, status: test.status, createdAt: test.createdAt,
+        p95: test.summary.duration.p95, previousP95: test.previous?.duration.p95, p95Delta: test.p95Delta,
+    }
+}
+export type LoadHistoryRow = ReturnType<typeof loadHistoryRow>
+
 export async function loadTestHistory(settings: AppSettings, lane: 'mine' | 'recent', signal: AbortSignal) {
     const value = await request(settings, `tests/${lane}?limit=50`, signal)
     if (!Array.isArray(value) || value.length > 50) throw new LoadTestError('The result history is malformed.')

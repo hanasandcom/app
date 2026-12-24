@@ -1,3 +1,4 @@
+import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, AppState, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
@@ -155,7 +156,8 @@ function SystemWorkspace({ settings, mode, onOpenLogs, onOpenVms, services: inje
             { text: 'Cancel', style: 'cancel' }, { text: 'I reviewed the state', onPress: () => { if (ops.acknowledge(generation, intent.token)) { setNotice('Review acknowledged. No previous action was repeated.'); publish() } } },
         ])
     }
-    return <Screen title={mode === 'overview' ? 'System' : 'Containers'} subtitle='Hanasand infrastructure · Core runtime' right={<PillButton key={`refresh:${captured}`} label={ops.reading ? 'Loading…' : 'Refresh'} disabled={!ops.usable(captured)} onPress={() => void refresh(captured, true)} />}>
+    const pullRefresh = useScreenRefresh(ops.reading, !ops.usable(captured), () => void refresh(captured, true), auto && !selected && !ops.unknown && !access?.canWrite ? () => void refresh(captured, false) : undefined)
+    return <Screen title={mode === 'overview' ? 'System' : 'Containers'} subtitle='Hanasand infrastructure · Core runtime' refreshKey={`refresh:${captured}`} {...pullRefresh}>
         {!!error && <InlineNotice message={error} />}{!!notice && <InlineNotice tone='info' message={notice} />}
         {ops.locked && <GlassCard>
             <View style={{ gap: 10 }}>

@@ -1,3 +1,4 @@
+import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, ScrollView, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
@@ -121,8 +122,9 @@ function TuningWorkspace({ settings }: { settings: AppSettings }) {
     const filteredRules = savedRules.filter(item => item.name.toLowerCase().includes(ruleQuery.trim().toLowerCase()))
     const currentRulePage = Math.min(rulePage, Math.max(0, Math.ceil(filteredRules.length / 10) - 1))
     const patterns = sortTuningLogs(snapshot?.logs || [], sort, descending), currentPage = Math.min(page, Math.max(0, Math.ceil(patterns.length / 10) - 1))
+    const pullRefresh = useScreenRefresh(loading, busy, refresh)
     return <Screen title='Rule tuning' subtitle='Stored logs · fixed workspace Hanasand' scrollViewRef={scroll}
-        right={<PillButton small label='Refresh' disabled={busy || loading} onPress={refresh} />}>
+        {...pullRefresh}>
         <InlineNotice message={error} /><InlineNotice message={notice} />
         {blocked && <InlineNotice message='Changes are locked. Refresh manually and review saved rules and job status. No operation is retried automatically.' />}
         {access && !access.canWrite && <InlineNotice message='Read-only view. Changes require verified active Hanasand editing access in your own account.' />}
