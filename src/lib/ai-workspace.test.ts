@@ -62,10 +62,10 @@ beforeEach(() => {
 })
 afterEach(() => { globalThis.WebSocket = originalSocket })
 describe('shared mobile AI workspace', () => {
-    it('loads the website workspace through its AI service proxy and hydrates ISO dates', async () => {
+    it('loads the workspace directly from the AI API and hydrates ISO dates', async () => {
         payload = { conversations: [{ id: 'thread', title: 'Existing chat', messages: [{ id: 'message', role: 'user', content: 'Hi', createdAt: '2026-10-22T12:00:00Z' }] }] }
         const values = await api.fetchAiWorkspace(settings)
-        expect(calls[0].url).toBe('https://example.test/api/backend/ai/workspace')
+        expect(calls[0].url).toBe('https://api.example.test/api/ai/workspace')
         expect(values[0].messages[0].createdAt).toBe(Date.parse('2026-10-22T12:00:00Z'))
     })
     it('retries one transient workspace network error and does not retry authorization failures', async () => {
@@ -81,7 +81,7 @@ describe('shared mobile AI workspace', () => {
         payload = { items: [] }; transientHttpResponses = 1
         expect(await api.fetchChatGptActivityWithRetry(settings, 'conversation-1', undefined, 0)).toEqual([])
         expect(calls).toHaveLength(2)
-        expect(calls[0].url).toBe('https://example.test/api/prompt?conversationId=conversation-1&threadId=chatgpt-conversation-1')
+        expect(calls[0].url).toBe('https://api.example.test/api/prompt?conversationId=conversation-1&threadId=chatgpt-conversation-1')
         status = 401; payload = { error: 'Unauthorized.' }; calls.length = 0
         await expect(api.fetchChatGptActivityWithRetry(settings, 'conversation-1', undefined, 0)).rejects.toThrow('Unauthorized.')
         expect(calls).toHaveLength(1)
@@ -197,6 +197,7 @@ describe('shared mobile AI workspace', () => {
         payload = { items: [] }
         const prior = api.conversationContext([{ id: 'u', role: 'user', content: 'Earlier', createdAt: 1 }, { id: 'a', role: 'assistant', content: 'Earlier answer', createdAt: 2 }, { id: 'p', role: 'assistant', content: 'In line', createdAt: 3, pending: true }], [])
         await api.submitChatGptPrompt(settings, 'conversation-1', 'New question', prior)
+        expect(calls[0].url).toBe('https://api.example.test/api/prompt')
         const form = calls[0].init.body as FormData
         expect(JSON.parse(String(form.get('context')))).toEqual([{ role: 'user', content: 'Earlier' }, { role: 'assistant', content: 'Earlier answer' }])
         expect(form.get('prompt')).toBe('New question')
@@ -435,8 +436,8 @@ it('keeps speech out of chat writes and uses the voice endpoints only', async ()
     payload = { pcm: 'AA==' }
     expect(await api.synthesizeCall(settings, 'Hei', 'nb', signal)).toEqual({ pcm: 'AA==' })
     expect(calls.map(({ url, init }) => [url, JSON.parse(String(init.body))])).toEqual([
-        ['https://example.test/api/backend/ai/voice/transcribe', { pcm: 'AA==' }],
-        ['https://example.test/api/backend/ai/voice/synthesize', { text: 'Hei', language: 'no' }],
+        ['https://api.example.test/api/ai/voice/transcribe', { pcm: 'AA==' }],
+        ['https://api.example.test/api/ai/voice/synthesize', { text: 'Hei', language: 'no' }],
     ])
 })
 
@@ -461,4 +462,20 @@ it('keeps guest prompts isolated and enforces the ten-image limit', async () => 
     expect(FakeSocket.sent).toHaveLength(0)
     await run(guest, 10)
     expect(FakeSocket.sent).toHaveLength(1)
+})
+
+it('writes directly to the API when the website is unavailable', async () => {
+    const offline = { ...settings, siteBaseUrl: 'https://unreachable.invalid' }
+    const chat = api.newConversation()
+    payload = chat
+    await api.createAiConversation(offline, chat)
+    await api.patchAiConversation(offline, chat, { title: 'Updated' })
+    await api.persistAiMessage(offline, chat.id, { id: 'm', role: 'user', content: 'Hi', createdAt: 1 })
+    await api.deleteAiConversation(offline, chat.id)
+    const base = 'https://api.example.test/api/ai/conversations'
+    expect(calls.map(({ url, init }) => [init.method, url])).toEqual([
+        ['POST', base], ['PUT', base + '/' + chat.id],
+        ['PUT', base + '/' + chat.id + '/messages'], ['DELETE', base + '/' + chat.id],
+    ])
+    expect(calls[3].init.body).toBe('{}')
 })

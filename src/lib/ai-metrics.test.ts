@@ -16,7 +16,7 @@ test('exact economics and Docker endpoints use managed auth transport without co
     await api.loadAiEconomics(settings, signal())
     handle = () => Response.json({ containers: [] })
     await api.loadAiContainers(settings, signal())
-    expect(calls.map(call => call.url)).toEqual(['https://synthetic.invalid/api/backend/ai/economics?days=30', 'https://api.synthetic.invalid/api/docker'])
+    expect(calls.map(call => call.url)).toEqual(['https://api.synthetic.invalid/api/ai/economics?days=30', 'https://api.synthetic.invalid/api/docker'])
     expect(calls.every(call => call.init.credentials === 'omit' && call.init.cache === 'no-store' && call.init.redirect === 'error')).toBe(true)
     expect(calls.every(call => call.init.body === undefined)).toBe(true)
 })
@@ -71,7 +71,7 @@ test('authorization failures carry status but never echo a credential-bearing bo
 test('pre-abort, malformed JSON, oversized payload and insecure bases fail without retries', async () => {
     const controller = new AbortController(); controller.abort()
     await expect(api.loadAiEconomics(settings, controller.signal)).rejects.toThrow('cancelled')
-    await expect(api.loadAiEconomics({ ...settings, siteBaseUrl: 'http://synthetic.invalid' }, signal())).rejects.toThrow('secure')
+    await expect(api.loadAiEconomics({ ...settings, apiBaseUrl: 'http://synthetic.invalid' }, signal())).rejects.toThrow('secure')
     expect(calls).toHaveLength(0)
     handle = () => new Response('{')
     await expect(api.loadAiEconomics(settings, signal())).rejects.toThrow('unavailable')

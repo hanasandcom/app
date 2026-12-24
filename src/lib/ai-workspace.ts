@@ -97,7 +97,7 @@ async function request<T>(settings: AppSettings, url: string, init: RequestInit 
     if (!body || typeof body !== 'object') throw new Error('The AI service returned an invalid response.')
     return body as T
 }
-function workspaceUrl(settings: AppSettings, path: string) { return endpoint(settings.siteBaseUrl, `api/backend/ai/${path}`) }
+function workspaceUrl(settings: AppSettings, path: string) { return endpoint(settings.apiBaseUrl, `ai/${path}`) }
 function normalizeMessage(value: Omit<WorkspaceMessage, 'createdAt'> & { createdAt: number | string }): WorkspaceMessage {
     const createdAt = typeof value.createdAt === 'number' ? value.createdAt : Date.parse(value.createdAt)
     return {
@@ -144,7 +144,7 @@ function waitForReadRetry(signal: AbortSignal | undefined, delayMs: number) {
         signal?.addEventListener('abort', cancel, { once: true })
     })
 }
-/** Retry one transient website workspace read; never replay writes or auth failures. */
+/** Retry one transient API workspace read; never replay writes or auth failures. */
 export async function fetchAiWorkspaceWithRetry(settings: AppSettings, signal?: AbortSignal, retryDelayMs = 400) {
     try {
         return await fetchAiWorkspace(settings, signal)
@@ -175,7 +175,7 @@ export async function patchAiConversation(settings: AppSettings, conversation: A
     return normalizeConversation({ ...next, ...body, messages: next.messages })
 }
 export async function deleteAiConversation(settings: AppSettings, conversationId: string) {
-    await request<{ ok?: boolean }>(settings, workspaceUrl(settings, `conversations/${encodeURIComponent(conversationId)}`), { method: 'DELETE' })
+    await request<{ ok?: boolean }>(settings, workspaceUrl(settings, `conversations/${encodeURIComponent(conversationId)}`), { method: 'DELETE', body: '{}' })
 }
 export async function persistAiMessage(settings: AppSettings, conversationId: string, message: WorkspaceMessage) {
     await request(settings, workspaceUrl(settings, `conversations/${encodeURIComponent(conversationId)}/messages`), {
@@ -188,7 +188,7 @@ export async function persistAiMessage(settings: AppSettings, conversationId: st
 }
 export function chatGptThreadId(conversationId: string) { return `chatgpt-${conversationId}` }
 function portalUrl(settings: AppSettings, conversationId?: string) {
-    const url = endpoint(settings.siteBaseUrl, 'api/prompt')
+    const url = endpoint(settings.apiBaseUrl, 'prompt')
     return conversationId ? `${url}?${new URLSearchParams({ conversationId, threadId: chatGptThreadId(conversationId) })}` : url
 }
 function portalItems(payload: { items?: PromptPortalItem[] }, conversationId: string) {

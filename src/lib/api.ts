@@ -1088,7 +1088,7 @@ export async function fetchServerText(url: string, settings?: AppSettings) {
 export async function askCodex(settings: AppSettings, prompt: string, context?: string): Promise<AiRunDetails> {
     requireAppAuth(settings, 'use Codex in-app')
 
-    const response = await apiFetch(settings, joinUrl(settings.siteBaseUrl, 'api/backend/tools/ai'), {
+    const response = await apiFetch(settings, joinUrl(settings.apiBaseUrl, 'tools/ai'), {
         method: 'POST',
         headers: headers(settings),
         body: JSON.stringify({ prompt, context }),

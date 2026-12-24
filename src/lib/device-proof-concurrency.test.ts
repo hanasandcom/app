@@ -33,7 +33,7 @@ test('concurrent first requests share one persisted device key and retry after s
     expect(reads).toBe(2)
     expect(writes).toBe(2)
     for (const key of keys) expect(key).toEqual(keys[0])
-    const { proof } = await createDeviceProof('synthetic-session', 'GET', 'https://hanasand.com/api/backend/ai/workspace')
+    const { proof } = await createDeviceProof('synthetic-session', 'GET', 'https://api.hanasand.com/api/ai/workspace')
     const header = JSON.parse(Buffer.from(proof.split('.')[0], 'base64url').toString())
     expect(header.jwk).toEqual(keys[0])
     expect(await getDevicePublicJwk()).toEqual(keys[0])

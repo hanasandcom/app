@@ -236,7 +236,7 @@ describe('desktop agent discovery retry', () => {
 })
 
 describe('native Codex tool route', () => {
-    it('uses the website backend proxy with a proof bound to its public route', async () => {
+    it('uses the direct AI API with proof bound to its public route', async () => {
         let target = ''
         let request: RequestInit | undefined
         mockFetch(async (input, init) => {
@@ -244,11 +244,11 @@ describe('native Codex tool route', () => {
             request = init
             return Response.json({ message: 'Synthetic answer', durationMs: 12 })
         })
-        expect(await askCodex(settings, 'Synthetic prompt', 'Synthetic context')).toMatchObject({ message: 'Synthetic answer', durationMs: 12 })
-        expect(target).toBe('https://hanasand.com/api/backend/tools/ai')
+        expect(await askCodex({ ...settings, apiBaseUrl: 'https://api.hanasand.com/api' }, 'Synthetic prompt', 'Synthetic context')).toMatchObject({ message: 'Synthetic answer', durationMs: 12 })
+        expect(target).toBe('https://api.hanasand.com/api/tools/ai')
         expect(request?.method).toBe('POST')
         expect(new Headers(request?.headers).get('authorization')).toBe(`Bearer ${settings.authToken}`)
-        expect(new Headers(request?.headers).get('x-device-proof-url')).toBe('https://hanasand.com/api/backend/tools/ai')
+        expect(new Headers(request?.headers).get('x-device-proof-url')).toBe('https://api.hanasand.com/api/tools/ai')
         expect(JSON.parse(String(request?.body))).toEqual({ prompt: 'Synthetic prompt', context: 'Synthetic context' })
     })
 })
@@ -618,7 +618,7 @@ describe('workspace transport', () => {
         mockFetch(async (_input, init) => { sentHeaders = new Headers(init?.headers); sentBody = init?.body; credentials = init?.credentials; return new Response('{}') })
         const form = new FormData()
         form.append('prompt', 'connection check')
-        await apiFetch(settings, 'https://hanasand.com/api/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: form })
+        await apiFetch(settings, 'https://api.hanasand.com/api/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: form })
         expect(sentHeaders.has('Content-Type')).toBe(false)
         expect(sentBody).toBe(form)
         expect(credentials).toBe('omit')

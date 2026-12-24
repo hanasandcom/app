@@ -87,7 +87,7 @@ async function read(settings: AppSettings, endpoint: string, signal: AbortSignal
         throw new AiMetricsError('AI telemetry is unavailable. Refresh to try again.')
     } finally { clearTimeout(timer); signal.removeEventListener('abort', abort) }
 }
-export async function loadAiEconomics(settings: AppSettings, signal: AbortSignal) { return parseAiEconomics(await read(settings, aiMetricsEndpoint(settings.siteBaseUrl, 'api/backend/ai/economics?days=30'), signal)) }
+export async function loadAiEconomics(settings: AppSettings, signal: AbortSignal) { return parseAiEconomics(await read(settings, aiMetricsEndpoint(settings.apiBaseUrl, 'ai/economics?days=30'), signal)) }
 export async function loadAiContainers(settings: AppSettings, signal: AbortSignal) { return parseAiContainers(await read(settings, aiMetricsEndpoint(settings.apiBaseUrl, 'docker'), signal)) }
 // Existing model discovery deliberately projects only name/TPS/status. Rich sensors arrive on the existing live channel.
 export async function loadAiMetricTargets(settings: AppSettings, signal: AbortSignal) {

@@ -56,7 +56,7 @@ globalThis.fetch = Object.assign(async (...[input, init]: Parameters<typeof fetc
         if (url.pathname === '/api/dwm/webhook-destinations') return json({ destinations: [{ id: 'dest', orgId: 'org', name: 'Fixture Alerts', kind: 'webhook', status: 'active' }], destinationAdminProof: { access: { canManage: true } }, destinationLifecycle: [], destinationTests: [] })
         if (url.pathname === '/api/findings/alerts') return json({ alerts: [alert] })
         if (url.pathname === '/api/dwm/webhook-deliveries') return json({ deliveries: attempts, visibility: { allowed: true }, deliveryReadinessConsumer: { access: { canRetry: true }, liveDeliveryEnabled: true }, deliveryRetryRequest: { access: { canRetry: true }, entries: attempts.map(item => ({ orgId: item.orgId, alertId: item.alertId, deliveryId: item.id, liveRequest: { canSend: true, externalSendEnabled: true, blockers: [] } })) } })
-        if (url.pathname === '/api/backend/ai/economics') return json({ reliability: { queueDepth: [], promptTiming: { sampleCount: 0 } }, windowDays: 30 })
+        if (url.pathname === '/api/ai/economics') return json({ reliability: { queueDepth: [], promptTiming: { sampleCount: 0 } }, windowDays: 30 })
         if (url.pathname === '/api/docker') return json({ containers: [{ id: 'container', name: 'hanasand-ai-fixture', image: 'synthetic', health: 'healthy', status: 'Up' }] })
         if (url.pathname === '/api/ai/models') return json({ connected: [client] })
     }
