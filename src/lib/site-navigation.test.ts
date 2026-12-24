@@ -21,6 +21,13 @@ describe('native website navigation', () => {
         expect(leaves(routes).some(item => item.path === '/' && item.tab === 'Home')).toBe(true)
     })
 
+    it('keeps Support Chats in Communication and Mail in its own tab', () => {
+        const routes = siteNavigation('test')
+        const communication = menuSections(routes).find(group => group.label === 'Communication')
+        expect(communication?.items?.map(item => item.label)).toEqual(['Support Chats'])
+        expect(leaves(routes).some(item => item.path === '/mail' && item.tab === 'Mail')).toBe(true)
+    })
+
     it('omits Threat Search only from the Investigations menu and preserves Cases', () => {
         const routes = siteNavigation('test')
         const security = menuSections(routes).find(group => group.label === 'Security & intelligence')

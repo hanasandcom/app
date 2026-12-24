@@ -269,6 +269,7 @@ export function menuSections(groups: SiteNavigationItem[]) {
     return groups.filter(group => group.label !== 'Account').map(group => {
         if (!group.items) return group
         if (group.label === 'Workspace') return { ...group, items: group.items.filter(item => item.path !== '/') }
+        if (group.label === 'Communication') return { ...group, items: group.items.filter(item => item.path !== '/mail') }
         if (group.label !== 'Security & intelligence' && group.label !== 'Infrastructure') return group
         const items = group.items.map(section => {
             if (!section.items) return section
