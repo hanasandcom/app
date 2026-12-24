@@ -7,6 +7,13 @@ function leaves(items: SiteNavigationItem[]): SiteNavigationItem[] {
 }
 
 describe('native website navigation', () => {
+    it('omits the Account dropdown while preserving all account routes for shortcuts', () => {
+        const routes = siteNavigation('test')
+        expect(menuSections(routes).some(group => group.label === 'Account')).toBe(false)
+        expect(routes.find(group => group.label === 'Account')?.items?.map(item => item.label))
+            .toEqual(['Profile', 'Security', 'Sessions', 'SSH Keys', 'Tickets'])
+    })
+
     it('keeps Home available to shortcuts but omits it from the Workspace card', () => {
         const routes = siteNavigation('test')
         const workspace = menuSections(routes).find(group => group.label === 'Workspace')

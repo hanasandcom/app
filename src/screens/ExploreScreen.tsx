@@ -1,3 +1,4 @@
+import { ProfileButton } from '../components/ProfileButton'
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useFocusEffect } from '@react-navigation/native'
@@ -5,7 +6,7 @@ import { Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import {
     BookOpen, Building2, ChevronDown, ChevronRight, ExternalLink, Folder, LayoutGrid,
-    MessagesSquare, NotebookPen, ScrollText, Server, Settings2, Shield, UserRound, Users, Zap,
+    MessagesSquare, NotebookPen, ScrollText, Server, Shield, Users, Zap,
 } from 'lucide-react-native'
 import type { AppSettings } from '../types'
 import { Screen } from '../components/ui'
@@ -24,13 +25,12 @@ const sectionIcons = new Map([
     ['Organization', Building2],
     ['Administration', Users],
     ['Resources', BookOpen],
-    ['Account', UserRound],
 ])
 
 export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest }: { guest?: { pages: SiteNavigationItem[]; profile: ReactNode }; settings: AppSettings; access?: Omit<NavigationAccess, 'id'>; onOpen: (item: SiteNavigationItem) => void; onOpenSettings: () => void }) {
     const theme = useAppTheme()
     const [search, setSearch] = useState('')
-    const [expanded, setExpanded] = useState<Record<string, boolean>>({ Workspace: true, Communication: true, Content: true, Organization: true, Account: true, Automation: true })
+    const [expanded, setExpanded] = useState<Record<string, boolean>>({ Workspace: true, Communication: true, Content: true, Organization: true, Automation: true })
     const [serverSections, setServerSections] = useState<NavigationItem[] | null>(null)
     const [refreshing, setRefreshing] = useState(false)
     const groups = useMemo(() => guest?.pages ?? menuSections(serverSections
@@ -99,15 +99,7 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest 
         })
     }
 
-    return <Screen title='Menu' right={guest?.profile}>
-        {!guest && <Pressable accessibilityRole='button' accessibilityLabel='Settings' onPress={onOpenSettings} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, ...card, backgroundColor: pressed ? theme.accentSoft : theme.backgroundAlt, paddingHorizontal: 16, paddingVertical: 16 })}>
-            <Settings2 color={theme.text} size={20} strokeWidth={2} />
-            <View style={{ flex: 1 }}>
-                <Text style={{ color: theme.text, fontSize: 16, fontWeight: '700' }}>Settings</Text>
-                <Text style={{ color: theme.textMuted, fontSize: 13, marginTop: 3 }}>Account and preferences</Text>
-            </View>
-            <ChevronRight size={18} color={theme.textSoft} />
-        </Pressable>}
+    return <Screen title='Menu' right={guest?.profile ?? <ProfileButton label='Account' onPress={onOpenSettings} />}>
         {refreshing && !serverSections && <Text style={{ color: theme.textMuted, fontSize: 12 }}>Loading your pages…</Text>}
         <VoiceTextInput value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize='none' placeholder='Find a page' placeholderTextColor={theme.textSoft} accessibilityLabel='Search navigation' style={{ color: theme.text, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }} />
         <View style={{ gap: 10 }}>

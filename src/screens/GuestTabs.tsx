@@ -1,9 +1,10 @@
+import { ProfileButton } from '../components/ProfileButton'
 import { type ComponentProps, useMemo, useState } from 'react'
-import { Alert, Modal, Platform, Pressable, StyleSheet } from 'react-native'
+import { Alert, Modal, Platform, StyleSheet } from 'react-native'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native'
 import { BlurView } from 'expo-blur'
-import { Bot, Newspaper, Images, Menu, UserRound } from 'lucide-react-native'
+import { Bot, Newspaper, Images, Menu } from 'lucide-react-native'
 import { appText } from '../lib/localization'
 import { useAppTheme } from '../theme/context'
 import { openBrowserAsync } from 'expo-web-browser'
@@ -41,13 +42,7 @@ export function GuestTabs(props: ComponentProps<typeof LoginScreen>) {
     const settings = useMemo(() => ({
         ...props.settings, userId: '', authToken: '', impersonationToken: '', impersonatingUserId: '', selectedOrganizationId: '',
     }), [props.settings])
-    const button = {
-        width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder,
-        alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent',
-    } as const
-    const profile = useMemo(() => <Pressable accessibilityRole='button' accessibilityLabel='Log in' hitSlop={6} style={button} onPress={() => setLogin(true)}>
-        <UserRound size={20} color={theme.text} />
-    </Pressable>, [theme])
+    const profile = useMemo(() => <ProfileButton label='Log in' onPress={() => setLogin(true)} />, [])
     const guest = useMemo(() => ({ profile, pages: [
         { label: appText('Feed', settings.language), path: '/ti' },
         { label: appText('Images', settings.language), path: '/images' },

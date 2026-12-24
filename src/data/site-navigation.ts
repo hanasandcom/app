@@ -266,7 +266,7 @@ export type SiteNavigationItem = {
 }
 
 export function menuSections(groups: SiteNavigationItem[]) {
-    return groups.map(group => {
+    return groups.filter(group => group.label !== 'Account').map(group => {
         if (!group.items) return group
         if (group.label === 'Workspace') return { ...group, items: group.items.filter(item => item.path !== '/') }
         if (group.label !== 'Security & intelligence') return group

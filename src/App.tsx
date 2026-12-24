@@ -94,7 +94,8 @@ export default function App() {
     const returningToOwnView = useRef<AbortController | null>(null)
     const [returnPending, setReturnPending] = useState(false)
     const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([])
-    const [settingsOpen, setSettingsOpen] = useState(false)
+    const [settingsSection, setSettingsSection] = useState<'appearance' | 'account' | null>(null)
+    const settingsOpen = settingsSection !== null
     const [workspaceOpen, setWorkspaceOpen] = useState(false)
     const [tabBarCollapsed, setTabBarCollapsed] = useState(false)
     const tabBarCollapsedRef = useRef(tabBarCollapsed)
@@ -161,7 +162,7 @@ export default function App() {
             case 'images': navigation.navigate('Images'); break
             case 'mail': navigation.navigate('Mail'); break
             case 'infrastructure': navigation.navigate('VirtualMachines'); break
-            case 'settings': setSettingsOpen(true); break
+            case 'settings': setSettingsSection('appearance'); break
             case 'control': navigation.navigate('Tools', { tool: 'system-overview' }); break
             case 'updates': navigation.navigate('Tools', { tool: 'host-updates' }); break
             case 'documents': navigation.navigate('Tools', { tool: 'articles' }); break
@@ -641,7 +642,7 @@ export default function App() {
         <AppRoot backgroundColor={activePalette.background} language={settings.language}>
             <StatusBar style={settings.themeMode === 'light' ? 'dark' : 'light'} />
             <AppThemeProvider mode={settings.themeMode}>
-                <SettingsDrawerProvider openSettings={() => setSettingsOpen(true)} openWorkspace={() => setWorkspaceOpen(true)} workspaceName={activeOrganization?.name || 'Personal'} onContentScroll={reportContentScroll} onRefreshStateChange={reportRefreshState}>
+                <SettingsDrawerProvider openSettings={() => setSettingsSection('appearance')} openWorkspace={() => setWorkspaceOpen(true)} workspaceName={activeOrganization?.name || 'Personal'} onContentScroll={reportContentScroll} onRefreshStateChange={reportRefreshState}>
                     <GestureDetector gesture={genericPressGesture}>
                         <View style={{ flex: 1 }}>
                             <NavigationContainer
@@ -765,7 +766,7 @@ export default function App() {
                                         {({ route }) => <AutomationsScreen key={JSON.stringify([route.params?.automationId, route.params?.handoffId])} settings={settings} section={route.params?.section} initialAutomationId={route.params?.automationId} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Explore'>
-                                        {() => <ExploreScreen settings={settings} access={navigationAccess} onOpen={openPage} onOpenSettings={() => setSettingsOpen(true)} />}
+                                        {() => <ExploreScreen settings={settings} access={navigationAccess} onOpen={openPage} onOpenSettings={() => setSettingsSection('account')} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Organizations'>
                                         {({ route }) => <OrganizationsScreen initialSection={route.params?.section} settings={settings} selectedOrganizationId={activeOrganization?.id} onSelectOrganization={id => void selectWorkspace(id)} onOpenPrivacy={id => void openOrganizationPrivacy(id)} />}
@@ -804,12 +805,13 @@ export default function App() {
                             <SettingsDrawer
                                 key={JSON.stringify([sessionIntentVersion, settings.apiBaseUrl, settings.siteBaseUrl, settings.userId, settings.authToken, settings.impersonationToken, settings.impersonatingUserId])}
                                 open={settingsOpen}
+                                initialSection={settingsSection ?? 'appearance'}
                                 settings={settings}
-                                onClose={() => setSettingsOpen(false)}
+                                onClose={() => setSettingsSection(null)}
                                 onSave={handleSaveSettings}
                                 onThemeChange={handleThemeChange}
                                 onOpenAccount={section => {
-                                    setSettingsOpen(false)
+                                    setSettingsSection(null)
                                     navigation.navigate('Profile', { section })
                                 }}
                                 onLogout={async () => {

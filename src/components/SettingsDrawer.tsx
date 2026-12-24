@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { Text } from './LocalizedText'
-import { ArrowLeft, CircleDot, Cog, LifeBuoy, LogOut, Palette, Shield, Smartphone, UserRound } from 'lucide-react-native'
+import { ArrowLeft, CircleDot, Cog, KeyRound, LifeBuoy, LogOut, Palette, Shield, Smartphone, UserRound } from 'lucide-react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { AppSettings } from '../types'
 import { getThemePalette, type ThemeMode, radius, spacing } from '../theme/tokens'
 import { safeAreaDrawerTopInset } from '../lib/safe-area'
 
-type AccountSection = 'Profile' | 'Security' | 'Sessions' | 'Support'
+type AccountSection = 'Profile' | 'Security' | 'Sessions' | 'SSH keys' | 'Support'
 type SettingsSection = 'general' | 'appearance' | 'account'
 
 const sectionItems: Array<{ id: SettingsSection; label: string; icon: typeof Cog }> = [
@@ -24,6 +24,7 @@ const themeOptions: Array<{ id: ThemeMode; label: string; description: string }>
 
 export function SettingsDrawer({
     open,
+    initialSection = 'appearance',
     settings,
     onClose,
     onSave,
@@ -32,6 +33,7 @@ export function SettingsDrawer({
     onLogout,
 }: {
     open: boolean
+    initialSection?: SettingsSection
     settings: AppSettings
     onClose: () => void
     onSave: (next: AppSettings) => Promise<void> | void
@@ -75,9 +77,9 @@ export function SettingsDrawer({
             if (saveTimer.current) persistDraft(current)
             else pendingDraft.current = current
             setDraft(current)
-            setSection('appearance')
+            setSection(initialSection)
         }
-    }, [open])
+    }, [open, initialSection])
 
     useEffect(() => {
         if (open) setDraft(current => {
@@ -260,6 +262,7 @@ export function SettingsDrawer({
                                         ['Profile', UserRound],
                                         ['Security', Shield],
                                         ['Sessions', Smartphone],
+                                        ['SSH keys', KeyRound],
                                         ['Support', LifeBuoy],
                                     ] as const).map(([label, Icon]) => (
                                         <Pressable key={label} accessibilityRole='button' onPress={() => { onOpenAccount(label) }} style={({ pressed }) => [styles.accountAction, { borderBottomColor: theme.surfaceBorderSoft }, pressed && styles.pressed]}>
