@@ -6,7 +6,7 @@ import { Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import {
     BookOpen, Building2, ChevronDown, ChevronRight, ExternalLink, Folder, LayoutGrid,
-    MessagesSquare, NotebookPen, ScrollText, Server, Shield, Users, Zap,
+    MessagesSquare, NotebookPen, ScrollText, Search, Server, Shield, Users, X, Zap,
 } from 'lucide-react-native'
 import type { AppSettings } from '../types'
 import { Screen } from '../components/ui'
@@ -29,6 +29,7 @@ const sectionIcons = new Map([
 
 export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest }: { guest?: { pages: SiteNavigationItem[]; profile: ReactNode }; settings: AppSettings; access?: Omit<NavigationAccess, 'id'>; onOpen: (item: SiteNavigationItem) => void; onOpenSettings: () => void }) {
     const theme = useAppTheme()
+    const [searchOpen, setSearchOpen] = useState(false)
     const [search, setSearch] = useState('')
     const [expanded, setExpanded] = useState<Record<string, boolean>>({ Workspace: true, Communication: true, Content: true, Organization: true, Automation: true })
     const [serverSections, setServerSections] = useState<NavigationItem[] | null>(null)
@@ -99,9 +100,22 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest 
         })
     }
 
-    return <Screen title='Menu' right={guest?.profile ?? <ProfileButton label='Account' onPress={onOpenSettings} />}>
+    const actions = <View style={{ flexDirection: 'row', gap: 10 }}>
+        <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Find a page'}
+            accessibilityState={{ expanded: searchOpen }} hitSlop={5}
+            onPress={() => {
+                if (searchOpen) setSearch('')
+                setSearchOpen(!searchOpen)
+            }}
+            style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' }}>
+            {searchOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={theme.text} />}
+        </Pressable>
+        {guest?.profile ?? <ProfileButton label='Account' onPress={onOpenSettings} />}
+    </View>
+    return <Screen title='Menu' right={actions} belowHeader={searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12 }}>
+        <VoiceTextInput autoFocus value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize='none' placeholder='Find a page' placeholderTextColor={theme.textSoft} accessibilityLabel='Search navigation' style={{ color: theme.text, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }} />
+    </View>}>
         {refreshing && !serverSections && <Text style={{ color: theme.textMuted, fontSize: 12 }}>Loading your pages…</Text>}
-        <VoiceTextInput value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize='none' placeholder='Find a page' placeholderTextColor={theme.textSoft} accessibilityLabel='Search navigation' style={{ color: theme.text, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }} />
         <View style={{ gap: 10 }}>
             {hasMatch ? rows(groups) : <Text style={{ color: theme.textMuted, padding: 18, textAlign: 'center' }}>No pages match “{search.trim()}”. Try another name.</Text>}
         </View>
