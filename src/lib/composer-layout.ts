@@ -7,3 +7,9 @@ export function keyboardOverlap(bottom: number, keyboardTop: number | null, gap 
 export function hasChatInput(text: string, attachmentCount: number) {
     return text.trim().length > 0 || attachmentCount > 0
 }
+
+export function chatHistoryState(loading: boolean, failed: boolean, contextReady: boolean) {
+    if (loading) return 'loading'
+    if (failed) return 'failed'
+    return contextReady ? 'ready' : 'loading'
+}

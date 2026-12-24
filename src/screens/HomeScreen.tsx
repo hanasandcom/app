@@ -1,3 +1,5 @@
+import { ChatHistoryStatus } from '../components/ChatHistoryStatus'
+import { chatHistoryState } from '../lib/composer-layout'
 import { VisualizationCard } from '../components/VisualizationCard'
 import { callVocabulary, widgetDesign } from '../lib/widget-store'
 import { ChatOnboardingTip } from '../components/ChatOnboardingTip'
@@ -328,9 +330,12 @@ export function HomeScreen({
         return () => clearTimeout(timer)
     }, [pendingUntil, isFocused])
     const latestMessages = workspaceMessages([...chatRows, ...previewRows(imageBatches, activeConversationId, chatRows)], portalConversationRef.current === portalScope ? portalItems : [])
-    const isNewChat = latestMessages.length === 0
+    const historyError = historyLoadFailed ? 'Chat history unavailable' : membershipStatus === 'error'
+        ? 'Could not check history access.' : portalHistory.status === 'error' ? 'Could not load ChatGPT history.' : ''
+    const historyState = chatHistoryState(workspaceLoading, !!historyError, contextReady)
+    const isNewChat = historyState === 'ready' && !!activeConversation && latestMessages.length === 0
     const suggestions = newChatSuggestions(conversations, activeConversationId)
-    const showNewChatWelcome = !keyboardVisible && !promptFocused && !prompt && !workspaceLoading && !workspaceError && isNewChat
+    const showNewChatWelcome = !keyboardVisible && !promptFocused && !prompt && !workspaceError && isNewChat
     const hasExistingChats = conversations.some(item => item.messages.some(message => message.role === 'user'))
     const tipEligible = !shortcut && isFocused && hasExistingChats && !!settings.userId
     const showTip = tipEligible && tip?.userId === settings.userId && (!tip.historySeen || !tip.newChatSeen)
@@ -1009,6 +1014,12 @@ export function HomeScreen({
         void submitPrompt()
     }, [handoffPending, prompt, busy, workspaceLoading, workspaceCurrent, contextBlocked])
 
+    const historyStatus = historyState !== 'ready' && <ChatHistoryStatus compact={!!latestMessages.length || keyboardVisible}
+        error={historyState === 'failed' ? historyError : ''} disabled={busy} retry={() => {
+            if (historyLoadFailed) setWorkspaceRevision(value => value + 1)
+            if (membershipStatus === 'error') setMembershipRevision(value => value + 1)
+            if (portalHistory.status === 'error') setPortalRevision(value => value + 1)
+        }} />
     const floatHeader = !shortcut && !!latestMessages.length && !workspaceLoading && !workspaceError &&
         !historyLoadFailed && contextReady && !readOnly && !portalError && membershipStatus !== 'error' && portalHistory.status !== 'error'
 
@@ -1041,16 +1052,7 @@ export function HomeScreen({
                     }}>
                         <Text style={{ color: theme.accentAlt, paddingVertical: 6 }}>{pendingMessageSync.current.size ? 'Retry sync' : activeConversation?.messages.some(message => message.pending) ? 'Refresh chat' : 'Dismiss'}</Text>
                     </Pressable>}
-                    {(historyLoadFailed || membershipStatus === 'error' || portalHistory.status === 'error') && !workspaceLoading
-                        ? <Pressable accessibilityRole='button' disabled={busy} onPress={() => {
-                            if (historyLoadFailed) setWorkspaceRevision(value => value + 1)
-                            if (membershipStatus === 'error') setMembershipRevision(value => value + 1)
-                            if (portalHistory.status === 'error') setPortalRevision(value => value + 1)
-                        }}>
-                            <Text style={styles.emptyChat}>{historyLoadFailed ? 'Could not load chats.' : membershipStatus === 'error' ? 'Could not check history access.' : 'Could not load ChatGPT history.'} <Text style={{ color: theme.accentAlt }}>Retry</Text></Text>
-                        </Pressable>
-                        : !contextReady && !workspaceLoading && <Text style={styles.emptyChat}>{membershipStatus === 'loading' ? 'Checking AI history access…' : 'Loading conversation history…'}</Text>}
-                    {workspaceLoading && <Text style={styles.emptyChat}>Loading conversations…</Text>}
+                    {(!!latestMessages.length || keyboardVisible) && historyStatus}
                     {readOnly && <Text style={styles.emptyChat}>This shared conversation has reviewer access.</Text>}
                     {canUseChatGpt && (selectedAgent === 'chatgpt' || portalItems.length > 0 || !!portalError) && <>
                         <InlineNotice message={portalError} />
@@ -1121,6 +1123,7 @@ export function HomeScreen({
                                 ListEmptyComponent={null}
                             />
                         </GestureDetector>
+                        {!latestMessages.length && !keyboardVisible && historyStatus}
                     </View>
 
                     {(promptFocused || modelMenuOpen) && (canUseChatGpt || selectedAgent === 'chatgpt') && <View style={{ position: 'relative', alignSelf: 'flex-start' }}>
