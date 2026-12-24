@@ -3,6 +3,7 @@ import { Image, Alert, AppState, Pressable, View, type ScrollView } from 'react-
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import { History, Inbox, Search, X } from 'lucide-react-native'
+import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg'
 import { randomUUID } from 'expo-crypto'
 import type { AppSettings } from '../types'
 import type { SupportMessage } from '../lib/profile-api'
@@ -42,8 +43,8 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
         && !settings.impersonatingUserId && !busy && !loading && !uncertain && visible.current
     const queueHasOtherFilters = !!(applied.current.search || applied.current.from || applied.current.to
         || applied.current.stars !== 'all' || applied.current.feedback !== 'all')
-    const resolvedOnlyQueue = !!desk?.tickets.length && applied.current.status === 'open' && !queueHasOtherFilters
-        && desk.tickets.every(item => item.status === 'closed')
+    const queue = desk && !ticket ? visibleDeskTickets(desk.tickets, applied.current.status) : []
+    const emptyInbox = applied.current.status === 'open' && !queueHasOtherFilters
     inputAllowed.current = writable
     const inputGeneration = inputEpoch.current
     function editAllowed(id: string) {
@@ -205,7 +206,7 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
             {historyOpen ? <Inbox size={20} color={theme.text} /> : <History size={20} color={theme.text} />}
         </Pressable>}
     </View>
-    return <Screen title='Support' scrollViewRef={scroll} right={actions}>
+    return <Screen title='Support' scrollViewRef={scroll} right={actions} contentStyle={{ flexGrow: 1 }}>
         <InlineNotice message={error} /><InlineNotice message={notice} tone='success' />
         {uncertain && <InlineNotice message='Refresh and review the conversation before another change. Server work may continue after this screen closes.' />}
         {desk?.isSupport === false && <ProfileSupportPanel settings={settings} revision={customerRevision} active={focused && foreground} />}
@@ -241,17 +242,41 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
                     if (!editAllowed(ticket.id)) return false
                     review.current++; return true
                 }} onReview={account} />}
-            {!ticket && visibleDeskTickets(desk.tickets, applied.current.status).map(item => <GlassCard key={item.id} style={{ gap: 8 }}>
+            {queue.map(item => <GlassCard key={item.id} style={{ gap: 8 }}>
                 <Text style={{ color: theme.text, fontWeight: '700' }}>{item.subject}</Text>
                 <Text style={meta}>{item.user_name || item.user_id || 'Visitor'} · {item.status} · {date(item.updated_at)}</Text>
                 {!!item.last_message && <Text numberOfLines={2} style={meta}>{item.last_message}</Text>}
                 <PillButton small label={item.status === 'closed' ? 'Reopen' : 'Open'} disabled={busy || loading} onPress={() => select(item)} />
             </GlassCard>)}
-            {!ticket && !visibleDeskTickets(desk.tickets, applied.current.status).length && (resolvedOnlyQueue
-                ? <Text style={meta}>No open conversations. {desk.tickets.length} recent conversations are resolved.</Text>
+            {!ticket && !queue.length && !error && (emptyInbox
+                ? <EmptySupportInbox />
                 : <Text style={meta}>No conversations match these filters.</Text>)}
         </>}
     </Screen>
 }
 function message(cause: unknown) { return cause instanceof Error ? cause.message : 'Support is unavailable. Refresh to try again.' }
 function date(value: string) { return Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Date unavailable' }
+
+function EmptySupportInbox() {
+    const theme = useAppTheme()
+    return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 28, gap: 8 }}>
+        <Svg width={184} height={150} viewBox='0 0 184 150' accessible={false}>
+            <Defs>
+                <RadialGradient id='inboxGlow' cx='50%' cy='50%' r='50%'>
+                    <Stop offset='0%' stopColor={theme.success} stopOpacity={0.28} />
+                    <Stop offset='100%' stopColor={theme.success} stopOpacity={0} />
+                </RadialGradient>
+            </Defs>
+            <Circle cx={92} cy={75} r={75} fill='url(#inboxGlow)' />
+            <Circle cx={92} cy={75} r={60} fill='none' stroke={theme.success} strokeOpacity={0.22} strokeDasharray='3 6' />
+            <Path d='M68 44 H116 Q132 44 132 60 V84 Q132 100 116 100 H88 L67 114 V100 Q52 100 52 84 V60 Q52 44 68 44Z'
+                fill={theme.surface} stroke={theme.textMuted} strokeWidth={2} strokeLinejoin='round' />
+            <Path d='M70 65 H111 M70 79 H95' stroke={theme.textSoft} strokeWidth={4} strokeLinecap='round' />
+            <Circle cx={125} cy={96} r={21} fill={theme.success} stroke={theme.background} strokeWidth={4} />
+            <Path d='M117 96 L123 102 L134 90' fill='none' stroke={theme.background} strokeWidth={3} strokeLinecap='round' strokeLinejoin='round' />
+            <Path d='M45 29 L47 36 L54 38 L47 40 L45 47 L43 40 L36 38 L43 36Z M143 45 L145 50 L150 52 L145 54 L143 59 L141 54 L136 52 L141 50Z' fill={theme.success} />
+        </Svg>
+        <Text accessibilityRole='header' style={{ fontSize: 21, fontWeight: '700', color: theme.text, textAlign: 'center' }}>No open conversations</Text>
+        <Text style={{ fontSize: 15, lineHeight: 22, color: theme.textMuted, textAlign: 'center', maxWidth: 280 }}>New support requests will appear here.</Text>
+    </View>
+}
