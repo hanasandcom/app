@@ -1,7 +1,7 @@
 import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useMemo, useState } from 'react'
 import { useIsFocused } from '@react-navigation/native'
-import { Alert, Platform, View } from 'react-native'
+import { Alert, AppState, Platform, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { deleteHanasandAccount, fetchProfileStats, friendlyPasskeyError, type MobileProfileStats } from '../lib/api'
@@ -27,6 +27,11 @@ export function ProfileScreen({ settings, onLogout, onDeleted, initialSection }:
     const styles = useMemo(() => createStyles(theme), [theme])
     const [section, setSection] = useState<Section>(initialSection || 'Profile')
     const focused = useIsFocused()
+    const [foreground, setForeground] = useState(AppState.currentState === 'active')
+    useEffect(() => {
+        const subscription = AppState.addEventListener('change', state => setForeground(state === 'active'))
+        return () => subscription.remove()
+    }, [])
     useEffect(() => { if (focused && initialSection) setSection(initialSection) }, [focused, initialSection])
     const [busy, setBusy] = useState(false)
     const [loading, setLoading] = useState(false)
@@ -200,7 +205,7 @@ export function ProfileScreen({ settings, onLogout, onDeleted, initialSection }:
                     <PillButton small label='Remove SSH key' tone='danger' disabled={busy} onPress={() => confirm('Remove SSH key?', `Remove ${key.name} from your account?`, 'Remove', () => removeAccountSshKey(settings, key.id), 'SSH key removed.')} />
                 </View>)}
             </GlassCard>}
-            {section === 'Support' && <ProfileSupportPanel key={supportAccountScope(settings)} settings={settings} revision={revision} />}
+            {section === 'Support' && <ProfileSupportPanel active={focused && foreground} key={supportAccountScope(settings)} settings={settings} revision={revision} />}
         </Screen>
     )
 }

@@ -81,6 +81,6 @@ globalThis.fetch = Object.assign(async (...[input, init]: Parameters<typeof fetc
 registerRootComponent(() => <GestureHandlerRootView style={{ flex: 1 }}><SafeAreaProvider><AppThemeProvider mode='obsidian'>
     <Screen title='Support fixture' subtitle='Synthetic data only'>
         <Text style={{ color: '#b2b9c2', fontSize: 13 }}>100 tickets. Open a conversation or New support ticket: the list must disappear. Back to conversations restores the list. Closed feedback first returns409: refresh, review the retained draft, then submit again. Reply containing “uncertain” saves once and disconnects; refresh then retry to test deduplication.</Text>
-        <ProfileSupportPanel settings={settings} revision={0} />
+        <ProfileSupportPanel active settings={settings} revision={0} />
     </Screen>
 </AppThemeProvider></SafeAreaProvider></GestureHandlerRootView>)

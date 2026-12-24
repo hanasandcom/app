@@ -17,7 +17,7 @@ export function supportNavigation(current: SupportNavigation, target: 'back' | '
 }
 
 /** Mounted with the account/session/service scope as its key by ProfileScreen. */
-export function ProfileSupportPanel({ settings, revision }: { settings: AppSettings; revision: number }) {
+export function ProfileSupportPanel({ settings, revision, active }: { settings: AppSettings; revision: number; active: boolean }) {
     const theme = getThemePalette(settings.themeMode)
     const styles = { row: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: spacing.sm }, item: { gap: spacing.sm, borderTopWidth: 1, borderColor: theme.surfaceBorderSoft, paddingTop: spacing.md }, meta: { color: theme.textMuted, fontSize: 13, lineHeight: 19 }, title: { color: theme.text, fontSize: 15, fontWeight: '700' as const } }
     const [tickets, setTickets] = useState<SupportTicket[]>([])
@@ -43,6 +43,7 @@ export function ProfileSupportPanel({ settings, revision }: { settings: AppSetti
     const access = supportTicketAccess(settings, ticket)
     useEffect(() => { mounted.current = true; return () => { mounted.current = false; reviews.current.invalidate(); inputGeneration.current++ } }, [])
     useEffect(() => {
+        if (!active) return
         const controller = new AbortController(), review = reviews.current.beginRead()
         setLoading(true); setError('')
         void fetchAccountSupportTickets(settings, controller.signal).then(rows => {
@@ -57,17 +58,19 @@ export function ProfileSupportPanel({ settings, revision }: { settings: AppSetti
             .finally(() => { if (!controller.signal.aborted) setLoading(false) })
         return () => { reviews.current.finishRead(review, selectedId.current, false); controller.abort() }
         // A new account/session/service mounts a new panel. Selection does not reload the list.
-    }, [revision, reload])
+    }, [revision, reload, active])
     useEffect(() => {
+        if (!active) return
         const controller = new AbortController()
-        setMessageSnapshot({ ticket: '', rows: [] }); setMessagesError(''); setMessagesLoading(!!ticketId)
+        setMessageSnapshot(previous => previous.ticket === ticketId ? previous : { ticket: ticketId, rows: [] })
+        setMessagesError(''); setMessagesLoading(!!ticketId)
         if (ticketId) void fetchSupportMessages(settings, ticketId, controller.signal).then(rows => { if (!controller.signal.aborted) setMessageSnapshot({ ticket: ticketId, rows }) })
             .catch(cause => { if (!controller.signal.aborted) setMessagesError(explain(cause)) })
             .finally(() => { if (!controller.signal.aborted) setMessagesLoading(false) })
         return () => controller.abort()
-    }, [ticketId, revision, reload])
+    }, [ticketId, revision, reload, active])
     function canEdit() {
-        return canEditCustomerSupportInput({ mounted: mounted.current, writing: submitting.current, locked: draftLocked.current,
+        return active && canEditCustomerSupportInput({ mounted: mounted.current, writing: submitting.current, locked: draftLocked.current,
             generation: inputGeneration.current, selection: selectedId.current }, capturedGeneration, ticketId)
     }
     function edit(set: (value: string) => void, next: string) { if (canEdit()) set(next) }
@@ -135,7 +138,7 @@ export function ProfileSupportPanel({ settings, revision }: { settings: AppSetti
         {!access.ownAccount && <Text style={styles.meta}>Return to your own account to send messages or feedback.</Text>}
         {!!uncertain && <Text style={styles.meta}>This request may have been saved. Refresh and review the conversation before sending again. Your draft is kept.</Text>}
         {conflict && <Text style={styles.meta}>The conversation changed. Refresh and review it before submitting. Your draft is kept.</Text>}
-        {loading && <Text accessibilityRole='progressbar' style={styles.meta}>Loading conversations…</Text>}
+        {loading && !tickets.length && <Text accessibilityRole='progressbar' style={styles.meta}>Loading conversations…</Text>}
         {mode === 'list' && !loading && !error && !tickets.length && <Text style={styles.meta}>No support tickets yet.</Text>}
         {mode === 'list' && tickets.map(row => <View key={row.id} style={styles.item}>
             <Text style={styles.title}>{row.subject}</Text><Text style={styles.meta}>{row.status} · {date(row.updated_at)}</Text>
@@ -144,7 +147,7 @@ export function ProfileSupportPanel({ settings, revision }: { settings: AppSetti
         </View>)}
         {mode !== 'list' && <View key={`support-form:${inputKey}:${ticketId}:${mode}`} style={styles.item}>
             <SectionTitle eyebrow='Support' title={ticketId ? ticket?.subject || 'Conversation' : 'New ticket'} />
-            {messagesLoading && <Text accessibilityRole='progressbar' style={styles.meta}>Loading conversation…</Text>}
+            {messagesLoading && !messages.length && <Text accessibilityRole='progressbar' style={styles.meta}>Loading conversation…</Text>}
             {messages.map(row => <View key={row.id} style={styles.item}><Text style={styles.title}>{row.sender_name || (row.sender_id === settings.userId ? 'You' : 'Support')}</Text><Text selectable style={styles.meta}>{row.body}</Text>{!!row.screenshot_jpeg && <Image resizeMode='contain' source={{ uri: 'data:image/jpeg;base64,' + row.screenshot_jpeg }} style={{ width: '100%', height: 360 }} />}<Text style={styles.meta}>{date(row.created_at)}</Text></View>)}
             {ticket?.status === 'closed' ? <>
                 <Text style={styles.meta}>This conversation is resolved. Start a new ticket if you need more help.</Text>

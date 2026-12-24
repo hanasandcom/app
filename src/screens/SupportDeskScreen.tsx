@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Image, Alert, AppState, View, type ScrollView } from 'react-native'
+import { Image, Alert, AppState, Pressable, View, type ScrollView } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
+import { History, Inbox, Search, X } from 'lucide-react-native'
 import { randomUUID } from 'expo-crypto'
 import type { AppSettings } from '../types'
 import type { SupportMessage } from '../lib/profile-api'
@@ -50,7 +51,8 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
             reading: !!reading.current, writing: !!writing.current, locked: locked.current, ticket: id, selected: selectedId.current, generation: inputEpoch.current, capturedGeneration: inputGeneration })
     }
     const meta = { color: theme.textMuted, fontSize: 13, lineHeight: 20 }
-    const row = { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 }
+    const iconButton = { width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder,
+        alignItems: 'center' as const, justifyContent: 'center' as const }
     function hide() {
         epoch.current++; review.current++; inputEpoch.current++; queued.current = false
         reading.current?.abort(); reading.current = null
@@ -82,7 +84,7 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
         const timer = setInterval(() => void load(false), 30_000)
         return () => clearInterval(timer)
     }, [focused, foreground])
-    sync.current = () => { setCustomerRevision(value => value + 1); void load(false) }
+    sync.current = () => { if (!live.current || !visible.current) return; setCustomerRevision(value => value + 1); void load(false) }
     const liveEnabled = desk?.realtime === true
     useEffect(() => {
         if (!focused || !foreground || !liveEnabled) return
@@ -174,11 +176,13 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
                 return next === 'closed' ? 'Conversation resolved.' : 'Conversation reopened.'
             })
     }
-    function showResolvedQueue() {
-        const next = { ...applied.current, status: 'resolved' as const }
-        applied.current = next
-        setFilters(next)
-        void load(false, '')
+    const historyOpen = applied.current.status === 'resolved'
+    function toggleHistory() {
+        const status = historyOpen ? 'open' : 'resolved'
+        applied.current = { ...applied.current, status }
+        setFilters(current => ({ ...current, status }))
+        setFilterOpen(false)
+        scroll.current?.scrollTo({ y: 0, animated: false })
     }
     function account(field: 'password' | 'email', value: string) {
         if (!ticket || !desk) return
@@ -190,15 +194,22 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
             return field === 'password' ? 'Password changed. Existing customer sessions were revoked.' : 'Customer email address changed.'
         })
     }
-    return <Screen title='Support' scrollViewRef={scroll}>
+    const actions = desk?.isSupport && <View style={{ flexDirection: 'row', gap: 10 }}>
+        <Pressable accessibilityRole='button' accessibilityLabel={filterOpen ? 'Hide filters' : 'Find conversations'}
+            accessibilityState={{ expanded: filterOpen }} hitSlop={5} style={iconButton}
+            onPress={() => { review.current++; setFilterOpen(value => !value); scroll.current?.scrollTo({ y: 0, animated: false }) }}>
+            {filterOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={theme.text} />}
+        </Pressable>
+        {!ticket && <Pressable accessibilityRole='button' accessibilityLabel={historyOpen ? 'View open conversations' : 'View resolved conversations'}
+            hitSlop={5} style={iconButton} onPress={toggleHistory}>
+            {historyOpen ? <Inbox size={20} color={theme.text} /> : <History size={20} color={theme.text} />}
+        </Pressable>}
+    </View>
+    return <Screen title='Support' scrollViewRef={scroll} right={actions}>
         <InlineNotice message={error} /><InlineNotice message={notice} tone='success' />
         {uncertain && <InlineNotice message='Refresh and review the conversation before another change. Server work may continue after this screen closes.' />}
-        {!visible.current && <Text style={meta}>Support is paused while this screen is inactive.</Text>}
-        {desk?.isSupport === false && <View style={{ display: visible.current ? 'flex' : 'none' }}>
-            <ProfileSupportPanel settings={settings} revision={customerRevision} />
-        </View>}
-        {desk?.isSupport && visible.current && <>
-            <View style={row}><PillButton small label={filterOpen ? 'Hide filters' : 'Find conversations'} onPress={() => { review.current++; setFilterOpen(value => !value) }} /></View>
+        {desk?.isSupport === false && <ProfileSupportPanel settings={settings} revision={customerRevision} active={focused && foreground} />}
+        {desk?.isSupport && <>
             {filterOpen && <SupportDeskFilters filters={filters} disabled={busy || loading}
                 onChange={value => { review.current++; setFilters(value) }} onApply={() => {
                     try { deskFilterQuery(filters); applied.current = { ...filters }; setFilterOpen(false); void load(false) }
@@ -237,10 +248,7 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
                 <PillButton small label={item.status === 'closed' ? 'Reopen' : 'Open'} disabled={busy || loading} onPress={() => select(item)} />
             </GlassCard>)}
             {!ticket && !visibleDeskTickets(desk.tickets, applied.current.status).length && (resolvedOnlyQueue
-                ? <View style={{ gap: 8 }}>
-                    <Text style={meta}>No open conversations. {desk.tickets.length} recent conversations are resolved.</Text>
-                    <PillButton small label='View resolved conversations' onPress={showResolvedQueue} />
-                </View>
+                ? <Text style={meta}>No open conversations. {desk.tickets.length} recent conversations are resolved.</Text>
                 : <Text style={meta}>No conversations match these filters.</Text>)}
         </>}
     </Screen>

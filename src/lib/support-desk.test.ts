@@ -159,3 +159,14 @@ test('verified customer live updates start before the first ticket is created', 
     expect(source).toContain('const liveEnabled = desk?.realtime === true')
     expect(source).not.toContain('desk.tickets.some(item => item.status !== \'closed\')')
 })
+
+test('backgrounding pauses Support reads without hiding the desk or resetting the same conversation', () => {
+    const deskScreen = readFileSync(new URL('../screens/SupportDeskScreen.tsx', import.meta.url).pathname, 'utf8')
+    const panel = readFileSync(new URL('../components/ProfileSupportPanel.tsx', import.meta.url).pathname, 'utf8')
+    expect(deskScreen).toContain('{desk?.isSupport && <>')
+    expect(deskScreen).toContain('revision={customerRevision} active={focused && foreground}')
+    expect(deskScreen).toContain('if (!focused || !foreground || !liveEnabled) return')
+    expect(deskScreen).toContain('return () => clearInterval(timer)')
+    expect(panel.match(/if \(!active\) return/g)).toHaveLength(2)
+    expect(panel).toContain('previous.ticket === ticketId ? previous :')
+})
