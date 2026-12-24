@@ -229,11 +229,18 @@ export function portalMessages(items: PromptPortalItem[]): WorkspaceMessage[] {
         ]
     })
 }
-// The broker expires a live request in 12 minutes. Allow a minute for clock
+// Allow one minute beyond the 12-minute inactivity timeout for clock
 // skew and reconciliation before releasing an orphaned assistant placeholder.
 export const turnExpiryMs = 13 * 60_000
+export function lastTurnActivity(message: WorkspaceMessage, now: number) {
+    let latest = message.createdAt
+    for (const time of [message.metadata?.retryStartedAt, message.metadata?.lastProgressAt]) {
+        if (typeof time === 'number' && time > latest && time <= now) latest = time
+    }
+    return latest
+}
 export function expiredTurn(message: WorkspaceMessage, now: number) {
-    return message.role === 'assistant' && message.pending && !message.metadata?.promptPortalId && now - Number(message.metadata?.retryStartedAt || message.createdAt) >= turnExpiryMs
+    return message.role === 'assistant' && message.pending && !message.metadata?.promptPortalId && now - lastTurnActivity(message, now) >= turnExpiryMs
 }
 export function workspaceMessages(messages: WorkspaceMessage[], portal: PromptPortalItem[], now = Date.now()): WorkspaceMessage[] {
     return [...messages, ...portalMessages(portal)]
@@ -568,6 +575,9 @@ export async function runHanasandPrompt(
                     maxTokens: 4096, temperature: 0.35,
                 }))
                 sent = true
+                refreshIdleTimeout()
+            }
+            function refreshIdleTimeout() {
                 clearTimeout(timeout)
                 timeout = setTimeout(() => finish(new Error('The live model has not finished this turn. Refresh the conversation before sending again.')), 12 * 60_000)
             }
@@ -593,7 +603,11 @@ export async function runHanasandPrompt(
                         submitWhenReady()
                         return
                     }
-                    if (!sent || body.conversationId !== conversationId || (assistantMessageId && body.assistantMessageId && body.assistantMessageId !== assistantMessageId)) return
+                    const turnId = body.assistantMessageId ?? body.turnId
+                    if (!sent || body.conversationId !== conversationId || (assistantMessageId && turnId && turnId !== assistantMessageId)) return
+                    if ((!assistantMessageId || turnId === assistantMessageId) && (body.type === 'prompt_tool' || (body.type === 'prompt_delta' && body.delta))) {
+                        refreshIdleTimeout()
+                    }
                     if (body.type === 'prompt_tool') {
                         const id = String(body.toolId || `tool-${toolUses.length}`)
                         const index = toolUses.findIndex(tool => tool.id === id)

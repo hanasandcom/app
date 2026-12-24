@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
 const calls: Array<{ url: string; init: RequestInit }> = []
 let payload: unknown = { conversations: [] }
 let status = 200
@@ -43,6 +43,12 @@ class FakeSocket {
         }
         FakeSocket.sent.push(request)
         queueMicrotask(() => {
+            if (socketMode === 'heartbeats') {
+                const tool = { type: 'prompt_tool', conversationId: request.conversationId, toolId: 'task', toolState: 'running', toolProgressLabel: 'Working' }
+                for (const assistantMessageId of ['other', request.assistantMessageId, request.assistantMessageId]) {
+                    this.onmessage?.({ data: JSON.stringify({ ...tool, assistantMessageId }) })
+                }
+            }
             if (socketMode === 'broker-error') {
                 this.onmessage?.({ data: JSON.stringify({ type: 'prompt_error', conversationId: request.conversationId, error: 'Broker busy' }) })
                 return
@@ -478,4 +484,23 @@ it('writes directly to the API when the website is unavailable', async () => {
         ['PUT', base + '/' + chat.id + '/messages'], ['DELETE', base + '/' + chat.id],
     ])
     expect(calls[3].init.body).toBe('{}')
+})
+
+it('rearms the idle timeout on repeated matching tool activity only', async () => {
+    socketMode = 'heartbeats'
+    const timers = spyOn(globalThis, 'setTimeout')
+    try {
+        const reply = await api.runHanasandPrompt(settings, 'chat', 'test', [], () => {}, new AbortController().signal, undefined, undefined, [], 'answer')
+        expect(timers.mock.calls.filter(call => call[1] === 12 * 60_000)).toHaveLength(3)
+        expect(reply.toolUses).toHaveLength(1)
+    } finally { timers.mockRestore() }
+})
+
+it('expires recovered turns from the most recent progress or retry', () => {
+    const row = { id: 'a', role: 'assistant' as const, content: '', createdAt: 1, pending: true }
+    const now = api.turnExpiryMs * 2
+    const active = { ...row, metadata: { lastProgressAt: now, retryStartedAt: 2 } }
+    expect(api.expiredTurn(active, now)).toBeFalse()
+    expect(api.expiredTurn(active, now + api.turnExpiryMs)).toBeTrue()
+    expect(api.expiredTurn({ ...row, metadata: { lastProgressAt: now + 1 } }, now)).toBeTrue()
 })

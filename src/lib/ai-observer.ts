@@ -22,7 +22,7 @@ export function mergeObserverTurn(messages: WorkspaceMessage[], event: Record<st
         return rows
     }
     if (!assistant?.pending || assistant.role !== 'assistant') return messages
-    const next = { ...assistant }
+    const next: WorkspaceMessage = { ...assistant, metadata: { ...assistant.metadata, lastProgressAt: Date.now() } }
     if (event.type === 'prompt_tool') {
         const activities = assistant.toolActivities?.slice() || []
         const toolId = String(event.toolId || 'activity')

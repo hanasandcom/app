@@ -35,7 +35,7 @@ import { loadGalleryAlbumImage } from '../lib/gallery-albums'
 import { uploadPrivateChatAttachment } from '../lib/workspace-data'
 import { InlineNotice, Screen, useBottomBarScrollReporter } from '../components/ui'
 import { MarkdownView } from '../components/MarkdownView'
-import { createAiConversation, deleteAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, patchAiConversation, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, expiredTurn, turnExpiryMs, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem, type AiPromptImage } from '../lib/ai-workspace'
+import { createAiConversation, deleteAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, patchAiConversation, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, expiredTurn, lastTurnActivity, turnExpiryMs, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem, type AiPromptImage } from '../lib/ai-workspace'
 import { spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
 import { appText, useAppLanguage } from '../lib/localization'
@@ -323,7 +323,7 @@ export function HomeScreen({
     const [, refreshExpiredTurn] = useState(0)
     const now = Date.now()
     const pendingRow = chatRows.find(row => row.role === 'assistant' && row.pending && !expiredTurn(row, now))
-    const pendingUntil = pendingRow && Number(pendingRow.metadata?.retryStartedAt || pendingRow.createdAt)
+    const pendingUntil = pendingRow && lastTurnActivity(pendingRow, now)
     useEffect(() => {
         if (pendingUntil === undefined || !isFocused) return
         const timer = setTimeout(() => refreshExpiredTurn(value => value + 1), Math.max(0, pendingUntil + turnExpiryMs - Date.now()))
@@ -829,8 +829,8 @@ export function HomeScreen({
             if (!valid()) return
             const context = conversationContext(chatRows.slice(0, userIndex), [])
             const reply = await runHanasandPrompt(settings, activeConversationId, user.content, context,
-                content => replace({ ...draft, content }), controller.signal,
-                tools => replace({ ...draft, toolProgressLabel: tools?.at(-1)?.name, toolActivities: publicAiToolActivities(tools) }),
+                content => replace({ ...draft, content, metadata: { ...metadata, lastProgressAt: Date.now() } }), controller.signal,
+                tools => replace({ ...draft, metadata: { ...metadata, lastProgressAt: Date.now() }, toolProgressLabel: tools?.at(-1)?.name, toolActivities: publicAiToolActivities(tools) }, true),
                 onRefreshSession, images, answer.id, undefined, files, { recoverResponse: true })
             replace({ ...draft, content: reply.message, pending: false, durationMs: reply.durationMs, artifacts: reply.artifacts,
                 toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries }, true)
@@ -958,16 +958,14 @@ export function HomeScreen({
             const design = !promptImages.length ? widgetDesign(trimmed, routeItems) : undefined
             const reply = await runHanasandPrompt(settings, conversation.id, trimmed, design ? [] : context, content => {
                 if (design) return
-                if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, content, pending: true } : item), false)
+                if (!controller.signal.aborted) void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, metadata: { ...item.metadata, lastProgressAt: Date.now() }, content, pending: true } : item), false)
             }, controller.signal, toolUses => {
                 if (controller.signal.aborted) return
                 const latest = toolUses?.filter(tool => tool.state === 'running').at(-1)
                 const progress = latest?.name
                 if (voiceCall && progress && latest?.id === 'selection') call.progress(progress)
                 const activities = publicAiToolActivities(toolUses)
-                const current = aiMessagesRef.current.find(item => item.id === assistantId)
-                if (current?.toolProgressLabel === progress && JSON.stringify(current?.toolActivities) === JSON.stringify(activities)) return
-                void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
+                void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, metadata: { ...item.metadata, lastProgressAt: Date.now() }, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
             }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, design ? { layoutPrompt: design.prompt } : { visibleVmIds: visibleIds, voiceLanguage, voiceVmName, stream: voiceCall ? uploadStream : undefined })
             if (design && !controller.signal.aborted && currentAccountScope.current === accountScope) reply.message = await design.apply(reply.message)
             if (needsDesktop(reply, promptImages.length)) {
