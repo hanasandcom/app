@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, AppState, Keyboard, Pressable, View, type ScrollView } from 'react-native'
 import { Text } from '../components/LocalizedText'
-import { Plus, Search, SearchX, X } from 'lucide-react-native'
-import Svg, { Circle, Defs, Line, Path, RadialGradient, Stop } from 'react-native-svg'
+import { Eye, Plus, Search, SearchX, X } from 'lucide-react-native'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
@@ -188,29 +187,15 @@ function message(cause: unknown) { return cause instanceof Error ? cause.message
 
 function WatchlistEmpty({ filtered, writable, clear }: { filtered: boolean; writable: boolean; clear: () => void }) {
     const theme = useAppTheme()
+    const Icon = filtered ? SearchX : Eye
     return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 28, gap: 10 }}>
-        {filtered ? <SearchX size={42} color={theme.textSoft} strokeWidth={1.5} /> :
-            <Svg width={174} height={150} viewBox='0 0 174 150' accessible={false}>
-                <Defs>
-                    <RadialGradient id='glow' cx='50%' cy='50%' r='50%'>
-                        <Stop offset='0%' stopColor={theme.accent} stopOpacity={0.18} />
-                        <Stop offset='100%' stopColor={theme.accent} stopOpacity={0} />
-                    </RadialGradient>
-                </Defs>
-                <Circle cx={87} cy={75} r={75} fill='url(#glow)' />
-                {[21, 40, 59].map(r => <Circle key={r} cx={87} cy={75} r={r} stroke={theme.surfaceBorder} fill='none' />)}
-                <Path d='M87 16 V134 M28 75 H146' stroke={theme.surfaceBorderSoft} />
-                <Path d='M87 75 L87 16 A59 59 0 0 1 136 42 Z' fill={theme.accent} opacity={0.15} />
-                <Line x1={87} y1={75} x2={136} y2={42} stroke={theme.accent} strokeWidth={2} strokeLinecap='round' />
-                {[[87, 75], [62, 53], [103, 106], [119, 40]].map(([cx, cy], i) =>
-                    <Circle key={cx} cx={cx} cy={cy} r={i === 0 ? 5 : 3.5} fill={i === 0 || i === 3 ? theme.accent : theme.textMuted} />)}
-            </Svg>}
-        <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 21, fontWeight: '700', textAlign: 'center' }}>
+        <Icon size={36} strokeWidth={1.5} color={theme.textMuted} />
+        <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 17, fontWeight: '600', textAlign: 'center' }}>
             {filtered ? 'No matching terms' : 'No watch terms yet'}
         </Text>
-        {filtered ? <PillButton small label='Clear filters' onPress={clear} /> :
+        {filtered ? <PillButton small label='Clear filters' onPress={clear} /> : writable &&
             <Text style={{ color: theme.textMuted, fontSize: 15, lineHeight: 22, maxWidth: 280, textAlign: 'center' }}>
-                {writable ? 'Tap + to monitor a company, domain, threat actor or keyword.' : 'Watch terms added by your organization will appear here.'}
+                Tap + to monitor a company, domain, threat actor or keyword.
             </Text>}
     </View>
 }

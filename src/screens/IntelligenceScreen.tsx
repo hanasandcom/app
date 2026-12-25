@@ -257,15 +257,11 @@ function DeliveryState({ error, access, filtered, onSearch }: { error: string; a
     const title = access === 401 ? 'Sign in again' : access === 403 ? 'Access required' : error ? 'Delivery health unavailable'
         : filtered ? 'No matching deliveries' : 'No deliveries yet'
     const detail = access === 401 ? 'Your session has expired. Sign in again to see delivery health.'
-        : error || (filtered ? 'Try a different search or change the delivery status.' : 'Delivery times and alerts will appear here as records arrive.')
+        : error || (filtered ? 'Try a different search or change the delivery status.' : '')
     return <View style={{ alignItems: 'center', paddingHorizontal: 20, paddingVertical: 54, gap: 12 }}>
-        <View style={{ width: 108, height: 108, borderRadius: 54, borderWidth: 1, borderColor: theme.surfaceBorderSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 8 }}>
-            <View style={{ width: 80, height: 80, borderRadius: 40, backgroundColor: theme.surfaceStrong, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon size={36} strokeWidth={1.6} color={error ? theme.warning : theme.text} />
-            </View>
-        </View>
-        <Heading>{title}</Heading>
-        <Text style={{ textAlign: 'center', color: theme.textMuted, fontSize: 15, lineHeight: 22, maxWidth: 280 }}>{detail}</Text>
+        <Icon size={36} strokeWidth={1.5} color={theme.textMuted} />
+        <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 17, fontWeight: '600', textAlign: 'center' }}>{title}</Text>
+        {!!detail && <Text style={{ textAlign: 'center', color: theme.textMuted, fontSize: 15, lineHeight: 22, maxWidth: 280 }}>{detail}</Text>}
         {!error && filtered && onSearch && <PillButton small label='Edit filters' onPress={onSearch} />}
     </View>
 }

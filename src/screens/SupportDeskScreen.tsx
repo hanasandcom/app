@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Image, Alert, AppState, Pressable, View, type ScrollView } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
-import { History, Inbox, Search, X } from 'lucide-react-native'
-import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg'
+import { History, Inbox, MessageSquare, Search, X } from 'lucide-react-native'
 import { randomUUID } from 'expo-crypto'
 import type { AppSettings } from '../types'
 import type { SupportMessage } from '../lib/profile-api'
@@ -260,23 +259,7 @@ function date(value: string) { return Number.isFinite(Date.parse(value)) ? new D
 function EmptySupportInbox() {
     const theme = useAppTheme()
     return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 28, gap: 8 }}>
-        <Svg width={184} height={150} viewBox='0 0 184 150' accessible={false}>
-            <Defs>
-                <RadialGradient id='inboxGlow' cx='50%' cy='50%' r='50%'>
-                    <Stop offset='0%' stopColor={theme.success} stopOpacity={0.28} />
-                    <Stop offset='100%' stopColor={theme.success} stopOpacity={0} />
-                </RadialGradient>
-            </Defs>
-            <Circle cx={92} cy={75} r={75} fill='url(#inboxGlow)' />
-            <Circle cx={92} cy={75} r={60} fill='none' stroke={theme.success} strokeOpacity={0.22} strokeDasharray='3 6' />
-            <Path d='M68 44 H116 Q132 44 132 60 V84 Q132 100 116 100 H88 L67 114 V100 Q52 100 52 84 V60 Q52 44 68 44Z'
-                fill={theme.surface} stroke={theme.textMuted} strokeWidth={2} strokeLinejoin='round' />
-            <Path d='M70 65 H111 M70 79 H95' stroke={theme.textSoft} strokeWidth={4} strokeLinecap='round' />
-            <Circle cx={125} cy={96} r={21} fill={theme.success} stroke={theme.background} strokeWidth={4} />
-            <Path d='M117 96 L123 102 L134 90' fill='none' stroke={theme.background} strokeWidth={3} strokeLinecap='round' strokeLinejoin='round' />
-            <Path d='M45 29 L47 36 L54 38 L47 40 L45 47 L43 40 L36 38 L43 36Z M143 45 L145 50 L150 52 L145 54 L143 59 L141 54 L136 52 L141 50Z' fill={theme.success} />
-        </Svg>
-        <Text accessibilityRole='header' style={{ fontSize: 21, fontWeight: '700', color: theme.text, textAlign: 'center' }}>No open conversations</Text>
-        <Text style={{ fontSize: 15, lineHeight: 22, color: theme.textMuted, textAlign: 'center', maxWidth: 280 }}>New support requests will appear here.</Text>
+        <MessageSquare size={36} strokeWidth={1.5} color={theme.textMuted} />
+        <Text accessibilityRole='header' style={{ fontSize: 17, fontWeight: '600', color: theme.text, textAlign: 'center' }}>No open conversations</Text>
     </View>
 }
