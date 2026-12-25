@@ -218,7 +218,7 @@ describe('shared mobile AI workspace', () => {
         const updates: string[] = []
         completionArtifacts = [{ type: 'mail_search_results', data: { query: 'photoshoot', results: [{ messageId: 'mail-1', mailboxUser: 'mail@example.test', subject: 'Photoshoot', from: [{ email: 'sender@example.test' }], extra: 'discard' }] } }]
         const result = await api.runHanasandPrompt(settings, 'stable-conversation', 'New prompt', [{ role: 'assistant', content: 'Previous answer' }], text => updates.push(text), new AbortController().signal)
-        expect(FakeSocket.sent).toEqual([{ type: 'prompt_request', conversationId: 'stable-conversation', clientName: 'Model', messages: [{ role: 'assistant', content: 'Previous answer' }, { role: 'user', content: 'New prompt' }], maxTokens: 4096, temperature: 0.35 }])
+        expect(FakeSocket.sent).toEqual([{ type: 'prompt_request', conversationId: 'stable-conversation', clientName: 'Model', messages: [{ role: 'assistant', content: 'Previous answer' }, { role: 'user', content: 'New prompt' }], temperature: 0.35 }])
         expect(updates).toEqual(['Hello'])
         expect(result.message).toBe('Hello world')
         expect(result.artifacts).toEqual([{ type: 'mail_search_results', data: { query: 'photoshoot', results: [{ messageId: 'mail-1', mailboxUser: 'mail@example.test', subject: 'Photoshoot', from: [{ email: 'sender@example.test' }] }] } }])

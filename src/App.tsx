@@ -3,7 +3,9 @@ import { widgetPage } from './lib/widgets'
 import { caseWebsitePath, monitoringCaseInWorkspace, websitePageUrl, type WebsiteCaseRef } from './lib/workspace-links'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef } from '@react-navigation/native'
-import { BottomTabBar, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
+import { MorphingTabBar } from './components/MorphingTabBar'
+import { tabBarCollapseChange } from './lib/tab-bar-scroll'
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { ActivityIndicator, Alert, Animated, AppState, Platform, Pressable, StyleSheet, Keyboard, View } from 'react-native'
@@ -104,7 +106,6 @@ export default function App() {
     const refreshSources = useRef(new Set<string>())
     const resumeCollapsedAfterRefresh = useRef(false)
     const [listRefreshing, setListRefreshing] = useState(false)
-    const tabBarMotion = useRef(new Animated.Value(0)).current
     const [organizations, setOrganizations] = useState<Organization[]>([])
     const [organizationError, setOrganizationError] = useState('')
     const [organizationRevision, setOrganizationRevision] = useState(0)
@@ -532,16 +533,6 @@ export default function App() {
 
     const activePalette = getThemePalette(settings.themeMode)
 
-    useEffect(() => {
-        Animated.spring(tabBarMotion, {
-            toValue: tabBarCollapsed ? 1 : 0,
-            stiffness: 230,
-            damping: 24,
-            mass: 0.85,
-            useNativeDriver: true,
-        }).start()
-    }, [tabBarCollapsed, tabBarMotion])
-
     const reportRefreshState = useCallback((source: string, active: boolean) => {
         const sources = refreshSources.current
         const previousSize = sources.size
@@ -561,11 +552,9 @@ export default function App() {
     function reportContentScroll(offsetY: number, inverted = false) {
         const previous = previousScrollOffset.current
         previousScrollOffset.current = offsetY
-        if (listRefreshing) return
-        if (previous === null) return
-        const delta = (offsetY - previous) * (inverted ? -1 : 1)
-        if (delta > 7) setTabBarCollapsed(true)
-        else if (delta < -7 || (!inverted && offsetY <= 12)) setTabBarCollapsed(false)
+        if (refreshSources.current.size) return
+        const collapsed = tabBarCollapseChange(previous, offsetY, inverted)
+        if (collapsed !== undefined) setTabBarCollapsed(collapsed)
     }
 
     const activeOrganization = organizations.find(item => item.id === settings.selectedOrganizationId)
@@ -682,27 +671,7 @@ export default function App() {
                             >
                                 <Tab.Navigator
                                     initialRouteName='Intelligence'
-                                    tabBar={props => {
-                                        const barOpacity = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [1, 0] })
-                                        const bubbleOpacity = tabBarMotion.interpolate({ inputRange: [0, 0.7, 1], outputRange: [0, 0, 1] })
-                                        const barTranslateY = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [0, 54] })
-                                        const bubbleScale = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [0.65, 1] })
-                                        const bubbleTranslateY = tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [18, 0] })
-                                        return (
-                                            <View pointerEvents='box-none' style={StyleSheet.absoluteFill}>
-                                                <Animated.View pointerEvents={tabBarCollapsed ? 'none' : 'auto'} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, opacity: barOpacity, transform: [{ translateY: barTranslateY }, { scale: tabBarMotion.interpolate({ inputRange: [0, 1], outputRange: [1, 0.94] }) }] }}>
-                                                    <BottomTabBar {...props} />
-                                                </Animated.View>
-                                                <Animated.View pointerEvents={tabBarCollapsed ? 'auto' : 'none'} style={{ position: 'absolute', left: 14, bottom: Platform.OS === 'ios' ? 20 : 18, opacity: bubbleOpacity, transform: [{ translateY: bubbleTranslateY }, { scale: bubbleScale }] }}>
-                                                    <Pressable accessibilityRole='button' accessibilityLabel='Show navigation' onPress={() => setTabBarCollapsed(false)} style={{ width: 54, height: 54, borderRadius: 27, overflow: 'hidden', borderWidth: 1, borderColor: activePalette.surfaceBorder }}>
-                                                        <BlurView intensity={82} tint={settings.themeMode === 'light' ? 'light' : 'dark'} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: settings.themeMode === 'light' ? 'rgba(246,246,242,0.72)' : 'rgba(18,18,17,0.68)' }}>
-                                                            <Menu color={activePalette.text} size={21} strokeWidth={2.1} />
-                                                        </BlurView>
-                                                    </Pressable>
-                                                </Animated.View>
-                                            </View>
-                                        )
-                                    }}
+                                    tabBar={props => <MorphingTabBar {...props} collapsed={tabBarCollapsed} onExpand={() => setTabBarCollapsed(false)} />}
                                     screenOptions={({ route }) => ({
                                         headerShown: false,
                                         tabBarShowLabel: true,
@@ -711,23 +680,13 @@ export default function App() {
                                         tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
                                         tabBarStyle: {
                                             position: 'absolute',
-                                            bottom: Platform.OS === 'ios' ? 24 : 20,
-                                            width: '90%',
-                                            alignSelf: 'center',
-                                            start: '5%',
-                                            end: '5%',
-                                            left: '5%',
-                                            right: '5%',
                                             height: Platform.OS === 'ios' ? 66 : 62,
                                             paddingBottom: Platform.OS === 'ios' ? 7 : 5,
                                             paddingTop: 5,
-                                            borderRadius: 30,
-                                            backgroundColor: settings.themeMode === 'light' ? 'rgba(246,246,242,0.82)' : 'rgba(18,18,17,0.86)',
-                                            borderWidth: 1,
-                                            borderColor: activePalette.surfaceBorder,
-                                            borderTopWidth: 1.2,
+                                            backgroundColor: 'transparent',
+                                            borderTopWidth: 0,
+                                            elevation: 0,
                                         },
-                                        tabBarBackground: () => <BlurView intensity={72} tint={settings.themeMode === 'light' ? 'light' : 'dark'} style={[StyleSheet.absoluteFill, { borderRadius: 30, overflow: 'hidden' }]} />,
                                         tabBarActiveTintColor: activePalette.text,
                                         tabBarInactiveTintColor: activePalette.textSoft,
                                         tabBarItemStyle: {

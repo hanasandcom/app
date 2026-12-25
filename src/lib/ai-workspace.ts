@@ -572,7 +572,7 @@ export async function runHanasandPrompt(
                     } : undefined,
                     ...(call.length ? { priority: 'instant', voiceVmName: options?.voiceVmName } : {}),
                     messages: [...call, ...context.map(({ role, content }) => ({ role, content })), { role: 'user', content: options?.layoutPrompt ?? content }],
-                    maxTokens: 4096, temperature: 0.35,
+                    temperature: 0.35,
                 }))
                 sent = true
                 refreshIdleTimeout()

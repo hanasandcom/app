@@ -1,3 +1,4 @@
+import { ThinkingIndicator } from '../components/ThinkingIndicator'
 import { VisualizationCard } from '../components/VisualizationCard'
 import type { Visualization } from '../lib/visualization'
 import { publicAnswer } from '../lib/ai-transcript'
@@ -136,7 +137,7 @@ export function GuestChat({ settings, profile }: Props) {
                         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>{message.thumbnails?.map(uri => <Image key={uri} source={{ uri }} style={{ width: 60, height: 60, borderRadius: 10 }} />)}</View>
                         {!!message.content && <Text style={{ color: theme.text }}>{message.content}</Text>}
                     </View>)}
-                {pending !== null && <Text style={{ color: theme.textMuted }}>{pending || 'Thinking…'}</Text>}
+                {pending === '' ? <ThinkingIndicator /> : pending !== null && <Text style={{ color: theme.textMuted }}>{pending}</Text>}
             </ScrollView>
             {!!error && <InlineNotice message={error} />}
             {!!images.length && <ScrollView horizontal style={{ flexGrow: 0 }}>{images.map(image => <Pressable key={image.uri} accessibilityLabel='Remove image' onPress={() => setImages(images.filter(item => item !== image))}>

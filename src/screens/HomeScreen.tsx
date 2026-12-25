@@ -1,3 +1,5 @@
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { safeAreaTopInset } from '../lib/safe-area'
 import { ChatHistoryStatus } from '../components/ChatHistoryStatus'
 import { chatHistoryState } from '../lib/composer-layout'
 import { VisualizationCard } from '../components/VisualizationCard'
@@ -12,13 +14,13 @@ import { LiveBrowser, updateBrowsers, type BrowserView } from '../components/Liv
 import { shortcutDefault, shortcutRoutes } from '../lib/shortcut-routes'
 import type { SiteNavigationItem } from '../data/site-navigation'
 import { HostPowerControls } from '../features/virtual-machines/HostPowerControls'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { spokenReply } from '../lib/call-reply'
 import { useAgentCall } from '../components/useAgentCall'
 import { ChatDraftInput } from '../components/ChatDraftInput'
 import { useChatViewport } from '../components/useChatViewport'
 import { useDictating } from '../components/VoiceTextInput'
-import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Alert, Animated, AppState, FlatList, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text, TextInput } from '../components/LocalizedText'
 import { randomUUID } from 'expo-crypto'
 import * as ImagePicker from 'expo-image-picker'
@@ -27,7 +29,7 @@ import * as FileSystem from 'expo-file-system/legacy'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-worklets'
-import Svg, { Defs, LinearGradient as SvgLinearGradient, Mask, Path, Rect, Stop, Text as SvgText } from 'react-native-svg'
+import { ThinkingIndicator } from '../components/ThinkingIndicator'
 import { Archive, ArchiveRestore, ArrowUp, Check, ChevronDown, Clock3, Ellipsis, Eye, EyeOff, ImagePlus, Mail, Paperclip, Pencil, Phone, PhoneOff, Pin, Sparkles, Trash2, X } from 'lucide-react-native'
 import type { AiChatMessage, AiRunDetails, AiStructuredArtifact, AppSettings } from '../types'
 import { fetchDesktopAgentStatus, isHanasandOrganizationMember, runDesktopAgentCommand } from '../lib/api'
@@ -38,7 +40,7 @@ import { MarkdownView } from '../components/MarkdownView'
 import { createAiConversation, deleteAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, patchAiConversation, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, expiredTurn, lastTurnActivity, turnExpiryMs, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem, type AiPromptImage } from '../lib/ai-workspace'
 import { spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
-import { appText, useAppLanguage } from '../lib/localization'
+import { appText } from '../lib/localization'
 
 const historyTranslations = {
     nb: { 'Conversation history': 'Samtalehistorikk', 'What can I help you with?': 'Hva kan jeg hjelpe deg med?', 'Chat history': 'Samtalehistorikk', 'New chat': 'Ny chat', Archived: 'Arkivert', Pinned: 'Festet', 'More actions': 'Flere handlinger', 'Rename conversation': 'Gi samtalen nytt navn', 'Conversation name': 'Samtalenavn', 'No archived conversations.': 'Ingen arkiverte samtaler.', 'No conversations yet.': 'Ingen samtaler ennå.', Unpin: 'Løsne', Pin: 'Fest', 'Mark as read': 'Marker som lest', 'Mark as unread': 'Marker som ulest', Actions: 'Handlinger', Start: 'Start', Stop: 'Stopp', Restart: 'Start på nytt', 'Open Infra': 'Åpne Infra' },
@@ -119,7 +121,6 @@ function newChatSuggestions(conversations: AiConversation[], activeId: string) {
     }).slice(0, 3).map(item => item.text)
 }
 
-const AnimatedSvgRect = Animated.createAnimatedComponent(Rect)
 
 function publicAiToolActivities(toolUses: AiRunDetails['toolUses']): AiChatMessage['toolActivities'] {
     return toolUses?.map(tool => ({
@@ -128,49 +129,6 @@ function publicAiToolActivities(toolUses: AiRunDetails['toolUses']): AiChatMessa
         state: tool.state,
         targets: tool.targets?.map(({ id, name, type, state, canManage }) => ({ id, name, type, state, canManage })),
     }))
-}
-
-function ThinkingIndicator({ color, isLight, label: labelOverride }: { color: string; isLight: boolean; label?: string }) {
-    const position = useRef(new Animated.Value(0)).current
-    const maskId = `thinking-${useId().replace(/:/g, '')}`
-    const language = useAppLanguage()
-    const label = labelOverride || appText('Thinking...', language)
-    const highlightColor = isLight ? '#101112' : '#FFFFFF'
-    const [width, setWidth] = useState(0)
-    useEffect(() => {
-        const animation = Animated.loop(Animated.sequence([
-            Animated.timing(position, { toValue: 1, duration: 1170, easing: Easing.linear, useNativeDriver: false }),
-            Animated.timing(position, { toValue: 0, duration: 0, useNativeDriver: false }),
-        ]))
-        animation.start()
-        return () => animation.stop()
-    }, [position])
-    const sweepWidth = Math.max(40, Math.min(58, width * 0.4))
-    const translateX = position.interpolate({ inputRange: [0, 1], outputRange: [-sweepWidth, width] })
-    return <View onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 22 }}>
-        <Sparkles size={14} color={color} strokeWidth={1.8} />
-        <Text style={{ color, fontSize: 13, lineHeight: 19 }}>{label}</Text>
-        {width > 0 && <Svg pointerEvents='none' width={width} height={22} style={{ position: 'absolute', left: 0, top: 0 }}>
-            <Defs>
-                <Mask id={maskId} x='0' y='0' width={width} height='22' maskUnits='userSpaceOnUse'>
-                    <Rect x='0' y='0' width={width} height='22' fill='#000' />
-                    <Path d='M7 2.1 8.45 6.55 12.9 8 8.45 9.45 7 13.9 5.55 9.45 1.1 8 5.55 6.55Z M13.2 1.5 13.8 3.2 15.5 3.8 13.8 4.4 13.2 6.1 12.6 4.4 10.9 3.8 12.6 3.2Z' fill='none' stroke='#fff' strokeWidth='1.5' strokeLinejoin='round' />
-                    <SvgText x='20' y='16' fill='#fff' fontSize='13' fontFamily='System'>{label}</SvgText>
-                </Mask>
-                <SvgLinearGradient id={`${maskId}-gradient`} x1='0' y1='0' x2='1' y2='0'>
-                    <Stop offset='0' stopColor={highlightColor} stopOpacity='0' />
-                    <Stop offset='0.26' stopColor={highlightColor} stopOpacity='0.01' />
-                    <Stop offset='0.39' stopColor={highlightColor} stopOpacity='0.16' />
-                    <Stop offset='0.47' stopColor={highlightColor} stopOpacity='0.56' />
-                    <Stop offset='0.53' stopColor={highlightColor} stopOpacity='0.62' />
-                    <Stop offset='0.61' stopColor={highlightColor} stopOpacity='0.22' />
-                    <Stop offset='0.74' stopColor={highlightColor} stopOpacity='0.02' />
-                    <Stop offset='1' stopColor={highlightColor} stopOpacity='0' />
-                </SvgLinearGradient>
-            </Defs>
-            <AnimatedSvgRect x={translateX} y='0' width={sweepWidth} height='22' fill={`url(#${maskId}-gradient)`} mask={`url(#${maskId})`} />
-        </Svg>}
-    </View>
 }
 
 import { observeAiWorkspace } from '../lib/ai-workspace'
@@ -247,6 +205,7 @@ export function HomeScreen({
     const visibleRef = useRef(isFocused)
     visibleRef.current = isFocused
     const theme = useAppTheme()
+    const insets = useSafeAreaInsets()
     const reportBottomBarScroll = useBottomBarScrollReporter()
     const styles = useMemo(() => createStyles(theme), [theme])
     const [prompt, setPrompt] = useState('')
@@ -652,8 +611,19 @@ export function HomeScreen({
         if (!persistedConversationIds.current.has(id)) return
         const changed = next.filter(message => JSON.stringify(previous.find(item => item.id === message.id)) !== JSON.stringify(message))
         for (const message of changed) pendingMessageSync.current.set(`${id}:${message.id}`, { conversationId: id, message })
-        try { await syncPendingMessages() }
-        catch { if (mountedRef.current) setWorkspaceError('Chat history could not sync. Your answer can still arrive.') }
+        const warning = 'Chat history could not sync. Your answer can still arrive.'
+        try {
+            await syncPendingMessages()
+        } catch {
+            await new Promise(resolve => setTimeout(resolve, 1000))
+            if (!mountedRef.current || currentAccountScope.current !== accountScope) return
+            try { await syncPendingMessages() }
+            catch {
+                if (mountedRef.current && currentAccountScope.current === accountScope && pendingMessageSync.current.size) setWorkspaceError(warning)
+                return
+            }
+        }
+        if (mountedRef.current && !pendingMessageSync.current.size) setWorkspaceError(previous => previous === warning ? '' : previous)
     }
     function syncPendingMessages() {
         const next = messageSyncQueue.current.catch(() => {}).then(async () => {
@@ -1087,7 +1057,7 @@ export function HomeScreen({
                                         >
                                             <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
                                             {message.interrupted ? <Text style={styles.detailText}>{settings.language === 'nb' ? 'Hold inne for å prøve igjen.' : settings.language === 'es' ? 'Mantén pulsado para reintentar.' : 'Hold to retry.'}</Text> : message.pending && (!message.content.trim() || !!message.toolProgressLabel)
-                                                ? <ThinkingIndicator color={theme.textMuted} isLight={theme.isLight} label={message.toolProgressLabel || undefined} />
+                                                ? <ThinkingIndicator label={message.toolProgressLabel || undefined} />
                                                 : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
                                             {browsers.filter(row => row.assistantMessageId === message.id && row.conversationId === activeConversationId).map(row =>
                                                 <LiveBrowser key={row.toolId + ':' + row.browser.id} row={row} theme={theme} norwegian={settings.language === 'nb'} send={event => observer.current?.input(event)} />)}
@@ -1187,9 +1157,11 @@ export function HomeScreen({
                 </View>
             </Screen>
             <Modal visible={historyVisible} animationType='slide' presentationStyle='fullScreen' onRequestClose={() => setHistoryVisible(false)}>
-                <View style={{ flex: 1, backgroundColor: theme.background, paddingHorizontal: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.md }}>
+                <View style={{ flex: 1, backgroundColor: theme.background, paddingLeft: insets.left + spacing.md,
+                    paddingRight: insets.right + spacing.md, paddingTop: Math.max(safeAreaTopInset(insets.top, Platform.OS), insets.top + spacing.xs),
+                    paddingBottom: Math.max(insets.bottom, spacing.md) }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.md }}>
-                        <Text style={{ color: theme.text, fontSize: 22, fontWeight: '700' }}>{historyText('Conversation history', settings.language)}</Text>
+                        <Text style={{ color: theme.text, fontSize: 22, fontWeight: '700', flexShrink: 1, marginRight: spacing.sm }}>{historyText('Conversation history', settings.language)}</Text>
                         <Pressable accessibilityRole='button' accessibilityLabel={historyText('Close', settings.language)} onPress={() => { setHistoryVisible(false); setHistoryActionsFor(null) }} style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surface }}><X size={20} color={theme.text} /></Pressable>
                     </View>
                     <View style={{ flexDirection: 'row', gap: spacing.xs, marginBottom: spacing.md }}>
