@@ -12,7 +12,7 @@
       "**/*"
     ],
     "ios": {
-      "buildNumber": "126",
+      "buildNumber": "127",
       "appleTeamId": "8VBNY258K7",
       "supportsTablet": true,
       "icon": "./assets/icon.png",

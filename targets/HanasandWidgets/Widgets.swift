@@ -86,7 +86,7 @@ struct SelectionSource<Choice: WidgetConfigurationIntent>: AppIntentTimelineProv
         context.isPreview ? .preview : makeEntry(configuration)
     }
     func timeline(for configuration: Choice, in context: Context) async -> Timeline<Entry> {
-        Timeline(entries: [makeEntry(configuration)], policy: .never)
+        Timeline(entries: [makeEntry(configuration)], policy: .after(Date().addingTimeInterval(900)))
     }
 }
 
@@ -99,14 +99,17 @@ struct Panel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Label(title, systemImage: icon).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
-                Spacer(minLength: 0)
-                if let diagnostics = entry.data.diagnostics, tiles.contains(where: { $0.kind == "watch" || ($0.lineCount ?? 0) > 0 }) {
-                    Text(Date(timeIntervalSince1970: diagnostics.checkedAt / 1000), style: .relative)
-                        .font(.caption2).foregroundStyle(.secondary)
-                } else if entry.data.updated > 0 && tiles.contains(where: { $0.kind == "vm" || $0.kind == "feed" }) {
-                    Text(Date(timeIntervalSince1970: entry.data.updated / 1000), style: .time).font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Image(systemName: icon).font(.system(size: 14, weight: .medium)).frame(width: 18)
+                Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                Spacer(minLength: 8)
+                let logs = tiles.contains { $0.kind == "watch" || ($0.lineCount ?? 0) > 0 }
+                let stamp = logs ? entry.data.diagnostics?.checkedAt ?? 0 : entry.data.updated
+                if stamp > 0 && (logs || tiles.contains { $0.kind == "vm" || $0.kind == "feed" }) {
+                    let time = Date(timeIntervalSince1970: stamp / 1000)
+                    Text(time, style: Calendar.current.isDate(time, inSameDayAs: entry.date) ? .time : .date)
+                        .font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 }
             }
             if tiles.isEmpty {
@@ -132,8 +135,8 @@ struct Panel: View {
             let report = diagnostics?.machines.first { $0.id == selected }
             if let vm = entry.data.machines.first(where: { $0.id == selected }) {
                 HStack(spacing: 8) {
-                    Circle().fill(vm.status == "running" ? Color.green : vm.status == "stopped" ? coral : .gray).frame(width: 7, height: 7)
-                    Link(vm.name, destination: URL(string: "hanasand://vms")!).font(.subheadline.bold()).lineLimit(1).privacySensitive()
+                    Circle().fill(vm.status == "running" ? Color.green : vm.status == "stopped" ? coral : .gray).frame(width: 7, height: 7).frame(width: 18)
+                    Link(vm.name, destination: URL(string: "hanasand://vms")!).font(.system(size: 15, weight: .semibold)).lineLimit(1).truncationMode(.middle).privacySensitive()
                     Spacer(minLength: 0)
                     if vm.status == "running" {
                         control("stop", vm.id, "Stop", "stop.fill")
@@ -141,19 +144,19 @@ struct Panel: View {
                     } else if vm.status == "stopped" {
                         control("start", vm.id, "Start", "play.fill")
                     }
-                }.frame(minHeight: 37)
+                }.frame(height: 34)
                 if let count = tile.lineCount, count > 0 {
                     if let report, !report.lines.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 2) {
                             ForEach(Array(report.lines.prefix(count).enumerated()), id: \.offset) { index, line in
-                                Text(line).font(.system(size: 11, weight: .medium, design: .monospaced))
+                                Text(line).font(.system(size: 12, design: .monospaced))
                                     .foregroundStyle(index == 0 && report.severity == "critical" ? coral :
                                         index == 0 && report.severity == "warning" ? Color.orange : Color.white.opacity(0.78))
-                                    .lineLimit(1).minimumScaleFactor(0.8)
+                                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }.privacySensitive()
                     } else {
-                        Text("No recent log data").font(.caption).foregroundStyle(.secondary)
+                        Text(diagnostics == nil ? "Open Infra to update logs" : "No recent log data").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             } else if automatic {
@@ -203,7 +206,7 @@ struct Panel: View {
 
     func control(_ action: String, _ target: String, _ label: String, _ symbol: String) -> some View {
         Button(intent: WidgetAction(action, target, entry.data.scope)) {
-            Image(systemName: symbol).frame(width: 34, height: 34).background(.white.opacity(0.1), in: Circle())
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).frame(width: 34, height: 34).background(.white.opacity(0.1), in: Circle())
         }.buttonStyle(.plain).accessibilityLabel(label)
     }
 }

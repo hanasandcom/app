@@ -65,6 +65,7 @@ async function refreshMachines(settings: AppSettings, scope: string, signal: Abo
     const latest = read(scope)
     if (signal.aborted || !latest || latest.updated > updated) return
     bridge.publish(JSON.stringify({ ...latest, machines, updated, diagnostics }))
+    return monitor
 }
 
 if (bridge) TaskManager.defineTask(task, async () => {
@@ -120,6 +121,7 @@ export function useWidgets(settings: AppSettings, ready: boolean, handlers: Hand
         let refreshRequested = false
         let refreshing = false
         let lastRefresh = 0
+        let monitoring = false
         function publish(update: Partial<Snapshot>) {
             const data = read(scope)
             if (!signal.aborted && data) bridge?.publish(JSON.stringify({ ...data, ...update }))
@@ -130,7 +132,7 @@ export function useWidgets(settings: AppSettings, ready: boolean, handlers: Hand
             refreshing = true
             lastRefresh = Date.now()
             await Promise.allSettled([
-                refreshMachines(settings, scope, signal).catch(error => {
+                refreshMachines(settings, scope, signal).then(enabled => { monitoring = !!enabled }).catch(error => {
                     if ([401, 403].includes(error?.status)) publish({ machines: [], diagnostics: undefined })
                 }),
                 loadActorProfiles(settings, { query: '', page: 1 }, signal).then(result => {
@@ -173,7 +175,7 @@ export function useWidgets(settings: AppSettings, ready: boolean, handlers: Hand
         }
         function tick() {
             void consume()
-            if (Date.now() - lastRefresh > 300000) void refresh()
+            if (Date.now() - lastRefresh > (monitoring ? 60000 : 300000)) void refresh()
         }
         void scopeId(settings).then(async id => {
             if (signal.aborted) return
