@@ -1,16 +1,21 @@
 import { ProfileButton } from '../components/ProfileButton'
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useFocusEffect } from '@react-navigation/native'
-import { Pressable, View } from 'react-native'
+import AsyncStorage from '@react-native-async-storage/async-storage'
+import { createNativeStackNavigator } from '@react-navigation/native-stack'
+import { Gesture, GestureDetector } from 'react-native-gesture-handler'
+import { favoritePages, menuPages, parseFavorites, toggleFavorite, type MenuPage } from '../lib/menu-pages'
+import { appText } from '../lib/localization'
+import { Alert, Pressable, type ScrollView, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import {
-    BookOpen, Building2, ChevronDown, ChevronRight, ExternalLink, Folder, LayoutGrid,
+    BookOpen, Building2, ChevronLeft, ChevronRight, Star, ExternalLink, Folder, LayoutGrid,
     MessagesSquare, NotebookPen, ScrollText, Search, Server, Shield, Users, X, Zap,
 } from 'lucide-react-native'
 import type { AppSettings } from '../types'
 import { DropdownMenu, Screen } from '../components/ui'
-import { menuLayout, menuSections, siteNavigation, siteNavigationFromSections, toggleNavigationGroup, type NavigationAccess, type NavigationItem, type SiteNavigationItem } from '../data/site-navigation'
+import { menuLayout, menuSections, siteNavigation, siteNavigationFromSections, type NavigationAccess, type NavigationItem, type SiteNavigationItem } from '../data/site-navigation'
 import { loadDashboardNavigation } from '../lib/dashboard-navigation'
 import { useAppTheme } from '../theme/context'
 
@@ -26,11 +31,38 @@ const sectionIcons = new Map([
     ['Administration', Users],
 ])
 
-export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest }: { guest?: { pages: SiteNavigationItem[]; profile: ReactNode }; settings: AppSettings; access?: Omit<NavigationAccess, 'id'>; onOpen: (item: SiteNavigationItem) => void; onOpenSettings: () => void }) {
+const Stack = createNativeStackNavigator<{ MenuRoot: undefined; MenuCategory: { section: string } }>()
+type Props = { chatGesture?: ReturnType<typeof Gesture.LongPress>; guest?: { pages: SiteNavigationItem[]; profile: ReactNode }; settings: AppSettings; access?: Omit<NavigationAccess, 'id'>; onOpen: (item: SiteNavigationItem) => void; onOpenSettings: () => void }
+
+export function ExploreScreen(props: Props) {
+    const { siteBaseUrl, userId, impersonatingUserId, selectedOrganizationId } = props.settings
+    const scope = 'menu-favorites/' + JSON.stringify([siteBaseUrl, userId, impersonatingUserId, selectedOrganizationId])
+    return <MenuWorkspace key={scope} scope={scope} {...props} />
+}
+
+function MenuWorkspace({ scope, settings, access, onOpen, onOpenSettings, guest, chatGesture }: Props & { scope: string }) {
     const theme = useAppTheme()
     const [searchOpen, setSearchOpen] = useState(false)
     const [search, setSearch] = useState('')
-    const [expanded, setExpanded] = useState<Record<string, boolean>>({ Workspace: true, Communication: true, Content: true, Organization: true, Automation: true })
+    const [favorites, setFavorites] = useState<string[]>([])
+    const stored = useRef<string[]>([])
+    const menuScroll = useRef<ScrollView>(null)
+    const ready = useRef<Promise<void>>(Promise.resolve())
+    useEffect(() => {
+        let active = true
+        ready.current = AsyncStorage.getItem(scope).then(parseFavorites).then(paths => {
+            if (active) { stored.current = paths; setFavorites(paths) }
+        }).catch(() => {})
+        return () => { active = false }
+    }, [scope])
+    async function toggle(path: string) {
+        await ready.current
+        const next = toggleFavorite(stored.current, path)
+        stored.current = next
+        setFavorites(next)
+        try { await AsyncStorage.setItem(scope, JSON.stringify(next)) }
+        catch { Alert.alert('Could not save favorites') }
+    }
     const [serverSections, setServerSections] = useState<NavigationItem[] | null>(null)
     const [refreshing, setRefreshing] = useState(false)
     const pages = useMemo(() => guest?.pages ?? menuSections(serverSections
@@ -56,48 +88,50 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest 
         return () => { focused = false }
     }, [refreshNavigation, guest]))
     const query = search.trim().toLowerCase()
-    const hasMatch = !query || groups.some(function contains(item: SiteNavigationItem): boolean {
-        return item.label.toLowerCase().includes(query) || !!item.items?.some(contains)
-    })
-
+    const destinations = useMemo(() => menuPages(groups), [groups])
+    const pinned = favoritePages(destinations, favorites)
+    const sections = [...new Set(destinations.map(page => page.section).filter(Boolean))]
+    const matches = destinations.filter(({ section, heading, item }) =>
+        [section, heading, item.label].some(label => appText(label, settings.language).toLowerCase().includes(query)))
     const card = { borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundAlt, overflow: 'hidden' as const }
-
-    function rows(items: SiteNavigationItem[], parents: string[] = [], depth = 0): ReactNode {
-        return items.map(item => {
-            const key = [...parents, item.label].join('/')
-            if (item.items) {
-                const contains = (entry: SiteNavigationItem): boolean => entry.label.toLowerCase().includes(query) || !!entry.items?.some(contains)
-                if (query && !contains(item)) return null
-                const open = !!query || !!expanded[key]
-                const Icon = sectionIcons.get(item.label) ?? Folder
-                const Chevron = open ? ChevronDown : ChevronRight
-                return <View key={key} style={depth === 0 ? card : undefined}>
-                    <Pressable accessibilityRole='button' accessibilityLabel={`${item.label} section`} accessibilityState={{ expanded: open }}
-                        onPress={() => setExpanded(current => toggleNavigationGroup(current, key, open))}
-                        style={({ pressed }) => ({
-                            flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: depth ? 44 : 56,
-                            paddingVertical: 10, paddingLeft: depth ? 36 + depth * 12 : 16, paddingRight: 16,
-                            backgroundColor: pressed ? theme.accentSoft : 'transparent',
-                        })}>
-                        {!depth && <Icon size={20} color={theme.text} />}
-                        <Text style={{ flex: 1, color: depth ? theme.textMuted : theme.text, fontSize: depth ? 14 : 16, fontWeight: '700' }}>{item.label}</Text>
-                        <Chevron size={depth ? 15 : 18} color={theme.textSoft} />
-                    </Pressable>
-                    {open && <View style={depth ? undefined : { paddingBottom: 6 }}>
-                        {rows(item.items, [...parents, item.label], depth + 1)}
-                    </View>}
-                </View>
-            }
-            if (query && !item.label.toLowerCase().includes(query) && !parents.some(parent => parent.toLowerCase().includes(query))) return null
-            return <Pressable key={key} accessibilityRole='button' accessibilityLabel={`${item.label}${item.opensWebsite ? ', opens website' : ''}`} onPress={() => onOpen(item)} style={({ pressed }) => ({
-                ...(depth ? {} : card), flexDirection: 'row', alignItems: 'center', gap: 8,
-                paddingVertical: 12, minHeight: depth ? 44 : 52, paddingLeft: depth ? 36 + Math.min(depth, 2) * 12 : 16, paddingRight: 16,
+    function pageButton({ item, section, heading }: MenuPage, compact = false) {
+        const saved = favorites.includes(item.path)
+        const hint = appText(saved ? 'Hold to remove from favorites' : 'Hold to add to favorites', settings.language)
+        const duplicate = destinations.some(page => page.item.label === item.label && page.item.path !== item.path)
+        const label = duplicate && section ? [heading || section, item.label].map(value => appText(value, settings.language)).join(' · ') : item.label
+        const change = () => { void toggle(item.path) }
+        const button = <Pressable key={item.path} accessibilityRole='button' accessibilityHint={hint}
+            accessibilityActions={[{ name: 'favorite', label: hint }]} onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'favorite') change() }}
+            onLongPress={chatGesture ? undefined : change} onPress={() => onOpen(item)}
+            style={({ pressed }) => ({
+                flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, minHeight: compact ? 44 : 52, paddingVertical: 12,
+                ...(compact ? { ...card, borderRadius: 24, maxWidth: '100%' } as const : {}),
                 ...(pressed && { backgroundColor: theme.accentSoft }),
             })}>
-                <Text style={{ flex: 1, color: theme.text, fontSize: 14 }}>{item.label}</Text>
-                {item.opensWebsite ? <ExternalLink size={13} color={theme.textSoft} /> : <ChevronRight size={14} color={theme.textSoft} />}
-            </Pressable>
-        })
+            {saved && <Star size={15} color={theme.warning} fill={theme.warning} />}
+            <Text style={{ color: theme.text, fontSize: compact ? 14 : 15, fontWeight: '500', ...(compact ? { flexShrink: 1 } : { flex: 1 }) }}>{label}</Text>
+            {item.opensWebsite ? <ExternalLink size={15} color={theme.textSoft} /> : !compact && <ChevronRight size={16} color={theme.textSoft} />}
+        </Pressable>
+        if (!chatGesture) return button
+        return <GestureDetector key={item.path} gesture={Gesture.LongPress().minDuration(450).maxDistance(12)
+            .blocksExternalGesture(chatGesture).runOnJS(true).onStart(change)}>{button}</GestureDetector>
+    }
+    function grouped(list: MenuPage[], searching = false) {
+        const buckets = new Map<string, MenuPage[]>()
+        for (const page of list) {
+            const heading = searching ? page.section : page.heading
+            if (!buckets.has(heading)) buckets.set(heading, [])
+            buckets.get(heading)!.push(page)
+        }
+        return [...buckets].map(([heading, items]) => <View key={heading} style={{ gap: 8 }}>
+            {!!heading && <Text accessibilityRole='header' style={{ color: theme.textMuted, fontSize: 14, fontWeight: '600', marginLeft: 4 }}>{heading}</Text>}
+            <View style={card}>
+                {items.map((page, index) => <Fragment key={page.item.path}>
+                    {index > 0 && <View style={{ height: 1, marginLeft: 16, backgroundColor: theme.surfaceBorderSoft }} />}
+                    {pageButton(page)}
+                </Fragment>)}
+            </View>
+        </View>)
     }
 
     const iconStyle = { width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' } as const
@@ -124,12 +158,40 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest 
         </Pressable>
         {guest?.profile ?? <ProfileButton label='Account' onPress={onOpenSettings} />}
     </View>
-    return <Screen title='Menu' right={actions} belowHeader={searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12 }}>
-        <VoiceTextInput autoFocus value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize='none' placeholder='Find a page' placeholderTextColor={theme.textSoft} accessibilityLabel='Search navigation' style={{ color: theme.text, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }} />
-    </View>}>
-        {refreshing && !serverSections && <Text style={{ color: theme.textMuted, fontSize: 12 }}>Loading your pages…</Text>}
-        <View style={{ gap: 10 }}>
-            {hasMatch ? rows(groups) : <Text style={{ color: theme.textMuted, padding: 18, textAlign: 'center' }}>No pages match “{search.trim()}”. Try another name.</Text>}
-        </View>
-    </Screen>
+    return <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.background } }}>
+        <Stack.Screen name='MenuRoot'>{({ navigation }) => (
+            <Screen title='Menu' scrollViewRef={menuScroll} right={actions} belowHeader={searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12 }}>
+                <VoiceTextInput autoFocus value={search} onChangeText={text => { setSearch(text); menuScroll.current?.scrollTo({ y: 0, animated: false }) }} autoCorrect={false} autoCapitalize='none' placeholder='Find a page' placeholderTextColor={theme.textSoft} accessibilityLabel='Search navigation' style={{ color: theme.text, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }} />
+            </View>}>
+                {refreshing && !serverSections && <Text style={{ color: theme.textMuted, fontSize: 12 }}>Loading your pages…</Text>}
+                {query ? matches.length ? grouped(matches, true) : <Text style={{ color: theme.textMuted, textAlign: 'center' }}>No pages match “{search.trim()}”.</Text> : <>
+                    {!!pinned.length && <View style={{ gap: 10 }}>
+                        <Text accessibilityRole='header' style={{ fontWeight: '600', fontSize: 15, color: theme.textMuted }}>Favorites</Text>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{pinned.map(page => pageButton(page, true))}</View>
+                    </View>}
+                    <View style={{ gap: 10 }}>
+                        {sections.map(section => {
+                            const Icon = sectionIcons.get(section) ?? Folder
+                            return <Pressable key={section} accessibilityRole='button' onPress={() => navigation.navigate('MenuCategory', { section })}
+                                style={({ pressed }) => ({ ...card, flexDirection: 'row', alignItems: 'center', padding: 16, gap: 12, minHeight: 56,
+                                    ...(pressed && { backgroundColor: theme.accentSoft }) })}>
+                                <Icon size={20} color={theme.text} />
+                                <Text style={{ flex: 1, color: theme.text, fontSize: 16, fontWeight: '600' }}>{section}</Text>
+                                <ChevronRight size={18} color={theme.textSoft} />
+                            </Pressable>
+                        })}
+                    </View>
+                    {grouped(destinations.filter(page => !page.section))}
+                </>}
+            </Screen>
+        )}</Stack.Screen>
+        <Stack.Screen name='MenuCategory'>{({ navigation, route }) => (
+            <Screen title={route.params.section} compactHeader={route.params.section.length > 18}
+                left={<Pressable accessibilityRole='button' accessibilityLabel='Back' hitSlop={5} style={iconStyle} onPress={() => navigation.goBack()}>
+                    <ChevronLeft color={theme.text} size={20} />
+                </Pressable>}>
+                {grouped(destinations.filter(page => page.section === route.params.section))}
+            </Screen>
+        )}</Stack.Screen>
+    </Stack.Navigator>
 }

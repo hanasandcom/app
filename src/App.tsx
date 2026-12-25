@@ -114,6 +114,7 @@ export default function App() {
     const [activeRouteName, setActiveRouteName] = useState('')
     const [genericPressMounted, setGenericPressMounted] = useState(false)
     const [genericPressOpen, setGenericPressOpen] = useState(false)
+    const [newChatRequest, requestNewChat] = useState(0)
     const [chatMounted, setChatMounted] = useState(false)
     const [bubbleVisible, setBubbleVisible] = useState(false)
     const [intelSearch, setIntelSearch] = useState({ query: '', id: 0 })
@@ -711,7 +712,7 @@ export default function App() {
                                     <Tab.Screen name='VirtualMachines'>
                                         {() => <VirtualMachinesScreen settings={settings} onOpenCheckout={openVmCheckout} />}
                                     </Tab.Screen>
-                                    <Tab.Screen name='Home'>
+                                    <Tab.Screen name='Home' listeners={{ tabLongPress: () => { if (activeRouteName === 'Home') requestNewChat(value => value + 1) } }}>
                                         {() => <View style={{ flex: 1 }} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Profile'>
@@ -725,7 +726,7 @@ export default function App() {
                                         {({ route }) => <AutomationsScreen key={JSON.stringify([route.params?.automationId, route.params?.handoffId])} settings={settings} section={route.params?.section} initialAutomationId={route.params?.automationId} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Explore'>
-                                        {() => <ExploreScreen settings={settings} access={navigationAccess} onOpen={openPage} onOpenSettings={() => setSettingsSection('account')} />}
+                                        {() => <ExploreScreen chatGesture={genericPressGesture} settings={settings} access={navigationAccess} onOpen={openPage} onOpenSettings={() => setSettingsSection('account')} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Organizations'>
                                         {({ route }) => <OrganizationsScreen initialSection={route.params?.section} settings={settings} selectedOrganizationId={activeOrganization?.id} onSelectOrganization={id => void selectWorkspace(id)} onOpenPrivacy={id => void openOrganizationPrivacy(id)} />}
@@ -792,7 +793,7 @@ export default function App() {
                                     opacity: genericPressMounted ? genericPressDim : 1,
                                     transform: [{ scale: genericPressMounted ? genericPressScale : 1 }],
                                 }]}>
-                                <HomeScreen widgetCall={widgetCall} consumeWidgetCall={() => setWidgetCall(0)} settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
+                                <HomeScreen newChatRequest={newChatRequest} widgetCall={widgetCall} consumeWidgetCall={() => setWidgetCall(0)} settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
                                     visible={genericPressOpen || activeRouteName === 'Home'} shortcut={genericPressMounted}
                                     routeItems={siteNavigation(settings.userId, navigationAccess)} onOpenRoute={item => { minimizeChat(); openPage(item) }}
                                     onClose={dismissGenericPress} onNavigate={navigateFromChat} onDestination={openAssistantDestination}

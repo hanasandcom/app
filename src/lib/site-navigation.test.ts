@@ -1,6 +1,7 @@
+import { favoritePages, menuPages, parseFavorites, toggleFavorite } from './menu-pages'
 import { nativeToolForPath } from './native-tool-navigation'
 import { describe, expect, it } from 'bun:test'
-import { menuLayout, menuSections, siteNavigation, toggleNavigationGroup, workspacePageDefinition, type SiteNavigationItem } from '../data/site-navigation'
+import { menuLayout, menuSections, siteNavigation, workspacePageDefinition, type SiteNavigationItem } from '../data/site-navigation'
 
 function leaves(items: SiteNavigationItem[]): SiteNavigationItem[] {
     return items.flatMap(item => item.items ? leaves(item.items) : [item])
@@ -75,19 +76,21 @@ describe('native website navigation', () => {
         expect(leaves(routes).some(item => item.path === '/system/hosts')).toBe(true)
     })
 
-    it('toggles collapsed top-level menu groups by their unique path key', () => {
-        const initial = { Workspace: true, Automation: true }
-        const expanded = toggleNavigationGroup(initial, 'Security & intelligence', false)
-        expect(expanded).toEqual({ Workspace: true, Automation: true, 'Security & intelligence': true })
-        expect(toggleNavigationGroup(expanded, 'Security & intelligence', true)['Security & intelligence']).toBe(false)
+    it('flattens nested destinations under headings and excludes bottom tab duplicates', () => {
+        const pages = menuPages(menuLayout(menuSections(siteNavigation('test'))).groups)
+        expect(pages.find(page => page.item.path === '/cases')).toMatchObject({ section: 'Security & intelligence', heading: 'Investigations' })
+        expect(pages.find(page => page.item.path === '/automation/health')?.heading).toBe('')
+        expect(pages.some(page => ['/mail', '/gallery', '/upload', '/ti', '/vms', '/support', '/api'].includes(page.item.path))).toBe(false)
     })
 
-    it('lets default-open groups collapse and keeps same-named nested groups independent', () => {
-        const initial = { Communication: true, 'Organization/Settings & billing': true }
-        const collapsed = toggleNavigationGroup(initial, 'Communication', initial.Communication)
-        expect(collapsed.Communication).toBe(false)
-        expect(collapsed['Organization/Settings & billing']).toBe(true)
-        expect(toggleNavigationGroup(initial, 'Organization/Settings & billing', initial['Organization/Settings & billing'])['Organization/Settings & billing']).toBe(false)
+    it('toggles favorites by path and resolves only available pages from current navigation', () => {
+        const pages = menuPages([{ label: 'Overview', path: '/system' }, { label: 'Overview', path: '/traffic' }])
+        const saved = parseFavorites('["/traffic","/traffic",false,"/private"]')
+        const added = toggleFavorite(saved, '/system')
+        expect(favoritePages(pages, added).map(page => page.item.path)).toEqual(['/traffic', '/system'])
+        expect(toggleFavorite(added, '/system')).toEqual(saved)
+        expect(favoritePages([], saved)).toEqual([])
+        expect(parseFavorites('{')).toEqual([])
     })
 
     it('uses both explicit case collections in every investigation and organization view', () => {

@@ -173,7 +173,7 @@ type TipState = { userId: string; historySeen: boolean; newChatSeen: boolean }
 const seenTips = new Map<string, TipState>()
 
 export function HomeScreen({
-    widgetCall, consumeWidgetCall,
+    newChatRequest, widgetCall, consumeWidgetCall,
     settings,
     onSaveAiMessages,
     onRefreshSession,
@@ -184,6 +184,7 @@ export function HomeScreen({
     onOpenMailMessage,
 }: {
     settings: AppSettings
+    newChatRequest?: number
     widgetCall?: number
     consumeWidgetCall?: () => void
     aiMessages: AiChatMessage[]
@@ -692,6 +693,25 @@ export function HomeScreen({
         selectConversation(conversation.id)
     }
 
+    function holdForNewChat() {
+        if (busy || workspaceLoading || call.active || dictating || submittingRef.current) return
+        if (prompt.trim() || promptImages.length) {
+            Alert.alert('Start a new chat?', 'Your unsent draft will be discarded.', [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'New chat', style: 'destructive', onPress: startNewConversation },
+            ])
+            return
+        }
+        Keyboard.dismiss()
+        startNewConversation()
+    }
+    const previousNewChat = useRef(newChatRequest)
+    useEffect(() => {
+        if (previousNewChat.current === newChatRequest) return
+        previousNewChat.current = newChatRequest
+        if (isFocused) holdForNewChat()
+    }, [newChatRequest])
+
     const [background, setBackground] = useState(AppState.currentState === 'background')
     useEffect(() => {
         const listener = AppState.addEventListener('change', state => {
@@ -1135,11 +1155,14 @@ export function HomeScreen({
                                                 </View>
                                             )}
                                         </View>
-                                        {!message.pending && <MessageTextControls content={message.content} right={message.role === 'user'}
-                                            actions={() => { Keyboard.dismiss(); hold(message.id) }} />}
+                                        {!message.pending && <View style={{ flexDirection: message.role === 'user' ? 'row-reverse' : 'row' }}>
+                                            <MessageTextControls content={message.content} actions={() => { Keyboard.dismiss(); hold(message.id) }} />
+                                            <Pressable accessible={false} onLongPress={holdForNewChat} style={{ flex: 1 }} />
+                                        </View>}
                                     </View>
                                 )}
-                                ListEmptyComponent={null}
+                                ListHeaderComponentStyle={{ flexGrow: 1 }}
+                                ListHeaderComponent={<Pressable accessible={false} onLongPress={holdForNewChat} style={{ flex: 1 }} />}
                             />
                         </GestureDetector>
                         {!latestMessages.length && !keyboardVisible && historyStatus}

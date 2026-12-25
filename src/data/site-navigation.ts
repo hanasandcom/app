@@ -298,10 +298,6 @@ export function menuSections(groups: SiteNavigationItem[]) {
     }).filter(group => !group.items || group.items.length > 0)
 }
 
-export function toggleNavigationGroup(expanded: Record<string, boolean>, key: string, isOpen: boolean) {
-    return { ...expanded, [key]: !isOpen }
-}
-
 export function siteNavigation(userId: string, access?: Omit<NavigationAccess, 'id'>): SiteNavigationItem[] {
     const fullAccess = { canManageOrganizations: true, canViewInternalPages: true, hasContentOrganization: true, hasHanasandOrganization: true, hasVMs: true, canReviewIntel: true }
     return siteNavigationFromSections(userId, getDashboardNavigation({ id: userId, ...(access ?? fullAccess) }))
