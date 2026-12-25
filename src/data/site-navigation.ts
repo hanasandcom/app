@@ -267,13 +267,15 @@ export type SiteNavigationItem = {
 
 export function menuLayout(pages: SiteNavigationItem[]) {
     const support = pages.find(group => group.label === 'Communication')?.items?.find(item => item.path === '/support')
-    const resources = pages.find(group => group.label === 'Resources')?.items ?? []
+    const links = pages.find(group => group.label === 'Resources')?.items ?? []
+    const apiDocs = links.find(item => item.path === '/api')
+    const resources = links.filter(item => item.path !== '/api' && item.path !== '/api/openapi')
     const groups = pages.filter(group => group.label !== 'Resources').map(group =>
         group.label === 'Communication' && group.items
             ? { ...group, items: group.items.filter(item => item !== support) }
             : group
     ).filter(group => !group.items || group.items.length > 0)
-    return { groups, support, resources }
+    return { groups, support, apiDocs, resources }
 }
 
 export function menuSections(groups: SiteNavigationItem[]) {

@@ -36,7 +36,7 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest 
     const pages = useMemo(() => guest?.pages ?? menuSections(serverSections
         ? siteNavigationFromSections(settings.userId, serverSections)
         : siteNavigation(settings.userId, access)), [settings.userId, access, serverSections, guest?.pages])
-    const { groups, support, resources } = useMemo(() => menuLayout(pages), [pages])
+    const { groups, support, apiDocs, resources } = useMemo(() => menuLayout(pages), [pages])
     const refreshNavigation = useCallback(async (active: () => boolean) => {
         setRefreshing(true)
         for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -106,8 +106,12 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest 
             onPress={() => onOpen(support)} style={iconStyle}>
             <MessagesSquare size={20} color={theme.text} />
         </Pressable>}
+        {apiDocs && <Pressable accessibilityRole='button' accessibilityLabel={apiDocs.label} hitSlop={4}
+            onPress={() => onOpen(apiDocs)} style={iconStyle}>
+            <BookOpen size={20} color={theme.text} />
+        </Pressable>}
         {resources.length > 0 && <DropdownMenu iconOnly outlined label='Resources' title='Resources'
-            icon={<BookOpen size={20} color={theme.text} />}
+            icon={apiDocs ? <Folder size={20} color={theme.text} /> : <BookOpen size={20} color={theme.text} />}
             items={resources.map(item => ({ label: item.label, onPress: () => onOpen(item) }))} />}
         <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Find a page'}
             accessibilityState={{ expanded: searchOpen }} hitSlop={5}

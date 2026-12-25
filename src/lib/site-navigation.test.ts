@@ -23,18 +23,26 @@ describe('native website navigation', () => {
 
     it('moves Support and Resources into the header and keeps Mail in its own tab', () => {
         const routes = siteNavigation('test')
-        const { groups, support, resources } = menuLayout(menuSections(routes))
+        const { groups, support, apiDocs, resources } = menuLayout(menuSections(routes))
         expect(groups.map(group => group.label)).not.toContain('Communication')
         expect(groups.map(group => group.label)).not.toContain('Resources')
         expect(support?.path).toBe('/support')
-        expect(resources.map(item => item.path)).toEqual(['/api', '/api/openapi'])
+        expect(apiDocs?.path).toBe('/api')
+        expect(resources).toEqual([])
         expect(leaves(routes).some(item => item.path === '/mail' && item.tab === 'Mail')).toBe(true)
+    })
+
+    it('keeps public resource links available without adding a signed-in API shortcut', () => {
+        const links = [{ label: 'Status', path: '/status', opensWebsite: true }]
+        const menu = menuLayout([{ label: 'Resources', items: links }])
+        expect(menu.apiDocs).toBeUndefined()
+        expect(menu.resources).toEqual(links)
     })
 
     it('only offers available shortcuts and keeps unrelated communication links', () => {
         const other = { label: 'Other', path: '/other' }
         const pages = [{ label: 'Communication', items: [other] }]
-        expect(menuLayout(pages)).toEqual({ groups: pages, support: undefined, resources: [] })
+        expect(menuLayout(pages)).toEqual({ groups: pages, support: undefined, apiDocs: undefined, resources: [] })
     })
 
     it('omits Threat Search only from the Investigations menu and preserves Cases', () => {
