@@ -1,3 +1,4 @@
+import { MessageTextControls } from '../components/MessageTextControls'
 import { ThinkingIndicator } from '../components/ThinkingIndicator'
 import { VisualizationCard } from '../components/VisualizationCard'
 import type { Visualization } from '../lib/visualization'
@@ -132,10 +133,14 @@ export function GuestChat({ settings, profile }: Props) {
                 {messages.map((message, i) => message.role === 'assistant' ? <View key={i} style={{ gap: 10 }}>
                     {!!message.content && <MarkdownView source={message.content} />}
                     {message.charts?.map((artifact, index) => <VisualizationCard key={index} artifact={artifact} theme={theme} />)}
+                    <MessageTextControls content={message.content} />
                 </View> :
-                    <View key={i} style={{ alignSelf: 'flex-end', maxWidth: '90%', padding: 14, gap: 8, borderRadius: 20, backgroundColor: theme.surface }}>
-                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>{message.thumbnails?.map(uri => <Image key={uri} source={{ uri }} style={{ width: 60, height: 60, borderRadius: 10 }} />)}</View>
-                        {!!message.content && <Text style={{ color: theme.text }}>{message.content}</Text>}
+                    <View key={i}>
+                        <View style={{ alignSelf: 'flex-end', maxWidth: '90%', padding: 14, gap: 8, borderRadius: 20, backgroundColor: theme.surface }}>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>{message.thumbnails?.map(uri => <Image key={uri} source={{ uri }} style={{ width: 60, height: 60, borderRadius: 10 }} />)}</View>
+                            {!!message.content && <Text selectable style={{ color: theme.text }}>{message.content}</Text>}
+                        </View>
+                        <MessageTextControls content={message.content} right />
                     </View>)}
                 {pending === '' ? <ThinkingIndicator /> : pending !== null && <Text style={{ color: theme.textMuted }}>{pending}</Text>}
             </ScrollView>

@@ -173,7 +173,7 @@ export default function App() {
         }
     }
     const genericPressGesture = Gesture.LongPress()
-        .enabled(authBootstrapReady && !!settings.authToken && !settingsOpen && !workspaceOpen && !genericPressOpen)
+        .enabled(activeRouteName !== 'Home' && authBootstrapReady && !!settings.authToken && !settingsOpen && !workspaceOpen && !genericPressOpen)
         .minDuration(200)
         .maxDistance(12)
         .runOnJS(true)
@@ -792,7 +792,7 @@ export default function App() {
                                     opacity: genericPressMounted ? genericPressDim : 1,
                                     transform: [{ scale: genericPressMounted ? genericPressScale : 1 }],
                                 }]}>
-                                <HomeScreen widgetCall={widgetCall} consumeWidgetCall={() => setWidgetCall(0)} genericPressGesture={genericPressGesture} settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
+                                <HomeScreen widgetCall={widgetCall} consumeWidgetCall={() => setWidgetCall(0)} settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
                                     visible={genericPressOpen || activeRouteName === 'Home'} shortcut={genericPressMounted}
                                     routeItems={siteNavigation(settings.userId, navigationAccess)} onOpenRoute={item => { minimizeChat(); openPage(item) }}
                                     onClose={dismissGenericPress} onNavigate={navigateFromChat} onDestination={openAssistantDestination}

@@ -1,3 +1,4 @@
+import { MessageTextControls } from '../components/MessageTextControls'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { safeAreaTopInset } from '../lib/safe-area'
 import { ChatHistoryStatus } from '../components/ChatHistoryStatus'
@@ -173,7 +174,6 @@ const seenTips = new Map<string, TipState>()
 
 export function HomeScreen({
     widgetCall, consumeWidgetCall,
-    genericPressGesture,
     settings,
     onSaveAiMessages,
     onRefreshSession,
@@ -186,7 +186,6 @@ export function HomeScreen({
     settings: AppSettings
     widgetCall?: number
     consumeWidgetCall?: () => void
-    genericPressGesture: ReturnType<typeof Gesture.LongPress>
     aiMessages: AiChatMessage[]
     onSaveAiMessages: (messages: AiChatMessage[]) => Promise<void>
     onRefreshSession: () => Promise<AppSettings>
@@ -1047,7 +1046,7 @@ export function HomeScreen({
                                 keyboardShouldPersistTaps='handled'
                                 keyExtractor={message => message.id}
                                 renderItem={({ item: message }) => (
-                                    <GestureDetector gesture={Gesture.LongPress().minDuration(220).blocksExternalGesture(genericPressGesture).runOnJS(true).onStart(() => { Keyboard.dismiss(); hold(message.id) })}>
+                                    <View>
                                         <View
                                             style={[
                                                 styles.chatBubble,
@@ -1055,8 +1054,11 @@ export function HomeScreen({
                                                 message.error && styles.errorBubble,
                                             ]}
                                         >
-                                            <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
-                                            {message.interrupted ? <Text style={styles.detailText}>{settings.language === 'nb' ? 'Hold inne for å prøve igjen.' : settings.language === 'es' ? 'Mantén pulsado para reintentar.' : 'Hold to retry.'}</Text> : message.pending && (!message.content.trim() || !!message.toolProgressLabel)
+                                            <Pressable accessibilityRole='button' onLongPress={() => { Keyboard.dismiss(); hold(message.id) }}
+                                                onPress={() => { Keyboard.dismiss(); hold(message.id) }} hitSlop={4}>
+                                                <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
+                                            </Pressable>
+                                            {message.interrupted ? <Text onLongPress={() => hold(message.id)} style={styles.detailText}>{settings.language === 'nb' ? 'Hold inne for å prøve igjen.' : settings.language === 'es' ? 'Mantén pulsado para reintentar.' : 'Hold to retry.'}</Text> : message.pending && (!message.content.trim() || !!message.toolProgressLabel)
                                                 ? <ThinkingIndicator label={message.toolProgressLabel || undefined} />
                                                 : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
                                             {browsers.filter(row => row.assistantMessageId === message.id && row.conversationId === activeConversationId).map(row =>
@@ -1086,7 +1088,9 @@ export function HomeScreen({
                                                 </View>
                                             )}
                                         </View>
-                                    </GestureDetector>
+                                        {!message.pending && <MessageTextControls content={message.content} right={message.role === 'user'}
+                                            actions={() => { Keyboard.dismiss(); hold(message.id) }} />}
+                                    </View>
                                 )}
                                 ListEmptyComponent={null}
                             />

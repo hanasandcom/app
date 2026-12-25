@@ -1,3 +1,4 @@
+import { CopyMessage } from './MessageTextControls'
 import { useRef, useState } from 'react'
 import { Alert, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, View } from 'react-native'
 import { randomUUID } from 'expo-crypto'
@@ -56,10 +57,11 @@ export function ChatMessageActions({ settings, message, conversation, close, ret
             <Pressable disabled={busy} accessibilityLabel='Cancel' onPress={close} style={{ position: 'absolute', inset: 0, backgroundColor: '#0006' }} />
             <View style={{ maxHeight: '90%', margin: 16, marginBottom: 30, padding: 18, borderRadius: 22, backgroundColor: theme.backgroundRaised }}>
                 {!kind ? <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
+                    {!!message.content.trim() && <CopyMessage content={message.content} large />}
                     {controls.map(({ label, Icon }) => label === 'Retry' && !retry ? null : <Pressable key={label} accessibilityRole='button' accessibilityLabel={label} onPress={() => {
                         if (label === 'Retry') { close(); retry?.() }
                         else choose(label)
-                    }} style={{ padding: 13 }}><Icon size={22} color={label === 'Report' ? theme.danger : theme.text} /></Pressable>)}
+                    }} style={{ padding: 11 }}><Icon size={22} color={label === 'Report' ? theme.danger : theme.text} /></Pressable>)}
                 </View> : <ScrollView keyboardShouldPersistTaps='handled' contentContainerStyle={{ gap: 14 }}>
                     <Text style={{ color: theme.text, fontWeight: '700', fontSize: 18 }}>{report ? nb ? 'Rapporter melding' : 'Report message' : kind}</Text>
                     <Text style={{ color: theme.textMuted }}>{nb ? 'Brukerstøtte får den valgte meldingen og det du legger ved.' : 'Support receives the selected message and anything you attach.'}</Text>
