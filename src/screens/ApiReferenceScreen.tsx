@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AppState, Pressable, View } from 'react-native'
+import { AppState, Pressable, type ScrollView, View } from 'react-native'
+import { Braces, Search, X } from 'lucide-react-native'
+import { VoiceTextInput } from '../components/VoiceTextInput'
 import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
 import type { AppSettings } from '../types'
-import { GlassCard, InlineNotice, LabeledInput, PillButton, Screen } from '../components/ui'
-import { ApiReferenceJson, ApiReferenceOperation } from '../components/ApiReferenceOperation'
+import { InlineNotice, PillButton, Screen } from '../components/ui'
+import { ApiDisclosure, ApiReferenceJson, ApiReferenceOperation } from '../components/ApiReferenceOperation'
 import { useAppTheme } from '../theme/context'
 import { applicationEndpoints } from '../data/api-reference-data'
 import { loadOpenApi, object, operations, operationMatches, referenceScope, ReferenceRequests, type ApiDocument } from '../lib/api-reference'
@@ -19,10 +21,12 @@ function Reference({ settings, mode, onOpenJson, transport }: Props) {
     const [document, setDocument] = useState<ApiDocument | null>(null)
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState('')
+    const [searchOpen, setSearchOpen] = useState(false)
     const [query, setQuery] = useState('')
     const [section, setSection] = useState<Section>('Public API')
     const [shown, setShown] = useState(30)
     const [schema, setSchema] = useState('')
+    const scroll = useRef<ScrollView>(null)
     const requests = useRef(new ReferenceRequests())
     const mounted = useRef(true), focused = useRef(false), foreground = useRef(AppState.currentState === 'active')
     const running = useRef(false)
@@ -63,25 +67,43 @@ function Reference({ settings, mode, onOpenJson, transport }: Props) {
     const rows = (section === 'Application API' ? appOperations : publicOperations).filter((row) => operationMatches(row, query))
     const schemaRows = Object.entries(schemas).filter(([name, value]) => `${name} ${JSON.stringify(value)}`.toLowerCase().includes(needle)).sort(([a], [b]) => a.localeCompare(b))
     const label = { color: theme.textMuted }
-    function search(next: string) { setQuery(next); setShown(30); setSchema('') }
-    return <Screen title={mode === 'json' ? 'OpenAPI JSON' : 'API reference'} subtitle='API documentation'>
-        {mode === 'reference' && <PillButton label='OpenAPI JSON' onPress={onOpenJson} />}
+    function search(next: string) {
+        setQuery(next)
+        setShown(30)
+        setSchema('')
+        scroll.current?.scrollTo({ y: 0, animated: false })
+    }
+    const button = { width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' } as const
+    const actions = mode === 'reference' && <View style={{ flexDirection: 'row', gap: 10 }}>
+        <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search endpoints and schemas'}
+            accessibilityState={{ expanded: searchOpen }} style={button} hitSlop={5}
+            onPress={() => { if (searchOpen) search(''); setSearchOpen(!searchOpen) }}>
+            {searchOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={theme.text} />}
+        </Pressable>
+        <Pressable accessibilityRole='button' accessibilityLabel='OpenAPI JSON' style={button} hitSlop={5} onPress={onOpenJson}>
+            <Braces size={20} color={theme.text} />
+        </Pressable>
+    </View>
+    const field = searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12 }}>
+        <VoiceTextInput autoFocus accessibilityLabel='Search endpoints and schemas' value={query} onChangeText={search}
+            autoCapitalize='none' autoCorrect={false} placeholder='Search…' placeholderTextColor={theme.textSoft}
+            style={{ paddingHorizontal: 16, paddingVertical: 14, color: theme.text, borderRadius: 16, borderWidth: 1,
+                borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }} />
+    </View>
+    return <Screen scrollViewRef={scroll} title={mode === 'json' ? 'OpenAPI JSON' : 'API reference'} right={actions} belowHeader={field}>
         <InlineNotice message={error} />
         {document && <>
-            {mode === 'json' ? <GlassCard><ApiReferenceJson value={document} /></GlassCard> : <>
-                <LabeledInput label='Search endpoints and schemas' value={query} onChangeText={search} autoCapitalize='none' autoCorrect={false} placeholder='Path, method, description or schema' />
+            {mode === 'json' ? <ApiReferenceJson value={document} /> : <>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                     {(['Public API', 'Application API', 'Schemas'] as Section[]).map((item) => <PillButton key={item} small label={item} tone={section === item ? 'accent' : 'default'} onPress={() => { setSection(item); setShown(30); setSchema('') }} />)}
                 </View>
                 {section === 'Application API' && <InlineNotice tone='info' message='Application API reference. Examples use fictional data.' />}
                 <Text style={label}>{section === 'Schemas' ? schemaRows.length : rows.length} matching {section === 'Schemas' ? 'schemas' : 'operations'}</Text>
                 {section !== 'Schemas' && rows.slice(0, shown).map((row) => <ApiReferenceOperation key={`${section}:${row.method}:${row.path}`} document={document} row={row} application={section === 'Application API'} />)}
-                {section === 'Schemas' && schemaRows.slice(0, shown).map(([name, value]) => <GlassCard key={name} style={{ gap: 10 }}>
-                    <Pressable accessibilityRole='button' accessibilityState={{ expanded: schema === name }} onPress={() => setSchema(schema === name ? '' : name)} style={{ minHeight: 44, justifyContent: 'center' }}>
-                        <Text style={{ color: theme.text, fontWeight: '600' }}>{name} · {schema === name ? 'Hide schema' : 'Show schema'}</Text>
-                    </Pressable>
+                {section === 'Schemas' && schemaRows.slice(0, shown).map(([name, value]) => <ApiDisclosure key={name} title={name}
+                    expanded={schema === name} toggle={() => setSchema(schema === name ? '' : name)}>
                     {schema === name && <ApiReferenceJson value={value} />}
-                </GlassCard>)}
+                </ApiDisclosure>)}
                 {(section === 'Schemas' ? schemaRows.length : rows.length) === 0 && <InlineNotice tone='info' message='No matching documentation entries.' />}
                 {(section === 'Schemas' ? schemaRows.length : rows.length) > shown && <PillButton label='Show 30 more entries' onPress={() => setShown(shown + 30)} />}
             </>}
