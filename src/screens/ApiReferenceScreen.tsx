@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AppState, Pressable, type ScrollView, View } from 'react-native'
+import { AppState, Pressable, useWindowDimensions, type ScrollView, View } from 'react-native'
 import { Braces, Search, X } from 'lucide-react-native'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { Text } from '../components/LocalizedText'
@@ -18,6 +18,7 @@ export function ApiReferenceScreen(props: Props) {
 }
 function Reference({ settings, mode, onOpenJson, transport }: Props) {
     const theme = useAppTheme()
+    const { width } = useWindowDimensions()
     const [document, setDocument] = useState<ApiDocument | null>(null)
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState('')
@@ -90,14 +91,14 @@ function Reference({ settings, mode, onOpenJson, transport }: Props) {
             style={{ paddingHorizontal: 16, paddingVertical: 14, color: theme.text, borderRadius: 16, borderWidth: 1,
                 borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }} />
     </View>
-    return <Screen scrollViewRef={scroll} title={mode === 'json' ? 'OpenAPI JSON' : 'API reference'} right={actions} belowHeader={field}>
+    return <Screen compactHeader={width < 380} scrollViewRef={scroll} title={mode === 'json' ? 'OpenAPI JSON' : 'API Documentation'} right={actions} belowHeader={field}>
         <InlineNotice message={error} />
         {document && <>
             {mode === 'json' ? <ApiReferenceJson value={document} /> : <>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                     {(['Public API', 'Application API', 'Schemas'] as Section[]).map((item) => <PillButton key={item} small label={item} tone={section === item ? 'accent' : 'default'} onPress={() => { setSection(item); setShown(30); setSchema('') }} />)}
                 </View>
-                {section === 'Application API' && <InlineNotice tone='info' message='Application API reference. Examples use fictional data.' />}
+                {section === 'Application API' && <InlineNotice tone='info' message='Examples use fictional data.' />}
                 <Text style={label}>{section === 'Schemas' ? schemaRows.length : rows.length} matching {section === 'Schemas' ? 'schemas' : 'operations'}</Text>
                 {section !== 'Schemas' && rows.slice(0, shown).map((row) => <ApiReferenceOperation key={`${section}:${row.method}:${row.path}`} document={document} row={row} application={section === 'Application API'} />)}
                 {section === 'Schemas' && schemaRows.slice(0, shown).map(([name, value]) => <ApiDisclosure key={name} title={name}

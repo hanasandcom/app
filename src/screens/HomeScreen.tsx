@@ -12,10 +12,10 @@ import { visibleVmIds } from '../lib/chat-vm'
 import { AiInfrastructureCard } from '../components/AiInfrastructureCard'
 import { desktopFallback, needsDesktop } from '../lib/desktop-intent'
 import { LiveBrowser, updateBrowsers, type BrowserView } from '../components/LiveBrowser'
-import { shortcutDefault, shortcutRoutes } from '../lib/shortcut-routes'
+import { shortcutDefault, shortcutExpired, shortcutRoutes } from '../lib/shortcut-routes'
 import type { SiteNavigationItem } from '../data/site-navigation'
 import { HostPowerControls } from '../features/virtual-machines/HostPowerControls'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { spokenReply } from '../lib/call-reply'
 import { useAgentCall } from '../components/useAgentCall'
 import { ChatDraftInput } from '../components/ChatDraftInput'
@@ -266,6 +266,13 @@ export function HomeScreen({
     const contextReady = aiConversationContextReady(accountScope, activeConversationId, conversationPersisted, membership, portalHistory)
     const contextBlocked = !workspaceCurrent || !aiAgentCanSubmit(selectedAgent, contextReady, accountScope, membership, portalUncertain)
     const preferenceKey = `hanasand-mobile/ai-active/${settings.userId}/${settings.selectedOrganizationId || 'personal'}`
+    const activity = useRef({ key: '', id: '', at: 0 })
+    function recordActivity(id = selectedConversationRef.current) {
+        if (!id) return
+        const at = Date.now()
+        activity.current = { key: preferenceKey, id, at }
+        void AsyncStorage.setItem(preferenceKey + '/activity', JSON.stringify([id, at])).catch(() => {})
+    }
     const activeConversation = conversations.find(item => item.id === activeConversationId)
     const historyConversations = conversations
         .filter(item => historyShowArchived ? Boolean(item.archivedAt) : !item.archivedAt)
@@ -504,7 +511,10 @@ export function HomeScreen({
             setActiveConversationId('')
         }
         void fetchAiWorkspaceWithRetry(settings, controller.signal).then(async values => {
-            const savedId = await AsyncStorage.getItem(preferenceKey).catch(() => '')
+            const [savedId, savedActivity] = await Promise.all([
+                AsyncStorage.getItem(preferenceKey).catch(() => ''),
+                AsyncStorage.getItem(preferenceKey + '/activity').catch(() => null),
+            ])
             if (controller.signal.aborted) return
             values = values.map(chat => conversationUpdates.reconcile(chat))
             persistedConversationIds.current = new Set(values.map(item => item.id))
@@ -518,7 +528,15 @@ export function HomeScreen({
             setHistoryLoadFailed(false)
             updateConversations(next)
             const preferred = [selectedConversationRef.current, savedId].find(id => next.some(item => item.id === id && !item.archivedAt))
-            selectConversation(preferred || next.find(item => !item.archivedAt)!.id, next, true)
+            const id = preferred || next.find(item => !item.archivedAt)!.id
+            if (savedActivity && activity.current.key !== preferenceKey) {
+                try {
+                    const saved = JSON.parse(savedActivity)
+                    if (Array.isArray(saved) && saved[0] === id && typeof saved[1] === 'number')
+                        activity.current = { key: preferenceKey, id, at: saved[1] }
+                } catch { /* Fall back to user message timestamps. */ }
+            }
+            selectConversation(id, next, true)
         }).catch(() => {
             if (!controller.signal.aborted) setHistoryLoadFailed(true)
         }).finally(() => { if (!controller.signal.aborted) setWorkspaceLoading(false) })
@@ -673,6 +691,30 @@ export function HomeScreen({
         if (!existing) updateConversations([conversation, ...conversationsRef.current])
         selectConversation(conversation.id)
     }
+
+    const [background, setBackground] = useState(AppState.currentState === 'background')
+    useEffect(() => {
+        const listener = AppState.addEventListener('change', state => {
+            if (state !== 'inactive') setBackground(state === 'background')
+        })
+        return () => listener.remove()
+    }, [])
+    const checkedShortcut = useRef('')
+    useLayoutEffect(() => {
+        if (!shortcut || !isFocused || background) {
+            checkedShortcut.current = ''
+            return
+        }
+        if (checkedShortcut.current === workspaceScope || workspaceLoading || !workspaceCurrent || !activeConversation) return
+        checkedShortcut.current = workspaceScope
+        const last = activity.current
+        const at = last.key === preferenceKey && last.id === activeConversationId ? last.at : 0
+        if (!busy && !pendingRow && !call.active && !dictating && !prompt && !promptImages.length &&
+            !quickPrompt && !handoffPending && conversationPersisted && shortcutExpired(Date.now(), at, chatRows)) {
+            startNewConversation()
+        }
+        recordActivity()
+    })
 
     async function saveConversationPatch(id: string, patch: Partial<AiConversation>) {
         const current = conversationsRef.current.find(item => item.id === id)
@@ -838,6 +880,7 @@ export function HomeScreen({
             if (!voiceCall) Keyboard.dismiss()
             return
         }
+        recordActivity()
         const direct = shortcutDefault(routes)
         if (!askAi && direct) return selectRoute(direct)
         if (!askAi && !promptImages.length && onNavigate(trimmed)) { setPrompt(''); return }
@@ -981,6 +1024,10 @@ export function HomeScreen({
         void submitPrompt()
     }, [handoffPending, prompt, busy, workspaceLoading, workspaceCurrent, contextBlocked])
 
+    function handleChatTouch() {
+        if (Date.now() - activity.current.at >= 1000 || activity.current.id !== activeConversationId) recordActivity()
+        if (promptFocused) Keyboard.dismiss()
+    }
     const historyStatus = historyState !== 'ready' && <ChatHistoryStatus compact={!!latestMessages.length || keyboardVisible}
         error={historyState === 'failed' ? historyError : ''} disabled={busy} retry={() => {
             if (historyLoadFailed) setWorkspaceRevision(value => value + 1)
@@ -994,7 +1041,7 @@ export function HomeScreen({
         <>
             {held && isFocused && workspaceCurrent && <ChatMessageActions key={held.id} settings={settings} conversation={activeConversationId} message={held}
                 capture={() => captureMessage(held)} close={() => hold('')} retry={retryPair(held) ? () => void retryAnswer(held, false) : undefined} />}
-            <Screen onTouchEnd={promptFocused ? Keyboard.dismiss : undefined}
+            <Screen onTouchEnd={handleChatTouch}
                 onFloatingHeaderLayout={floatHeader ? setHeaderHeight : undefined} transparent={shortcut} title={shortcut ? '' : 'Hanasand AI'} subtitle='' scroll={false}
                 left={shortcut ? <Pressable accessibilityLabel='Close chat' accessibilityRole='button' onPress={onClose} style={{ padding: 9, backgroundColor: theme.surface, borderRadius: 18 }}><X color={theme.text} size={20} /></Pressable> : undefined}
                 showWorkspaceControls={!shortcut} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={<View style={{ position: 'relative', flexDirection: 'row', gap: spacing.xs }}>
@@ -1178,7 +1225,7 @@ export function HomeScreen({
                             const active = conversation.id === activeConversationId
                             return <View key={conversation.id} style={{ borderRadius: 16, borderWidth: 1, borderColor: active ? theme.accent : theme.surfaceBorder, backgroundColor: active ? theme.surfaceStrong : theme.surface, padding: spacing.sm }}>
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
-                                    <Pressable accessibilityRole='button' accessibilityState={{ selected: active }} disabled={busy || workspaceLoading} onPress={() => selectConversation(conversation.id)} style={{ flex: 1, minWidth: 0, paddingVertical: 7, paddingHorizontal: 5, alignItems: 'flex-start' }}>
+                                    <Pressable accessibilityRole='button' accessibilityState={{ selected: active }} disabled={busy || workspaceLoading} onPress={() => { selectConversation(conversation.id); recordActivity(conversation.id) }} style={{ flex: 1, minWidth: 0, paddingVertical: 7, paddingHorizontal: 5, alignItems: 'flex-start' }}>
                                         <Text numberOfLines={2} style={{ color: active ? theme.text : theme.text, textAlign: 'left', fontSize: 15, fontWeight: active || unread ? '700' : '500' }}>{conversation.title}</Text>
                                         <Text style={{ color: theme.textMuted, textAlign: 'left', fontSize: 11, marginTop: 3 }}>{pinned ? `${historyText('Pinned', settings.language)} · ` : ''}{new Date(conversation.updatedAt).toLocaleDateString()}</Text>
                                     </Pressable>

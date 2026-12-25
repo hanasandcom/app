@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { siteNavigation, type SiteNavigationItem } from '../data/site-navigation'
-import { shortcutDefault, shortcutRoutes } from './shortcut-routes'
+import { shortcutDefault, shortcutExpired, shortcutRoutes } from './shortcut-routes'
 
 test('every accessible menu path opens the original item, including nested pages', () => {
     const items = siteNavigation('route-test')
@@ -33,4 +33,17 @@ test('dynamic links retain case and exact parameters, and restricted destination
     for (const query of ['virtual machines', 'åpne virtuelle maskiner', 'go to the virtual machines']) {
         expect(shortcutDefault(shortcutRoutes(all, query))?.path).toBe('/vms')
     }
+})
+
+test('shortcut expires at one hour, even with a recent assistant reply', () => {
+    const now = Date.UTC(2026, 11, 25)
+    const hour = 3600000
+    const messages = [{ role: 'user', createdAt: now - hour }, { role: 'assistant', createdAt: now - 500 }]
+    expect(shortcutExpired(now - 1, 0, messages)).toBe(false)
+    expect(shortcutExpired(now, 0, messages)).toBe(true)
+    expect(shortcutExpired(now, now - hour + 1, messages)).toBe(false)
+    expect(shortcutExpired(now, now - hour, messages)).toBe(true)
+    expect(shortcutExpired(now, now + hour, messages)).toBe(true)
+    expect(shortcutExpired(now, 0, [])).toBe(true)
+    expect(shortcutExpired(now, 0, [...messages, { role: 'user', createdAt: now }])).toBe(false)
 })

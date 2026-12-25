@@ -24,3 +24,12 @@ export function shortcutRoutes(items: SiteNavigationItem[], text: string) {
 export function shortcutDefault(matches: ReturnType<typeof shortcutRoutes>) {
     return matches[0]?.score > 1 && matches[0].score !== matches[1]?.score ? matches[0].item : undefined
 }
+
+// Only local interaction and user messages count. Renames and late replies do not reset the clock.
+export function shortcutExpired(now: number, lastInteraction: number, messages: readonly { role: string; createdAt: number }[]) {
+    let latest = Number.isFinite(lastInteraction) && lastInteraction <= now ? lastInteraction : 0
+    for (const row of messages) {
+        if (row.role === 'user' && row.createdAt > latest && row.createdAt <= now) latest = row.createdAt
+    }
+    return !latest || now - latest >= 60 * 60 * 1000
+}
