@@ -1,6 +1,6 @@
 import { nativeToolForPath } from './native-tool-navigation'
 import { describe, expect, it } from 'bun:test'
-import { menuSections, siteNavigation, toggleNavigationGroup, workspacePageDefinition, type SiteNavigationItem } from '../data/site-navigation'
+import { menuLayout, menuSections, siteNavigation, toggleNavigationGroup, workspacePageDefinition, type SiteNavigationItem } from '../data/site-navigation'
 
 function leaves(items: SiteNavigationItem[]): SiteNavigationItem[] {
     return items.flatMap(item => item.items ? leaves(item.items) : [item])
@@ -21,11 +21,20 @@ describe('native website navigation', () => {
         expect(leaves(routes).some(item => item.path === '/' && item.tab === 'Home')).toBe(true)
     })
 
-    it('keeps Support Chats in Communication and Mail in its own tab', () => {
+    it('moves Support and Resources into the header and keeps Mail in its own tab', () => {
         const routes = siteNavigation('test')
-        const communication = menuSections(routes).find(group => group.label === 'Communication')
-        expect(communication?.items?.map(item => item.label)).toEqual(['Support Chats'])
+        const { groups, support, resources } = menuLayout(menuSections(routes))
+        expect(groups.map(group => group.label)).not.toContain('Communication')
+        expect(groups.map(group => group.label)).not.toContain('Resources')
+        expect(support?.path).toBe('/support')
+        expect(resources.map(item => item.path)).toEqual(['/api', '/api/openapi'])
         expect(leaves(routes).some(item => item.path === '/mail' && item.tab === 'Mail')).toBe(true)
+    })
+
+    it('only offers available shortcuts and keeps unrelated communication links', () => {
+        const other = { label: 'Other', path: '/other' }
+        const pages = [{ label: 'Communication', items: [other] }]
+        expect(menuLayout(pages)).toEqual({ groups: pages, support: undefined, resources: [] })
     })
 
     it('omits Threat Search only from the Investigations menu and preserves Cases', () => {

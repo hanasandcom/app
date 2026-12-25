@@ -263,6 +263,7 @@ export function DropdownMenu({
     items,
     icon,
     iconOnly = false,
+    outlined = false,
     disabled = false,
 }: {
     label: string
@@ -270,6 +271,7 @@ export function DropdownMenu({
     items: DropdownMenuItem[]
     icon?: ReactNode
     iconOnly?: boolean
+    outlined?: boolean
     disabled?: boolean
 }) {
     const theme = useAppTheme()
@@ -278,7 +280,7 @@ export function DropdownMenu({
     const styles = useMemo(() => createStyles(theme), [theme])
     return <>
         <Pressable accessibilityRole='button' accessibilityLabel={iconOnly ? title : `${title}: ${label}`} accessibilityState={{ disabled }} disabled={disabled}
-            onPress={() => setVisible(true)} style={({ pressed }) => [iconOnly ? styles.iconMenuTrigger : styles.menuTrigger, disabled && styles.buttonDisabled, pressed && !disabled && { opacity: 0.8 }]}>
+            onPress={() => setVisible(true)} style={({ pressed }) => [iconOnly ? styles.iconMenuTrigger : styles.menuTrigger, outlined && styles.outlinedTrigger, disabled && styles.buttonDisabled, pressed && !disabled && { opacity: 0.8 }]}>
             {icon}
             {!iconOnly && <><Text numberOfLines={1} style={styles.menuTriggerText}>{label}</Text><ChevronDown size={16} color={theme.textMuted} /></>}
         </Pressable>
@@ -651,6 +653,7 @@ function createStyles(theme: ThemePalette) {
         buttonDisabled: { opacity: 0.55 },
         buttonLabel: { color: theme.text, fontWeight: '600', fontSize: 14 },
         menuTrigger: { minHeight: 44, borderRadius: radius.md, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surfaceStrong, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+        outlinedTrigger: { borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: 'transparent' },
         iconMenuTrigger: { width: 38, height: 38, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surface },
         menuTriggerText: { flexShrink: 1, color: theme.text, fontSize: 14, fontWeight: '600' },
         menuBackdrop: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: 'rgba(0,0,0,0.56)' },

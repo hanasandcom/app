@@ -9,8 +9,8 @@ import {
     MessagesSquare, NotebookPen, ScrollText, Search, Server, Shield, Users, X, Zap,
 } from 'lucide-react-native'
 import type { AppSettings } from '../types'
-import { Screen } from '../components/ui'
-import { menuSections, siteNavigation, siteNavigationFromSections, toggleNavigationGroup, type NavigationAccess, type NavigationItem, type SiteNavigationItem } from '../data/site-navigation'
+import { DropdownMenu, Screen } from '../components/ui'
+import { menuLayout, menuSections, siteNavigation, siteNavigationFromSections, toggleNavigationGroup, type NavigationAccess, type NavigationItem, type SiteNavigationItem } from '../data/site-navigation'
 import { loadDashboardNavigation } from '../lib/dashboard-navigation'
 import { useAppTheme } from '../theme/context'
 
@@ -24,7 +24,6 @@ const sectionIcons = new Map([
     ['Communication', MessagesSquare],
     ['Organization', Building2],
     ['Administration', Users],
-    ['Resources', BookOpen],
 ])
 
 export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest }: { guest?: { pages: SiteNavigationItem[]; profile: ReactNode }; settings: AppSettings; access?: Omit<NavigationAccess, 'id'>; onOpen: (item: SiteNavigationItem) => void; onOpenSettings: () => void }) {
@@ -34,9 +33,10 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest 
     const [expanded, setExpanded] = useState<Record<string, boolean>>({ Workspace: true, Communication: true, Content: true, Organization: true, Automation: true })
     const [serverSections, setServerSections] = useState<NavigationItem[] | null>(null)
     const [refreshing, setRefreshing] = useState(false)
-    const groups = useMemo(() => guest?.pages ?? menuSections(serverSections
+    const pages = useMemo(() => guest?.pages ?? menuSections(serverSections
         ? siteNavigationFromSections(settings.userId, serverSections)
         : siteNavigation(settings.userId, access)), [settings.userId, access, serverSections, guest?.pages])
+    const { groups, support, resources } = useMemo(() => menuLayout(pages), [pages])
     const refreshNavigation = useCallback(async (active: () => boolean) => {
         setRefreshing(true)
         for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -100,14 +100,22 @@ export function ExploreScreen({ settings, access, onOpen, onOpenSettings, guest 
         })
     }
 
-    const actions = <View style={{ flexDirection: 'row', gap: 10 }}>
+    const iconStyle = { width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' } as const
+    const actions = <View style={{ flexDirection: 'row', gap: 8 }}>
+        {support && <Pressable accessibilityRole='button' accessibilityLabel={support.label} hitSlop={4}
+            onPress={() => onOpen(support)} style={iconStyle}>
+            <MessagesSquare size={20} color={theme.text} />
+        </Pressable>}
+        {resources.length > 0 && <DropdownMenu iconOnly outlined label='Resources' title='Resources'
+            icon={<BookOpen size={20} color={theme.text} />}
+            items={resources.map(item => ({ label: item.label, onPress: () => onOpen(item) }))} />}
         <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Find a page'}
             accessibilityState={{ expanded: searchOpen }} hitSlop={5}
             onPress={() => {
                 if (searchOpen) setSearch('')
                 setSearchOpen(!searchOpen)
             }}
-            style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' }}>
+            style={iconStyle}>
             {searchOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={theme.text} />}
         </Pressable>
         {guest?.profile ?? <ProfileButton label='Account' onPress={onOpenSettings} />}

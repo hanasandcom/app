@@ -265,6 +265,17 @@ export type SiteNavigationItem = {
     opensWebsite?: boolean
 }
 
+export function menuLayout(pages: SiteNavigationItem[]) {
+    const support = pages.find(group => group.label === 'Communication')?.items?.find(item => item.path === '/support')
+    const resources = pages.find(group => group.label === 'Resources')?.items ?? []
+    const groups = pages.filter(group => group.label !== 'Resources').map(group =>
+        group.label === 'Communication' && group.items
+            ? { ...group, items: group.items.filter(item => item !== support) }
+            : group
+    ).filter(group => !group.items || group.items.length > 0)
+    return { groups, support, resources }
+}
+
 export function menuSections(groups: SiteNavigationItem[]) {
     return groups.filter(group => group.label !== 'Account').map(group => {
         if (!group.items) return group
