@@ -110,21 +110,31 @@ const galleryPhotoTypes: Record<string, string> = {
     webp: 'image/webp', avif: 'image/avif', heic: 'image/heic', heif: 'image/heif',
 }
 
-export async function uploadGalleryPhoto(settings: AppSettings, photo: GalleryUploadPhoto): Promise<GalleryFile> {
+export function galleryPhotoType(name: string, mime?: string) {
+    const extension = name.split('.').pop()?.toLowerCase() || ''
+    return Object.values(galleryPhotoTypes).includes(mime || '') ? mime : galleryPhotoTypes[extension]
+}
+
+export async function uploadGalleryPhoto(settings: AppSettings, photo: GalleryUploadPhoto, auto?: { uploadKey: string, signal: AbortSignal }): Promise<GalleryFile> {
+    if (auto && (settings.impersonatingUserId || settings.impersonationToken)) throw new Error('Switch to your own account before importing.')
     if (!/^(file|content):\/\//.test(photo.uri)) throw new Error('Choose a photo available on this device.')
     if (!photo.name.trim() || photo.name.length > 255 || /[\r\n\0]/.test(photo.name)) throw new Error('Choose a photo with a valid file name.')
     if (!Number.isFinite(photo.size) || photo.size <= 0 || photo.size > galleryMaxPhotoBytes) throw new Error('Photos must be between 1 byte and 50 MB.')
-    const extension = photo.name.split('.').pop()?.toLowerCase() || ''
-    const type = Object.values(galleryPhotoTypes).includes(photo.type || '') ? photo.type! : galleryPhotoTypes[extension]
+    const type = galleryPhotoType(photo.name, photo.type)
     if (!type) throw new Error('Choose a JPEG, PNG, GIF, WebP, AVIF, or HEIC photo.')
     // The upload route also permits guests. Verify the account before sending bytes.
-    const session = await request(settings, 'cdn', 'auth/session')
+    const session = await request(settings, 'cdn', 'auth/session', { signal: auto?.signal })
     if (session.id !== settings.userId) throw new Error('Sign in again before uploading photos.')
     const form = new FormData()
     form.append('file', { uri: photo.uri, name: photo.name, type } as unknown as Blob)
     form.append('name', photo.name)
     form.append('type', type)
-    const body = await request(settings, 'cdn', 'files', { method: 'POST', body: form })
+    if (auto) form.append('restorePrivate', 'true')
+    const body = await request(settings, 'cdn', 'files', {
+        method: 'POST', body: form, signal: auto?.signal,
+        headers: auto ? { 'X-CDN-Upload-Key': auto.uploadKey } : undefined,
+    })
+    if (auto && body.uploadKey !== auto.uploadKey) throw new Error('Photo import could not be confirmed.')
     if (typeof body.id !== 'string' || !body.id || body.owner !== settings.userId) {
         throw new Error('Upload ownership could not be confirmed. Refresh your library before retrying.')
     }
@@ -138,8 +148,7 @@ export async function uploadPrivateChatAttachment(settings: AppSettings, photo: 
     if (!/^(file|content):\/\//.test(photo.uri)) throw new Error('Choose a photo available on this device.')
     if (!photo.name.trim() || photo.name.length > 255 || /[\r\n\0]/.test(photo.name)) throw new Error('Choose a photo with a valid file name.')
     if (!Number.isFinite(photo.size) || photo.size <= 0 || photo.size > 20 * 1024 * 1024) throw new Error('Photos must be under 20 MB.')
-    const extension = photo.name.split('.').pop()?.toLowerCase() || ''
-    const type = Object.values(galleryPhotoTypes).includes(photo.type || '') ? photo.type! : galleryPhotoTypes[extension]
+    const type = galleryPhotoType(photo.name, photo.type)
     if (!type?.startsWith('image/')) throw new Error('Choose a supported image.')
     const session = await request(settings, 'cdn', 'auth/session')
     if (session.id !== settings.userId) throw new Error('Sign in again before attaching photos.')

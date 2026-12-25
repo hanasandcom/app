@@ -125,6 +125,16 @@ describe('explicit native photo uploads', () => {
         expect(form.get('type')).toBe('image/heic')
         expect(form.has('file')).toBe(true)
     })
+    it('uses private account-bound idempotent uploads for automatic import', async () => {
+        const auto = { uploadKey: '12345678-1234-8234-abcd-123456789012', signal: new AbortController().signal }
+        responses.push({ body: { id: settings.userId } }, { body: { id: 'verified', owner: settings.userId, uploadKey: auto.uploadKey } })
+        expect((await uploadGalleryPhoto(settings, photo, auto)).id).toBe('verified')
+        expect(new Headers(requests[1].init.headers).get('x-cdn-upload-key')).toBe(auto.uploadKey)
+        expect((requests[1].init.body as FormData).get('restorePrivate')).toBe('true')
+        responses.push({ body: { id: settings.userId } }, { body: { id: 'wrong', owner: settings.userId } })
+        await expect(uploadGalleryPhoto(settings, photo, auto)).rejects.toThrow('confirmed')
+        await expect(uploadGalleryPhoto({ ...settings, impersonatingUserId: 'other' }, photo, auto)).rejects.toThrow('own account')
+    })
     it('rejects unavailable photos, invalid names, unsupported formats and oversize files before network access', async () => {
         for (const invalid of [
             { ...photo, uri: 'ph://not-downloaded' },

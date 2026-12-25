@@ -1,3 +1,4 @@
+import { matchesRoute, menuGroups, nextGroup } from './menu-groups'
 import { favoritePages, menuPages, parseFavorites, toggleFavorite } from './menu-pages'
 import { nativeToolForPath } from './native-tool-navigation'
 import { describe, expect, it } from 'bun:test'
@@ -334,4 +335,42 @@ it('both VM menu paths and the System fallback use the native VM workflow', asyn
     const open = app.slice(app.indexOf('function openVms()'), app.indexOf('async function openVmCheckout'))
     expect(open.indexOf('sessionTransition.current')).toBeLessThan(open.indexOf('navigation.navigate'))
     expect(app).toContain('onOpenVmCheckout={openVmCheckout}')
+})
+
+describe('swipeable menu groups', () => {
+    it('prioritizes cases and logs after the everyday shortcuts', () => {
+        const groups = menuGroups(siteNavigation('test'))
+        expect(groups.slice(0, 3).map(group => group.pages.map(page => page.item.path))).toEqual([
+            ['/ti', '/images', '/mail'], ['/cases', '/findings', '/watchlists'], ['/logs', '/logs/realtime', '/logs/search'],
+        ])
+        expect(nextGroup(0, groups.length, -50)).toBe(1)
+        expect(nextGroup(0, groups.length, 50)).toBe(groups.length - 1)
+        expect(nextGroup(groups.length - 1, groups.length, -50)).toBe(0)
+    })
+
+    it('keeps every available destination once, including custom links, with at most one short row', () => {
+        for (const access of [undefined, {}, { canManageOrganizations: true }]) {
+            const source = [...siteNavigation('test', access), { label: 'Custom', path: '/custom' }]
+            const groups = menuGroups(source)
+            const paths = groups.flatMap(group => group.pages.map(page => page.item.path))
+            const expected = menuPages(menuLayout(menuSections(source)).groups).map(page => page.item.path)
+            expect(paths.sort()).toEqual([...expected, '/ti', '/images', '/mail', '/vms'].sort())
+            expect(new Set(paths).size).toBe(paths.length)
+            expect(groups.slice(0, -1).every(group => group.pages.length === 3)).toBe(true)
+            expect(groups.at(-1)?.pages.length).toBeGreaterThan(0)
+            if (access) expect(paths).not.toContain('/logs')
+        }
+    })
+
+    it('identifies shared routes by the open tool, section or path', () => {
+        const pages = menuGroups(siteNavigation('test')).flatMap(group => group.pages)
+        for (const [name, params, expected] of [
+            ['Tools', { tool: 'monitoring-cases' }, '/cases'],
+            ['WorkspacePage', { path: '/logs/search' }, '/logs/search'],
+            ['Organizations', { section: 'Team' }, '/organizations/team'],
+            ['Automations', { section: 'cron' }, '/automation/cron'],
+        ] as const) {
+            expect(pages.filter(page => matchesRoute(page, name, params)).map(page => page.item.path)).toEqual([expected])
+        }
+    })
 })

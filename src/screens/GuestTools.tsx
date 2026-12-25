@@ -1,3 +1,4 @@
+import { SelectableChatText } from '../components/SelectableChatText'
 import { MessageTextControls } from '../components/MessageTextControls'
 import { ThinkingIndicator } from '../components/ThinkingIndicator'
 import { VisualizationCard } from '../components/VisualizationCard'
@@ -16,7 +17,7 @@ import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { MarkdownView } from '../components/MarkdownView'
 import { useAppTheme } from '../theme/context'
 import type { AppSettings } from '../types'
-import { runHanasandPrompt, type AiPromptImage, type PromptContextMessage } from '../lib/ai-workspace'
+import { recoverReply, runHanasandPrompt, type AiPromptImage, type PromptContextMessage } from '../lib/ai-workspace'
 import { galleryImageUrl } from '../lib/workspace-data'
 
 type Props = { settings: AppSettings; profile: ReactNode }
@@ -113,7 +114,15 @@ export function GuestChat({ settings, profile }: Props) {
         setError('')
         setPending('')
         try {
-            const answer = await runHanasandPrompt(settings, id, prompt, messages.slice(-12).map(({ role, content }) => ({ role, content })), value => setPending(publicAnswer(value).content), controller.signal, undefined, undefined, images, undefined, undefined, [], { guest: true })
+            const context = messages.slice(-12).map(({ role, content }) => ({ role, content }))
+            let retry = false
+            const answer = await recoverReply(controller.signal, () => {
+                setPending('')
+                const recoverResponse = retry
+                retry = true
+                return runHanasandPrompt(settings, id, prompt, context, value => setPending(publicAnswer(value).content),
+                    controller.signal, undefined, undefined, images, undefined, undefined, [], { guest: true, recoverResponse })
+            })
             setMessages([...messages, turn, { role: 'assistant', content: publicAnswer(answer.message).content, charts: answer.artifacts?.filter(item => item.type === 'visualization') }])
         } catch (cause) {
             setMessages(messages)
@@ -131,14 +140,14 @@ export function GuestChat({ settings, profile }: Props) {
                     <Text style={{ color: theme.textMuted }}>Log in to save your chats.</Text>
                 </View>}
                 {messages.map((message, i) => message.role === 'assistant' ? <View key={i} style={{ gap: 10 }}>
-                    {!!message.content && <MarkdownView source={message.content} />}
+                    {!!message.content && <MarkdownView chat source={message.content} />}
                     {message.charts?.map((artifact, index) => <VisualizationCard key={index} artifact={artifact} theme={theme} />)}
                     <MessageTextControls content={message.content} />
                 </View> :
                     <View key={i}>
                         <View style={{ alignSelf: 'flex-end', maxWidth: '90%', padding: 14, gap: 8, borderRadius: 20, backgroundColor: theme.surface }}>
                             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>{message.thumbnails?.map(uri => <Image key={uri} source={{ uri }} style={{ width: 60, height: 60, borderRadius: 10 }} />)}</View>
-                            {!!message.content && <Text selectable style={{ color: theme.text }}>{message.content}</Text>}
+                            {!!message.content && <SelectableChatText style={{ color: theme.text }}>{message.content}</SelectableChatText>}
                         </View>
                         <MessageTextControls content={message.content} right />
                     </View>)}

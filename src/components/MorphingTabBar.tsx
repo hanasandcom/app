@@ -1,4 +1,4 @@
-import { BottomTabBar, type BottomTabBarProps } from '@react-navigation/bottom-tabs'
+import { MenuShortcuts, type ShortcutProps } from './MenuShortcuts'
 import { BlurView } from 'expo-blur'
 import { Menu } from 'lucide-react-native'
 import { useEffect } from 'react'
@@ -11,7 +11,7 @@ const bottom = Platform.OS === 'ios' ? 24 : 20
 const compactBottom = Platform.OS === 'ios' ? 20 : 18
 const diameter = 54
 
-export function MorphingTabBar({ collapsed, onExpand, ...props }: BottomTabBarProps & { collapsed: boolean, onExpand: () => void }) {
+export function MorphingTabBar({ collapsed, onExpand, ...props }: ShortcutProps) {
     const theme = useAppTheme()
     const { width } = useWindowDimensions()
     const progress = useSharedValue(collapsed ? 1 : 0)
@@ -46,7 +46,7 @@ export function MorphingTabBar({ collapsed, onExpand, ...props }: BottomTabBarPr
             <Animated.View pointerEvents={collapsed ? 'none' : 'auto'} accessibilityElementsHidden={collapsed}
                 importantForAccessibility={collapsed ? 'no-hide-descendants' : 'auto'}
                 style={[styles.tabs, { width: width * 0.9 }, tabs]}>
-                <BottomTabBar {...props} />
+                <MenuShortcuts {...props} collapsed={collapsed} onExpand={onExpand} />
             </Animated.View>
             <Animated.View pointerEvents={collapsed ? 'auto' : 'none'} accessibilityElementsHidden={!collapsed}
                 importantForAccessibility={collapsed ? 'auto' : 'no-hide-descendants'} style={[styles.icon, icon]}>

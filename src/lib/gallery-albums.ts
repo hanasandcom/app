@@ -231,6 +231,15 @@ function imageSlot(signal?: AbortSignal): Promise<() => void> {
     })
 }
 
+export async function readImportedPhoto(settings: AppSettings, id: string, size: number, signal: AbortSignal) {
+    const response = await fetchCdn(settings, `files/${segment(id)}`, { signal, cache: 'no-store' })
+    const length = getHeader(response.headers, 'Content-Length')
+    if (response.status !== 200 || (length && Number(length) !== size)) throw new Error('Photo verification failed.')
+    const bytes = await response.arrayBuffer()
+    if (bytes.byteLength !== size) throw new Error('Photo verification failed.')
+    return bytes
+}
+
 // Keep private pixels in component memory. Image's native loader cannot create a
 // fresh DPoP proof or isolate its cookie jar; apiFetch can do both.
 // Previews allow 5 MiB thumbnails / 50 MiB full size; larger valid CDN files

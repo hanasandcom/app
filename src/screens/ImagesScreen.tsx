@@ -1,8 +1,9 @@
+import { ImportBar, usePhotoImport } from '../components/usePhotoImport'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { Alert, Animated, Dimensions, FlatList, Image, Linking, Modal, PanResponder, Platform, Pressable, RefreshControl, ScrollView, Share as NativeShare, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { Text } from '../components/LocalizedText'
-import { ArrowDown, ArrowLeft, ArrowUp, CalendarClock, Check, Clapperboard, Copy, EyeOff, Heart, Info, Laptop, MapPin, MoreHorizontal, Pencil, Search, Share, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react-native'
+import { ArrowDown, ArrowLeft, ArrowUp, CalendarClock, Check, CircleCheck, Clapperboard, Copy, EyeOff, Heart, Info, Laptop, MapPin, MoreHorizontal, Pencil, Search, Share, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react-native'
 import * as ExifReader from 'exifreader'
 import { File as LocalFile } from 'expo-file-system'
 import * as MediaLibrary from 'expo-media-library'
@@ -131,7 +132,45 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
     const insets = useSafeAreaInsets()
     const { width: screenWidth } = useWindowDimensions()
     const [device, setDevice] = useState(false)
-    const [uploadOpen, setUploadOpen] = useState(false)
+    const [uploadAccess, setUploadAccess] = useState<MediaLibrary.PermissionResponse | null>(null)
+    const checkingAccess = useRef(false)
+    useEffect(() => () => { checkingAccess.current = false }, [])
+    const importer = usePhotoImport(settings, () => {
+        void load(false)
+        void loadGalleryMetadata(settings, { search: '', favorites: false, albumId: '' }, 0, 1).then(page => setTotalImages(page.total)).catch(() => {})
+    })
+    function photoImportOptions() {
+        Alert.alert('Automatic import', importer.enabled ? 'New photos import whenever you open Images.' : 'Automatic import is off.', [
+            { text: 'Cancel', style: 'cancel' },
+            importer.enabled ? { text: 'Turn off', onPress: () => void importer.disable().catch(() => Alert.alert('Unable to save preference')) }
+                : { text: 'Set up', onPress: () => void openPhotoUpload(true) },
+        ])
+    }
+    async function openPhotoUpload(force = false) {
+        if (importer.progress) { photoImportOptions(); return }
+        if (checkingAccess.current || uploadAccess) return
+        checkingAccess.current = true
+        try {
+            const access = await MediaLibrary.getPermissionsAsync(false, ['photo'])
+            if (!checkingAccess.current) return
+            if (!access.granted && !access.canAskAgain) {
+                Alert.alert('Photo access', 'Allow photo access in Settings to choose photos for upload.', [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Open Settings', onPress: () => { void Linking.openSettings().catch(() => Alert.alert('Unable to open Settings')) } },
+                ])
+                return
+            }
+            const result = access.granted ? access : await MediaLibrary.requestPermissionsAsync(false, ['photo'])
+            if (checkingAccess.current && result.granted) {
+                if (settings.impersonatingUserId || settings.impersonationToken) setUploadAccess(result)
+                else await importer.start(result, force ? undefined : () => setUploadAccess(result), force)
+            }
+        } catch {
+            if (checkingAccess.current) Alert.alert('Unable to request photo access', 'Check photo permissions in Settings.')
+        } finally {
+            checkingAccess.current = false
+        }
+    }
     const [albumsOpen, setAlbumsOpen] = useState(false)
     const [files, setFiles] = useState<GalleryFile[]>([])
     const [totalImages, setTotalImages] = useState<number | null>(null)
@@ -418,17 +457,11 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
         setSelectMode(false)
         setFilter(next)
     }
-    if (device) return <DevicePhotoReview onBack={() => setDevice(false)} />
-    if (albumsOpen) return <GalleryAlbumsScreen settings={settings} onClose={() => {
-        setAlbumsOpen(false)
-        changeFilter({ search: '', favorites: false, albumId: '' })
-        void loadAlbums()
-    }} onOpenAlbum={albumId => {
-        setAlbumsOpen(false)
-        changeFilter({ search: '', favorites: false, albumId })
-        void loadAlbums()
-    }} />
     const changeCollection = (collection: 'all' | 'favorites') => changeFilter({ ...filter, favorites: collection === 'favorites', albumId: '' })
+    const headerIcon = {
+        width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder,
+        alignItems: 'center', justifyContent: 'center',
+    } as const
     const headerTop = Math.max(0, safeAreaTopInset(insets.top, Platform.OS) - spacing.xl) + spacing.sm
     const openPreview = (file: GalleryFile) => { setPreview(file) }
     const toggleSelectedFile = (file: GalleryFile) => setSelectedFiles(current => {
@@ -528,6 +561,16 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
     const resolution = previewInfo && previewInfo.width > 0 && previewInfo.height > 0 ? `${previewInfo.width} × ${previewInfo.height}` : '—'
     const megapixels = previewInfo && previewInfo.width > 0 && previewInfo.height > 0 ? `${(previewInfo.width * previewInfo.height / 1_000_000).toFixed(1).replace(/\.0$/, '')} MP` : '—'
     const previewLocation = preview?.location_label || (preview?.latitude != null && preview.longitude != null && Number.isFinite(Number(preview.latitude)) && Number.isFinite(Number(preview.longitude)) ? `${Number(preview.latitude).toFixed(4)}, ${Number(preview.longitude).toFixed(4)}` : '')
+    if (device) return <DevicePhotoReview onBack={() => setDevice(false)} />
+    if (albumsOpen) return <GalleryAlbumsScreen settings={settings} onClose={() => {
+        setAlbumsOpen(false)
+        changeFilter({ search: '', favorites: false, albumId: '' })
+        void loadAlbums()
+    }} onOpenAlbum={albumId => {
+        setAlbumsOpen(false)
+        changeFilter({ search: '', favorites: false, albumId })
+        void loadAlbums()
+    }} />
     return <View style={{ flex: 1, backgroundColor: theme.background }}>
         <FlatList ref={listRef} inverted data={gridEntries} keyExtractor={entry => entry.key} style={StyleSheet.absoluteFill} onScroll={event => {
             const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
@@ -582,13 +625,13 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
                     </View>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
                         {selectMode ? <>
-                            <Pressable accessibilityRole='button' accessibilityLabel='Cancel selection' onPress={closeSelection} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><X color={theme.text} size={18} /></Pressable>
-                            <Pressable accessibilityRole='button' accessibilityLabel='Selected image actions' onPress={() => { setSelectionMenuOpen(true); setSelectionToolsOpen(false) }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><MoreHorizontal color={theme.text} size={18} /></Pressable>
-                            <Pressable accessibilityRole='button' accessibilityLabel='Sort and filter images' onPress={() => { setSelectionToolsTab('filter'); setSelectionToolsOpen(true); setSelectionMenuOpen(false) }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><SlidersHorizontal color={theme.text} size={18} /></Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Cancel selection' onPress={closeSelection} hitSlop={4} style={headerIcon}><X color={theme.text} size={20} /></Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Selected image actions' onPress={() => { setSelectionMenuOpen(true); setSelectionToolsOpen(false) }} hitSlop={4} style={headerIcon}><MoreHorizontal color={theme.text} size={20} /></Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Sort and filter images' onPress={() => { setSelectionToolsTab('filter'); setSelectionToolsOpen(true); setSelectionMenuOpen(false) }} hitSlop={4} style={headerIcon}><SlidersHorizontal color={theme.text} size={20} /></Pressable>
                         </> : <>
-                            <Pressable accessibilityRole='button' accessibilityLabel='Select images' onPress={() => { setSelectMode(true); setSelectedFiles(new Set()); setSelectionCategory('all') }} style={{ height: 38, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Text style={{ color: theme.text, fontSize: 13, fontWeight: '600' }}>Select</Text></Pressable>
-                            <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close image search' : 'Search images'} onPress={() => { setSearchOpen(value => !value); if (searchOpen) changeFilter({ ...filter, search: '' }) }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search color={theme.text} size={18} /></Pressable>
-                            <Pressable accessibilityRole='button' accessibilityLabel='Upload photos' onPress={() => setUploadOpen(true)} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Upload color={theme.text} size={18} /></Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Select images' onPress={() => { setSelectMode(true); setSelectedFiles(new Set()); setSelectionCategory('all') }} hitSlop={4} style={headerIcon}><CircleCheck color={theme.text} size={20} /></Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close image search' : 'Search images'} onPress={() => { setSearchOpen(value => !value); if (searchOpen) changeFilter({ ...filter, search: '' }) }} hitSlop={4} style={headerIcon}>{searchOpen ? <X color={theme.text} size={20} /> : <Search color={theme.text} size={20} />}</Pressable>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Upload photos' accessibilityHint='Hold for automatic import settings' onLongPress={photoImportOptions} onPress={() => void openPhotoUpload()} hitSlop={4} style={headerIcon}><Upload color={theme.text} size={20} /></Pressable>
                         </>}
                     </View>
                 </View>
@@ -600,6 +643,7 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
                         ...albums.map(album => ({ label: album.name, selected: filter.albumId === album.id, onPress: () => changeFilter({ ...filter, albumId: album.id, favorites: false }) })),
                     ].map(item => <Pressable key={item.label} onPress={item.onPress} style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: 18, backgroundColor: item.selected ? theme.surfaceStrong : 'transparent', borderWidth: 1, borderColor: item.selected ? theme.surfaceBorder : 'transparent' }}><Text numberOfLines={1} style={{ color: item.selected ? theme.text : theme.textMuted, fontSize: 13, fontWeight: item.selected ? '700' : '500' }}>{item.label}</Text></Pressable>)}
                 </ScrollView>}
+                {importer.progress && <ImportBar progress={importer.progress} stop={importer.stop} />}
                 {!!albumError && <View style={{ gap: spacing.xs }}><InlineNotice message={`Albums: ${albumError}`} /><PillButton label='Retry albums' small onPress={() => void loadAlbums()} /></View>}
                 {!!error && <View style={{ gap: spacing.xs }}><InlineNotice message={error} /><PillButton label='Retry images' small onPress={() => void load(false)} /></View>}
                 {!files.length && !loading && !error && (filter.favorites
@@ -616,7 +660,7 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
             <Text accessibilityLiveRegion='polite' style={{ color: '#fff', fontSize: 15, fontWeight: '600' }}>{selectedFiles.size} selected</Text>
             <Pressable accessibilityRole='button' accessibilityLabel='Delete selected images' disabled={!selectedFiles.size || selectionBusy} onPress={deleteSelected} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: selectedFiles.size ? 1 : 0.45 }}><Trash2 color='#ff5965' size={21} /></Pressable>
         </View>}
-        {uploadOpen && <PhotoUploadPicker settings={settings} onClose={() => setUploadOpen(false)} onUploaded={() => {
+        {uploadAccess && <PhotoUploadPicker limited={uploadAccess.accessPrivileges === 'limited'} settings={settings} onClose={() => setUploadAccess(null)} onUploaded={() => {
             changeFilter({ search: '', favorites: false, albumId: '' })
             void loadAlbums()
             void loadGalleryMetadata(settings, { search: '', favorites: false, albumId: '' }, 0, 1).then(page => setTotalImages(page.total)).catch(() => {})
@@ -757,10 +801,9 @@ function CloudLibrary({ settings, onRefreshSession }: { settings: AppSettings, o
     </View>
 }
 
-function PhotoUploadPicker({ settings, onClose, onUploaded }: { settings: AppSettings, onClose: () => void, onUploaded: () => void }) {
+function PhotoUploadPicker({ settings, limited, onClose, onUploaded }: { limited: boolean, settings: AppSettings, onClose: () => void, onUploaded: () => void }) {
     const theme = useAppTheme()
     const insets = useSafeAreaInsets()
-    const [permission, requestPermission] = MediaLibrary.usePermissions()
     const [photos, setPhotos] = useState<MediaLibrary.Asset[]>([])
     const [selected, setSelected] = useState(new Set<string>())
     const [loading, setLoading] = useState(false)
@@ -775,8 +818,12 @@ function PhotoUploadPicker({ settings, onClose, onUploaded }: { settings: AppSet
     const loadingRef = useRef(false)
     const uploading = useRef(false)
     const stopRequested = useRef(false)
-    useEffect(() => () => { active.current = false; stopRequested.current = true }, [])
-    useEffect(() => { if (permission?.granted) void loadPhotos(false) }, [permission?.granted])
+    useEffect(() => {
+        active.current = true
+        stopRequested.current = false
+        void loadPhotos(false)
+        return () => { active.current = false; stopRequested.current = true }
+    }, [])
 
     async function loadPhotos(more: boolean) {
         if (loadingRef.current || uploading.current) return
@@ -846,32 +893,24 @@ function PhotoUploadPicker({ settings, onClose, onUploaded }: { settings: AppSet
             <Text style={{ color: theme.textMuted }}>Select the photos to add to your Hanasand library.</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
                 <PillButton label={uploadedCount ? 'View library' : 'Cancel'} disabled={busy} small onPress={onClose} />
-                {permission?.granted && <PillButton label={busy ? 'Uploading…' : `Upload ${selected.size} photo${selected.size === 1 ? '' : 's'}`} tone='accent' disabled={busy || !selected.size || loading} small onPress={() => void uploadSelected()} />}
+                <PillButton label={busy ? 'Uploading…' : `Upload ${selected.size} photo${selected.size === 1 ? '' : 's'}`} tone='accent' disabled={busy || !selected.size || loading} small onPress={() => void uploadSelected()} />
                 {busy && <PillButton label={stopping ? 'Stopping…' : 'Stop after current'} disabled={stopping} small onPress={() => { stopRequested.current = true; setStopping(true) }} />}
             </View>
             {!!uploadedCount && <Text style={buttonStyle}>{uploadedCount} photo{uploadedCount === 1 ? '' : 's'} added to your library.</Text>}
             {!!progress && <Text accessibilityLiveRegion='polite' style={{ color: theme.textMuted }}>{progress}</Text>}
             {!!error && <InlineNotice message={error} />}
-            {!permission?.granted ? <View style={{ gap: spacing.sm }}>
-                <PillButton label={permission?.canAskAgain === false ? 'Open photo settings' : 'Choose photo access'} tone='accent' onPress={() => {
-                    const action = permission?.canAskAgain === false ? Linking.openSettings() : requestPermission()
-                    void action.catch(() => setError('Unable to request photo access. Check this app’s photo permissions in Settings.'))
-                }} />
-                <Text style={{ color: theme.textMuted }}>Photo access is needed to select photos from this device.</Text>
-            </View> : <>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-                    <PillButton label={loading ? 'Loading…' : 'Refresh device photos'} disabled={loading || busy} small onPress={() => void loadPhotos(false)} />
-                    {permission.accessPrivileges === 'limited' && <PillButton label='Choose more photos' disabled={loading || busy} small onPress={() => { void MediaLibrary.presentPermissionsPickerAsync().then(() => loadPhotos(false)).catch(() => setError('Unable to change photo access.')) }} />}
-                </View>
-                <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-                    {photos.map(photo => <Pressable key={photo.id} accessibilityRole='checkbox' accessibilityLabel={`Select ${photo.filename}`} accessibilityState={{ checked: selected.has(photo.id), disabled: busy }} disabled={busy} onPress={() => togglePhoto(photo.id)} style={{ width: '30%', gap: 4 }}>
-                        <Image source={{ uri: photo.uri }} style={{ width: '100%', aspectRatio: 1, borderRadius: 12, borderWidth: selected.has(photo.id) ? 3 : 0, borderColor: theme.surfaceBorder, backgroundColor: theme.ambientNeutral }} />
-                        <Text numberOfLines={1} style={buttonStyle}>{selected.has(photo.id) ? '✓ ' : ''}{photo.filename}</Text>
-                    </Pressable>)}
-                    {!photos.length && !loading && <Text style={{ color: theme.textMuted }}>No photos available. Check the selected photo access or refresh.</Text>}
-                    {hasMore && <PillButton label={loading ? 'Loading…' : 'Load more photos'} disabled={loading || busy} small onPress={() => void loadPhotos(true)} />}
-                </ScrollView>
-            </>}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+                <PillButton label={loading ? 'Loading…' : 'Refresh device photos'} disabled={loading || busy} small onPress={() => void loadPhotos(false)} />
+                {limited && <PillButton label='Choose more photos' disabled={loading || busy} small onPress={() => { void MediaLibrary.presentPermissionsPickerAsync().then(() => loadPhotos(false)).catch(() => setError('Unable to change photo access.')) }} />}
+            </View>
+            <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                {photos.map(photo => <Pressable key={photo.id} accessibilityRole='checkbox' accessibilityLabel={`Select ${photo.filename}`} accessibilityState={{ checked: selected.has(photo.id), disabled: busy }} disabled={busy} onPress={() => togglePhoto(photo.id)} style={{ width: '30%', gap: 4 }}>
+                    <Image source={{ uri: photo.uri }} style={{ width: '100%', aspectRatio: 1, borderRadius: 12, borderWidth: selected.has(photo.id) ? 3 : 0, borderColor: theme.surfaceBorder, backgroundColor: theme.ambientNeutral }} />
+                    <Text numberOfLines={1} style={buttonStyle}>{selected.has(photo.id) ? '✓ ' : ''}{photo.filename}</Text>
+                </Pressable>)}
+                {!photos.length && !loading && <Text style={{ color: theme.textMuted }}>No photos available. Check the selected photo access or refresh.</Text>}
+                {hasMore && <PillButton label={loading ? 'Loading…' : 'Load more photos'} disabled={loading || busy} small onPress={() => void loadPhotos(true)} />}
+            </ScrollView>
         </View>
     </Modal>
 }

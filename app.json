@@ -12,7 +12,7 @@
       "**/*"
     ],
     "ios": {
-      "buildNumber": "127",
+      "buildNumber": "128",
       "appleTeamId": "8VBNY258K7",
       "supportsTablet": true,
       "icon": "./assets/icon.png",
@@ -34,7 +34,7 @@
           "NSAllowsLocalNetworking": false
         },
         "NSCameraUsageDescription": "Use the camera to scan documents quickly into a PDF.",
-        "NSPhotoLibraryUsageDescription": "Use your library to review and clean up images.",
+        "NSPhotoLibraryUsageDescription": "Use your photo library to review photos, import them into Hanasand if you choose, and remove photos you approve.",
         "NSPhotoLibraryAddUsageDescription": "Save exported PDFs and attachments when needed."
       }
     },

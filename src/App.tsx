@@ -1,7 +1,9 @@
+import { menuGroups } from './lib/menu-groups'
+import { loadDashboardNavigation } from './lib/dashboard-navigation'
 import { useWidgets } from './lib/widget-store'
 import { widgetPage } from './lib/widgets'
 import { caseWebsitePath, monitoringCaseInWorkspace, websitePageUrl, type WebsiteCaseRef } from './lib/workspace-links'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef } from '@react-navigation/native'
 import { MorphingTabBar } from './components/MorphingTabBar'
 import { tabBarCollapseChange } from './lib/tab-bar-scroll'
@@ -14,7 +16,6 @@ import { BlurView } from 'expo-blur'
 import * as WebBrowser from 'expo-web-browser'
 import { StatusBar } from 'expo-status-bar'
 import * as SystemUI from 'expo-system-ui'
-import { AlarmClockCheck, Bot, Newspaper, Compass, Images, Mail, Menu, ScanLine, Server, StickyNote, UserRound } from 'lucide-react-native'
 import type { AiChatMessage, AppSettings, RootTabParamList } from './types'
 import { SettingsDrawer } from './components/SettingsDrawer'
 import { VoiceInputProvider } from './components/VoiceTextInput'
@@ -39,12 +40,12 @@ import { VirtualMachinesScreen } from './screens/VirtualMachinesScreen'
 import { nativeToolForPath } from './lib/native-tool-navigation'
 import { organizationSectionForPath } from './lib/organization-navigation'
 import { fetchOrganizationsWithRetry, logOutCurrentAccountSession, type Organization } from './lib/profile-api'
-import { siteNavigation, type SiteNavigationItem } from './data/site-navigation'
+import { siteNavigation, siteNavigationFromSections, type SiteNavigationItem, type NavigationItem } from './data/site-navigation'
 import { clearPersistedMailList, defaultSettings, loadAiChat, loadSettings, loadStoredThemeMode, saveAiChat, saveSettings, saveThemePreference, settingsWriteRevision } from './lib/storage'
 import { clearRecentGalleryCache } from './lib/gallery-albums'
 import { getThemePalette, type ThemeMode } from './theme/tokens'
 import { AppThemeProvider } from './theme/context'
-import { appText, AppLanguageProvider, type AppLanguage } from './lib/localization'
+import { AppLanguageProvider, type AppLanguage } from './lib/localization'
 import { PendingDeletionError, refreshHanasandSession, startDesktopAgentCoverTraffic, stopDesktopAgentCoverTraffic, stopMobileImpersonation } from './lib/api'
 import { classifyRefreshFailure, sameSettingsSession, SessionTransition } from './lib/session'
 import { caseId as monitoringCaseId } from './features/cases/model'
@@ -54,24 +55,10 @@ import { assistantNavigation } from './lib/assistant-navigation'
 const AnimatedBlurView = Animated.createAnimatedComponent(BlurView)
 
 const Tab = createBottomTabNavigator<RootTabParamList>()
-const primaryTabRoutes: Array<keyof RootTabParamList> = ['Intelligence', 'Images', 'Mail', 'VirtualMachines', 'Home', 'Explore']
 function AppRoot({ children, backgroundColor, language }: { children: ReactNode; backgroundColor: string; language: AppLanguage }) {
     return <GestureHandlerRootView style={{ flex: 1, backgroundColor }}><SafeAreaProvider><AppLanguageProvider language={language}><VoiceInputProvider language={language}>{children}</VoiceInputProvider></AppLanguageProvider></SafeAreaProvider></GestureHandlerRootView>
 }
 type PendingDeletionDetails = { id: string; restoreToken: string; deletionScheduledAt: string }
-
-const tabIcons = {
-    Home: Bot,
-    Profile: UserRound,
-    Mail: Mail,
-    Intelligence: Newspaper,
-    Scan: ScanLine,
-    Notes: StickyNote,
-    Images: Images,
-    VirtualMachines: Server,
-    Automations: AlarmClockCheck,
-    Explore: Menu,
-} as const
 
 async function safeLoad<T>(loader: () => Promise<T>, fallback: T) {
     try {
@@ -355,6 +342,7 @@ export default function App() {
             return
         }
         switch (item.tab) {
+            case 'Intelligence': navigation.navigate('Intelligence'); break
             case 'Home': navigation.navigate('Home'); break
             case 'Profile': {
                 const section = item.label === 'SSH Keys' ? 'SSH keys' : item.path === '/support' || item.label === 'Tickets' ? 'Support' : ['Security', 'Sessions'].includes(item.label) ? item.label as 'Security' | 'Sessions' : 'Profile'
@@ -570,6 +558,29 @@ export default function App() {
         canReviewIntel: internalAccess,
     }
 
+    const menuScope = JSON.stringify([chatScope, settings.siteBaseUrl, settings.authToken, settings.impersonationToken])
+    const [dashboard, setDashboard] = useState<{ scope: string, sections: NavigationItem[] }>()
+    const serverSections = dashboard?.scope === menuScope ? dashboard.sections : undefined
+    const onMenu = activeRouteName === 'Explore'
+    useEffect(() => {
+        if (!authBootstrapReady || !settings.authToken) return
+        let current = true
+        async function refresh() {
+            for (let attempt = 0; current && attempt < 3; attempt++) {
+                try {
+                    const sections = await loadDashboardNavigation(settings)
+                    if (current) setDashboard({ scope: menuScope, sections })
+                    return
+                } catch { /* Keep local links available offline. */ }
+            }
+        }
+        void refresh()
+        return () => { current = false }
+    }, [menuScope, authBootstrapReady, onMenu])
+    const menuSource = useMemo(() => serverSections ? siteNavigationFromSections(settings.userId, serverSections)
+        : siteNavigation(settings.userId, navigationAccess), [serverSections, menuScope, internalAccess, navigationAccess.canManageOrganizations, navigationAccess.hasContentOrganization])
+    const groups = useMemo(() => menuGroups(menuSource), [menuSource])
+
     const [widgetCall, setWidgetCall] = useState(0)
     useEffect(() => { setWidgetCall(0) }, [settings.userId, settings.selectedOrganizationId, settings.impersonationToken])
     useWidgets(settings, authBootstrapReady, {
@@ -672,35 +683,10 @@ export default function App() {
                             >
                                 <Tab.Navigator
                                     initialRouteName='Intelligence'
-                                    tabBar={props => <MorphingTabBar {...props} collapsed={tabBarCollapsed} onExpand={() => setTabBarCollapsed(false)} />}
-                                    screenOptions={({ route }) => ({
-                                        headerShown: false,
-                                        tabBarShowLabel: true,
-                                        tabBarLabel: appText(route.name === 'VirtualMachines' ? 'Infra' : route.name === 'Explore' ? 'Menu' : route.name === 'Home' ? 'AI' : route.name === 'Intelligence' ? 'Feed' : route.name, settings.language),
-                                        tabBarAccessibilityLabel: route.name === 'VirtualMachines' ? 'Infra' : undefined,
-                                        tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
-                                        tabBarStyle: {
-                                            position: 'absolute',
-                                            height: Platform.OS === 'ios' ? 66 : 62,
-                                            paddingBottom: Platform.OS === 'ios' ? 7 : 5,
-                                            paddingTop: 5,
-                                            backgroundColor: 'transparent',
-                                            borderTopWidth: 0,
-                                            elevation: 0,
-                                        },
-                                        tabBarActiveTintColor: activePalette.text,
-                                        tabBarInactiveTintColor: activePalette.textSoft,
-                                        tabBarItemStyle: {
-                                            borderRadius: 18,
-                                            marginHorizontal: 0,
-                                            ...(!primaryTabRoutes.includes(route.name) ? { display: 'none' as const } : {}),
-                                        },
-                                        tabBarIcon: ({ color }) => {
-                                            const Icon = tabIcons[route.name as keyof typeof tabIcons] || Compass
-                                            return <Icon color={color} size={19} strokeWidth={2.1} />
-                                        },
-                                        sceneStyle: { backgroundColor: activePalette.background },
-                                    })}
+                                    tabBar={props => <MorphingTabBar key={chatScope} {...props} collapsed={tabBarCollapsed}
+                                        groups={groups} onOpen={openPage} chatGesture={genericPressGesture} onChatHold={openGenericPress}
+                                        onExpand={() => setTabBarCollapsed(false)} />}
+                                    screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: activePalette.background } }}
                                 >
                                     <Tab.Screen name='Intelligence'>
                                         {() => <ThreatSearchScreen key={intelSearch.id} settings={settings} initialQuery={intelSearch.query} />}
@@ -726,7 +712,7 @@ export default function App() {
                                         {({ route }) => <AutomationsScreen key={JSON.stringify([route.params?.automationId, route.params?.handoffId])} settings={settings} section={route.params?.section} initialAutomationId={route.params?.automationId} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Explore'>
-                                        {() => <ExploreScreen chatGesture={genericPressGesture} settings={settings} access={navigationAccess} onOpen={openPage} onOpenSettings={() => setSettingsSection('account')} />}
+                                        {() => <ExploreScreen chatGesture={genericPressGesture} settings={settings} source={menuSource} sections={groups} onOpen={openPage} onOpenSettings={() => setSettingsSection('account')} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Organizations'>
                                         {({ route }) => <OrganizationsScreen initialSection={route.params?.section} settings={settings} selectedOrganizationId={activeOrganization?.id} onSelectOrganization={id => void selectWorkspace(id)} onOpenPrivacy={id => void openOrganizationPrivacy(id)} />}

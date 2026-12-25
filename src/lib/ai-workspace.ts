@@ -144,6 +144,30 @@ function waitForReadRetry(signal: AbortSignal | undefined, delayMs: number) {
         signal?.addEventListener('abort', cancel, { once: true })
     })
 }
+export function interruptedReply(error: unknown) {
+    if (!(error instanceof Error) || error.name === 'AbortError') return false
+    if (error instanceof AiServiceHttpError) return retryableReadFailure(error)
+    return ('interrupted' in error && error.interrupted === true) || retryableReadFailure(error) ||
+        /connection (closed|failed)|timed out|no final answer|has not finished this turn|reconnecting|no live model|broker busy/i.test(error.message)
+}
+
+// Recovery requests must use recoverResponse, never resubmit the original tool-enabled turn.
+export async function recoverReply<T>(signal: AbortSignal, attempt: () => Promise<T>, delays = [800, 2500]) {
+    for (let i = 0; ; i++) {
+        if (signal.aborted) throw new Error('Answer recovery cancelled.')
+        try { return await attempt() }
+        catch (error) {
+            if (signal.aborted || i >= delays.length || !interruptedReply(error)) throw error
+            await waitForReadRetry(signal, delays[i])
+        }
+    }
+}
+
+export function completedReply(messages: WorkspaceMessage[], id: string) {
+    return workspaceMessages(messages, []).find(row => row.id === id && row.role === 'assistant' &&
+        !row.pending && !row.error && !row.interrupted)
+}
+
 /** Retry one transient API workspace read; never replay writes or auth failures. */
 export async function fetchAiWorkspaceWithRetry(settings: AppSettings, signal?: AbortSignal, retryDelayMs = 400) {
     try {

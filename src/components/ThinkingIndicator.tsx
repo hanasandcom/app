@@ -11,7 +11,7 @@ import { useAppTheme } from '../theme/context'
 function ProgressLabel({ label, color }: { label: string, color: string }) {
     return <View style={styles.row}>
         {Platform.OS === 'ios'
-            ? <SymbolView name='sparkles' size={12} weight='semibold' tintColor={color} />
+            ? <SymbolView name='sparkles' size={12} weight='regular' tintColor={color} />
             : <Sparkles size={12} strokeWidth={2.2} color={color} />}
         <Text style={[styles.label, { color }]}>{label}</Text>
     </View>
@@ -20,12 +20,12 @@ function ProgressLabel({ label, color }: { label: string, color: string }) {
 export function ThinkingIndicator({ label }: { label?: string }) {
     const theme = useAppTheme()
     const language = useAppLanguage()
-    const text = label || appText('Thinking', language)
+    const text = label || appText('Thinking', language) + '…'
     const reduced = useReducedMotion()
     const progress = useRef(new Animated.Value(0)).current
     const [width, setWidth] = useState(0)
     const span = Math.max(40, width * 0.42)
-    const duration = Math.max(3000, Math.round((width + span) * 1000 / 40))
+    const duration = Math.min(3000, Math.max(1900, Math.round((width + span) * 1000 / 62)))
     useEffect(() => {
         if (reduced || !width) return
         progress.setValue(0)
@@ -53,6 +53,6 @@ export function ThinkingIndicator({ label }: { label?: string }) {
 const styles = StyleSheet.create({
     container: { alignSelf: 'flex-start', maxWidth: '100%' },
     row: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-    label: { fontSize: 13, fontWeight: '600', flexShrink: 1 },
+    label: { fontSize: 13, lineHeight: 19, fontWeight: '400', flexShrink: 1 },
     gradient: { flex: 1, opacity: 0.76 },
 })

@@ -38,7 +38,7 @@ import { loadGalleryAlbumImage } from '../lib/gallery-albums'
 import { uploadPrivateChatAttachment } from '../lib/workspace-data'
 import { InlineNotice, Screen, useBottomBarScrollReporter } from '../components/ui'
 import { MarkdownView } from '../components/MarkdownView'
-import { createAiConversation, deleteAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, patchAiConversation, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, expiredTurn, lastTurnActivity, turnExpiryMs, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem, type AiPromptImage } from '../lib/ai-workspace'
+import { completedReply, fetchAiWorkspace, interruptedReply, recoverReply, createAiConversation, deleteAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, patchAiConversation, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, expiredTurn, lastTurnActivity, turnExpiryMs, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem, type AiPromptImage } from '../lib/ai-workspace'
 import { spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
 import { appText } from '../lib/localization'
@@ -824,15 +824,18 @@ export function HomeScreen({
     const retryPair = (message: WorkspaceMessage) => {
         const index = chatRows.findIndex(row => row.id === message.id)
         if (index < 0 || message.metadata?.promptPortalId || readOnly || busy || contextBlocked || pendingRow || workspaceLoading) return
-        const userIndex = message.role === 'user' ? index : index - 1
-        const user = chatRows[userIndex], answer = chatRows[userIndex + 1]
-        if (user?.role !== 'user' || answer?.role !== 'assistant') return
-        return { user, answer, userIndex }
+        const turns = chatRows.filter(row => row.role !== 'tool')
+        const turn = turns.findIndex(row => row.id === message.id)
+        const userIndex = message.role === 'user' ? turn : turn - 1
+        const user = turns[userIndex], answer = turns[userIndex + 1]
+        if (user?.role !== 'user' || answer?.role !== 'assistant' || answer.metadata?.promptPortalId) return
+        return { user, answer, userIndex: chatRows.indexOf(user) }
     }
     async function retryAnswer(message: WorkspaceMessage, automatic: boolean) {
         const pair = retryPair(message)
         if (!pair || submittingRef.current || !activeConversationId || selectedConversationRef.current !== activeConversationId) return
         const { user, answer, userIndex } = pair
+        if (automatic) attempted.current.add(answer.id)
         const controller = new AbortController()
         runControllerRef.current = controller
         submittingRef.current = true
@@ -859,14 +862,26 @@ export function HomeScreen({
             }
             if (!valid()) return
             const context = conversationContext(chatRows.slice(0, userIndex), [])
-            const reply = await runHanasandPrompt(settings, activeConversationId, user.content, context,
-                content => replace({ ...draft, content, metadata: { ...metadata, lastProgressAt: Date.now() } }), controller.signal,
-                tools => replace({ ...draft, metadata: { ...metadata, lastProgressAt: Date.now() }, toolProgressLabel: tools?.at(-1)?.name, toolActivities: publicAiToolActivities(tools) }, true),
-                onRefreshSession, images, answer.id, undefined, files, { recoverResponse: true })
-            replace({ ...draft, content: reply.message, pending: false, durationMs: reply.durationMs, artifacts: reply.artifacts,
-                toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries }, true)
+            await recoverReply(controller.signal, async () => {
+                if (!valid()) return
+                if (automatic) {
+                    const remote = await fetchAiWorkspace(settings, controller.signal)
+                    if (!valid()) return
+                    const chat = remote.find(row => row.id === activeConversationId)
+                    if (!chat || chat.archivedAt || chat.collaboration?.role === 'reviewer') throw new Error('Chat unavailable')
+                    const saved = completedReply(chat.messages, answer.id)
+                    if (saved) { replace(saved); return }
+                    if (chat.messages.some(row => row.createdAt > answer.createdAt && row.role === 'user')) throw new Error('Conversation changed')
+                }
+                const reply = await runHanasandPrompt(settings, activeConversationId, user.content, context,
+                    content => replace({ ...draft, content, metadata: { ...metadata, lastProgressAt: Date.now() } }), controller.signal,
+                    tools => replace({ ...draft, metadata: { ...metadata, lastProgressAt: Date.now() }, toolProgressLabel: tools?.at(-1)?.name, toolActivities: publicAiToolActivities(tools) }, false),
+                    onRefreshSession, images, answer.id, undefined, files, { recoverResponse: true })
+                replace({ ...draft, content: reply.message, pending: false, durationMs: reply.durationMs, artifacts: reply.artifacts,
+                    toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries }, true)
+            })
         } catch {
-            replace({ ...answer, metadata, pending: false }, true)
+            replace({ ...answer, metadata, pending: false })
             if (!automatic && valid()) setWorkspaceError('Could not regenerate this answer. Try again.')
         } finally {
             if (runControllerRef.current === controller) {
@@ -877,13 +892,13 @@ export function HomeScreen({
             }
         }
     }
+    const lastReply = latestMessages.at(-1)
+    const recovering = lastReply?.interrupted && !attempted.current.has(lastReply.id) && retryPair(lastReply) &&
+        isFocused && !background && conversationPersisted && workspaceCurrent && !handoffPending && contextReady && activeConversationId
     useEffect(() => {
-        if (!isFocused || !conversationPersisted || !workspaceCurrent || handoffPending || !contextReady || !activeConversationId) return
-        const last = latestMessages.at(-1)
-        if (!last?.interrupted || last.metadata?.automaticRetryAt || attempted.current.has(last.id) || !retryPair(last)) return
-        attempted.current.add(last.id)
-        void retryAnswer(last, true)
-    }, [latestMessages, isFocused, conversationPersisted, workspaceCurrent, contextReady, handoffPending, activeConversationId])
+        if (!recovering || !lastReply) return
+        void retryAnswer(lastReply, true)
+    }, [recovering, lastReply?.id, accountScope])
     async function captureMessage(message: WorkspaceMessage) {
         const index = latestMessages.length - 1 - latestMessages.findIndex(row => row.id === message.id)
         if (!transcript.current || !listRef.current || index >= latestMessages.length) throw new Error()
@@ -1024,9 +1039,9 @@ export function HomeScreen({
         } catch (cause) {
             const content = controller.signal.aborted ? 'The live response connection ended on this device. Refresh the conversation before sending again.' : cause instanceof Error ? cause.message : 'The AI request failed.'
             if (assistant && conversation) {
-                const interrupted = !!(cause as { interrupted?: boolean })?.interrupted || /connection closed|timed out|no final answer/i.test(content)
+                const interrupted = !controller.signal.aborted && interruptedReply(cause)
                 const failed = { ...assistant, toolProgressLabel: undefined, content: interrupted ? '' : content, pending: false, error: true }
-                if (mountedRef.current && selectedConversationRef.current === conversation.id) void saveMessages(aiMessagesRef.current.map(item => item.id === assistant!.id ? failed : item))
+                if (mountedRef.current && selectedConversationRef.current === conversation.id) void saveMessages(aiMessagesRef.current.map(item => item.id === assistant!.id ? failed : item), !interrupted)
                 else await persistAiMessage(settings, conversation.id, failed).catch(() => {})
             } else if (!controller.signal.aborted) setWorkspaceError(content)
         } finally {
@@ -1125,9 +1140,13 @@ export function HomeScreen({
                                                 onPress={() => { Keyboard.dismiss(); hold(message.id) }} hitSlop={4}>
                                                 <Text style={styles.chatRole}>{aiMessageLabel(message)}</Text>
                                             </Pressable>
-                                            {message.interrupted ? <Text onLongPress={() => hold(message.id)} style={styles.detailText}>{settings.language === 'nb' ? 'Hold inne for å prøve igjen.' : settings.language === 'es' ? 'Mantén pulsado para reintentar.' : 'Hold to retry.'}</Text> : message.pending && (!message.content.trim() || !!message.toolProgressLabel)
+                                            {message.interrupted ? recovering && lastReply?.id === message.id
+                                                ? <ThinkingIndicator />
+                                                : <Pressable accessibilityRole='button' disabled={!retryPair(message)} onPress={() => void retryAnswer(message, false)}>
+                                                    <Text style={styles.detailText}>{settings.language === 'nb' ? 'Prøv igjen' : settings.language === 'es' ? 'Reintentar' : 'Retry'}</Text>
+                                                </Pressable> : message.pending && (!message.content.trim() || !!message.toolProgressLabel)
                                                 ? <ThinkingIndicator label={message.toolProgressLabel || undefined} />
-                                                : message.content.trim() ? <MarkdownView source={message.content} fontSize={13} compact /> : null}
+                                                : message.content.trim() ? <MarkdownView chat source={message.content} fontSize={13} compact /> : null}
                                             {browsers.filter(row => row.assistantMessageId === message.id && row.conversationId === activeConversationId).map(row =>
                                                 <LiveBrowser key={row.toolId + ':' + row.browser.id} row={row} theme={theme} norwegian={settings.language === 'nb'} send={event => observer.current?.input(event)} />)}
                                             {message.role === 'user' && <ChatPhotos settings={settings} message={message} />}

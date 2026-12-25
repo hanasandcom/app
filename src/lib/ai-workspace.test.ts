@@ -504,3 +504,40 @@ it('expires recovered turns from the most recent progress or retry', () => {
     expect(api.expiredTurn(active, now + api.turnExpiryMs)).toBeTrue()
     expect(api.expiredTurn({ ...row, metadata: { lastProgressAt: now + 1 } }, now)).toBeTrue()
 })
+
+describe('automatic interrupted reply recovery', () => {
+    it('recovers the same assistant turn without replaying the original action', async () => {
+        const signal = new AbortController().signal
+        socketMode = 'after-submit-error'
+        const result = await api.recoverReply(signal, async () => {
+            if (FakeSocket.sent.length) socketMode = 'complete'
+            return api.runHanasandPrompt(settings, 'thread', 'Start it', [], () => {}, signal,
+                undefined, undefined, [], 'answer', undefined, [], { recoverResponse: true })
+        }, [0])
+        expect(result.message).toBe('Hello world')
+        expect(FakeSocket.sent).toHaveLength(2)
+        for (const request of FakeSocket.sent) {
+            expect(request).toMatchObject({ assistantMessageId: 'answer', recoverResponse: true })
+            expect(request).not.toHaveProperty('userMessage')
+        }
+    })
+    it('bounds transient failures and stops on cancellation or permanent errors', async () => {
+        const controller = new AbortController()
+        const fail = mock(async () => { throw new Error('No final answer was received.') })
+        await expect(api.recoverReply(controller.signal, fail, [0, 0])).rejects.toThrow()
+        expect(fail).toHaveBeenCalledTimes(3)
+        const denied = mock(async () => { throw new Error('Access denied') })
+        await expect(api.recoverReply(controller.signal, denied)).rejects.toThrow('Access denied')
+        expect(denied).toHaveBeenCalledTimes(1)
+        controller.abort()
+        await expect(api.recoverReply(controller.signal, fail)).rejects.toThrow()
+        expect(fail).toHaveBeenCalledTimes(3)
+    })
+    it('accepts an already saved reply but rejects stale pending or interrupted rows', () => {
+        const row = { role: 'assistant' as const, id: 'a', content: 'Done', createdAt: Date.now() }
+        expect(api.completedReply([row], 'a')).toEqual(row)
+        expect(api.completedReply([row], 'b')).toBeUndefined()
+        expect(api.completedReply([{ ...row, pending: true }], 'a')).toBeUndefined()
+        expect(api.completedReply([{ ...row, content: '' }], 'a')).toBeUndefined()
+    })
+})
