@@ -1,18 +1,19 @@
 import { ScrollMore } from '../../components/ScrollMore'
-import { ChevronDown, ChevronUp, Timer } from 'lucide-react-native'
+import { Activity, ChevronDown, ChevronUp, MoreHorizontal, Timer } from 'lucide-react-native'
 import { Metric } from '../../components/CompactControls'
 import { Text } from '../../components/LocalizedText'
 import { useAppTheme } from '../../theme/context'
 import { useState } from 'react'
 import { Pressable, View } from 'react-native'
-import { GlassCard, PillButton } from '../../components/ui'
-import { CaseText, Actions, CaseInput, Options, Evidence, CheckFields } from './ui'
+import { DropdownMenu, GlassCard, PillButton } from '../../components/ui'
+import { CaseText, Actions, CaseInput, CaseLabels, Evidence, CheckFields } from './ui'
 import { needsHumanReview, row, text, type CaseItem, type CaseChange } from './model'
 import type { CaseController } from './controller'
 export type CasePanel = 'overview' | 'comments' | 'events' | 'history' | 'notifications' | 'development'
 export function CaseDetail({ item, panel, comment, setComment, ai, setAi, ops, host, writable, save, eventPage, onOpenHealth }: {
     item: CaseItem; panel: CasePanel; comment: string; setComment: (v: string) => void; ai: boolean; setAi: (v: boolean) => void; ops: CaseController; host: number; writable: boolean; save: (v: CaseChange, title: string) => void; eventPage: (page: number) => void; onOpenHealth?: (id: string) => void
 }) {
+    const theme = useAppTheme()
     const [limit, setLimit] = useState(30)
     const [commentSearch, setCommentSearch] = useState(''), [automated, setAutomated] = useState(true)
     if (panel === 'events') return <CaseEvents key={[item.id, item.eventSnapshot].join('/')} item={item} disabled={!ops.idle(host)} eventPage={eventPage} />
@@ -20,7 +21,7 @@ export function CaseDetail({ item, panel, comment, setComment, ai, setAi, ops, h
         <View style={{ gap: 12 }}>
             <CaseText heading>Case history</CaseText>
             {item.history.length ? item.history.slice(0, limit).map((v, i) => <View key={text(v.id) || i}>
-                <CaseText heading>{text(v.action).replaceAll('_', ' ')} · {text(v.at)}</CaseText>
+                <CaseText heading>{text(v.action).replaceAll('_', ' ')} · {eventDate(v.at)}</CaseText>
                 <CaseText>{text(v.actor)}{ '\n' }{text(v.note)}</CaseText>
                 <CaseText>{v.fromStatus !== v.toStatus ? `${text(v.fromStatus)} → ${text(v.toStatus)}` : ''}{v.fromSeverity !== v.toSeverity ? ` · Severity ${text(v.fromSeverity)} → ${text(v.toSeverity)}` : ''}{v.action === 'notifications_changed' ? `Notifications ${v.notificationsEnabled ? 'enabled' : 'disabled'}` : ''}</CaseText>
             </View>) : <CaseText>No case history recorded.</CaseText>}
@@ -72,41 +73,46 @@ export function CaseDetail({ item, panel, comment, setComment, ai, setAi, ops, h
         </View>
     </GlassCard>
     if (panel !== 'overview') return null
+    const title = item.title.startsWith(item.id + ' · ') ? item.title.slice(item.id.length + 3) : item.title
+    const finished = ['closed', 'resolved'].includes(item.status)
+    const statusAction = finished ? 'Reopen case' : item.status === 'in_progress' ? 'Set as open' : 'Start progress'
     return <View style={{ gap: 12 }}>
-
-        <GlassCard>
-            <View style={{ gap: 10 }}>
-                <CaseText heading>{item.title}</CaseText>
-                <CaseText>{item.id} · {item.status.replaceAll('_', ' ')} · {item.severity}{ '\n' }{item.summary}</CaseText>
-                <CaseText>First seen: {item.createdAt}{ '\n' }Last seen: {item.lastSeenAt || item.updatedAt}{ '\n' }Recovered: {item.resolvedAt || 'Not recovered'}{ '\n' }Occurrences: {item.occurrences}</CaseText>
-
-                <CaseText>Health checks update recovery automatically. Closing this case does not mark the check as recovered.</CaseText>
-
-                <Options
-                    label='Severity'
-                    values={['low', 'medium', 'high', 'critical']}
-                    value={item.severity}
-                    disabled={!writable}
-                    choose={severity => save({ severity }, 'Change severity?')}
-                />
-
-                <Actions>
-                    <PillButton
-                        label={['closed', 'resolved'].includes(item.status) ? 'Reopen case' : item.status === 'in_progress' ? 'Set as open' : 'Start progress'}
-                        disabled={!writable}
-                        onPress={() => save({ status: item.status === 'open' ? 'in_progress' : 'open' }, 'Change case status?')}
-                    />
-                    {onOpenHealth && <PillButton label='View health check' onPress={() => { if (ops.idle(host)) onOpenHealth(item.automationId) }} />}
-                </Actions>
-
+        <GlassCard style={{ gap: 10, padding: 16 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flex: 1 }}><CaseText heading>{title || item.id}</CaseText></View>
+                {(writable || onOpenHealth) && <DropdownMenu title='Case actions' label='' iconOnly outlined
+                    icon={<MoreHorizontal size={19} color={theme.text} />} disabled={!ops.idle(host)}
+                    items={[
+                        ...(onOpenHealth ? [{ label: 'View health check', onPress: () => { if (ops.idle(host)) onOpenHealth(item.automationId) } }] : []),
+                        ...(writable ? [
+                            { label: statusAction, onPress: () => save({ status: item.status === 'open' ? 'in_progress' : 'open' }, statusAction + '?') },
+                            ...['low', 'medium', 'high', 'critical'].map(severity => ({
+                                label: 'Severity · ' + severity, selected: severity === item.severity, disabled: severity === item.severity,
+                                onPress: () => save({ severity }, 'Change severity to ' + severity + '?'),
+                            })),
+                        ] : []),
+                    ]} />}
             </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <CaseLabels status={item.status} severity={item.severity} />
+                <Metric icon={Activity} label='Occurrences' value={item.occurrences.toLocaleString()} />
+            </View>
+            {!!item.summary && <CaseText>{item.summary}</CaseText>}
+            {[
+                ['First seen', eventDate(item.createdAt)],
+                ['Last seen', eventDate(item.lastSeenAt || item.updatedAt)],
+                ['Recovered', eventDate(item.resolvedAt)],
+            ].map(([label, value]) => value ? <View key={label} style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 4 }}>
+                <Text style={{ color: theme.textMuted, fontSize: 13 }}>{label}</Text>
+                <Text style={{ color: theme.text, fontSize: 13, fontVariant: ['tabular-nums'] }}>{value}</Text>
+            </View> : null)}
         </GlassCard>
 
         {item.resolution && <GlassCard>
             <View style={{ gap: 8 }}>
                 <CaseText heading>{item.resolution.type === 'ai' ? 'Resolved by AI' : item.resolution.type === 'automation' ? 'Recovered automatically' : item.resolution.type === 'unknown' ? 'Resolver not recorded' : 'Resolved by a person'}</CaseText>
-                <CaseText>{text(item.resolution.actor) || 'Identity unavailable'} · {text(item.resolution.at)}{ '\n' }{text(item.resolution.note)}</CaseText>
-                {item.resolution.confirmedAt ? <CaseText>Confirmed by {text(item.resolution.confirmedBy)} · {text(item.resolution.confirmedAt)}</CaseText> : needsHumanReview(item) && <><CaseText>Awaiting human confirmation.</CaseText><PillButton
+                <CaseText>{text(item.resolution.actor) || 'Identity unavailable'} · {eventDate(item.resolution.at)}{ '\n' }{text(item.resolution.note)}</CaseText>
+                {item.resolution.confirmedAt ? <CaseText>Confirmed by {text(item.resolution.confirmedBy)} · {eventDate(item.resolution.confirmedAt)}</CaseText> : needsHumanReview(item) && <><CaseText>Awaiting human confirmation.</CaseText><PillButton
                     label='Confirm resolution'
                     disabled={!writable}
                     onPress={() => save({ confirmResolutionId: text(item.resolution?.id) }, 'Confirm this resolution was reviewed?')}
@@ -114,38 +120,36 @@ export function CaseDetail({ item, panel, comment, setComment, ai, setAi, ops, h
             </View>
         </GlassCard>}
 
-        {!['closed', 'resolved'].includes(item.status) && <GlassCard>
+        {!finished && item.canManage && <CaseSection title='Resolve or close'>
             <View style={{ gap: 8 }}>
-                <CaseText heading>Resolve or close</CaseText>
                 <CaseInput label='Resolution comment' disabled={!writable} value={comment} onChange={setComment} ops={ops} host={host} multiline />
                 <PillButton
-                    label={`${ai ? '✓ ' : ''}Resolved by AI — human confirmation required`}
+                    label={`${ai ? '✓ ' : ''}AI resolution · Review required`}
                     disabled={!writable}
                     onPress={() => { if (ops.idle(host)) setAi(!ai) }}
                 />
                 <Actions>
                     {['resolved', 'closed'].map(status => <PillButton
                         key={status}
-                        label={status === 'resolved' ? 'Resolve with comment' : 'Close with comment'}
+                        label={status === 'resolved' ? 'Resolve' : 'Close'}
                         disabled={!writable || !comment.trim()}
                         onPress={() => save({ status, comment, ...(ai ? { resolutionMethod: 'ai' as const } : {}) }, `${status === 'resolved' ? 'Resolve' : 'Close'} this case?`)}
                     />)}
                 </Actions>
             </View>
-        </GlassCard>}
+        </CaseSection>}
 
-        <GlassCard>
+        <CaseSection title='Technical details'>
             <View style={{ gap: 10 }}>
-                <CaseText heading>Technical details</CaseText>
-                <CaseText>{item.events[0]?.details ? 'Configuration captured for the displayed event.' : 'Current configuration; older events may not have captured configuration.'}</CaseText>
+                <CaseText>{item.events[0]?.details ? 'Event configuration' : 'Current configuration'}</CaseText>
                 <CheckFields value={row(item.events[0]?.details || item.currentCheck)} />
-                {item.events[0] && <View><CaseText heading>Latest recorded result at {item.eventSnapshot}</CaseText><CaseText>{text(item.events[0].message)}{ '\n' }Duration: {item.events[0].durationMs == null ? 'Not recorded' : `${item.events[0].durationMs} ms`}</CaseText></View>}
+                {item.events[0] && <View><CaseText heading>Latest result · {eventDate(item.eventSnapshot)}</CaseText><CaseText>{text(item.events[0].message)}{ '\n' }Duration: {item.events[0].durationMs == null ? 'Not recorded' : `${item.events[0].durationMs} ms`}</CaseText></View>}
                 {item.relatedChecks.map((v, i) => <View key={text(v.id) || i}>
                     <CaseText heading>{text(v.name)} · {text(v.outcome)}</CaseText>
-                    <CaseText>{text(v.message)}{ '\n' }{text(v.completedAt)}</CaseText>
+                    <CaseText>{text(v.message)}{ '\n' }{eventDate(v.completedAt)}</CaseText>
                 </View>)}
             </View>
-        </GlassCard>
+        </CaseSection>
 
         {!!Object.keys(item.diskDiagnostics).length && <GlassCard>
             <CaseText heading>Disk usage diagnostics</CaseText>
@@ -156,11 +160,25 @@ export function CaseDetail({ item, panel, comment, setComment, ai, setAi, ops, h
     </View>
 }
 
+function CaseSection({ title, children }: { title: string; children: React.ReactNode }) {
+    const theme = useAppTheme()
+    const [open, setOpen] = useState(false)
+    const Chevron = open ? ChevronUp : ChevronDown
+    return <GlassCard style={{ paddingVertical: 6, paddingHorizontal: 16 }}>
+        <Pressable accessibilityRole='button' accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}
+            style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={{ flex: 1, color: theme.text, fontWeight: '600' }}>{title}</Text>
+            <Chevron size={18} color={theme.textMuted} />
+        </Pressable>
+        {open && <View style={{ paddingBottom: 10 }}>{children}</View>}
+    </GlassCard>
+}
+
 function eventDate(raw: unknown) {
     const d = new Date(text(raw))
     if (!Number.isFinite(d.getTime())) return ''
     const pad = (n: number) => String(n).padStart(2, '0')
-    return [d.getDate(), d.getMonth() + 1, d.getFullYear() % 100].map(pad).join('.') + ' ' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':')
+    return [d.getDate(), d.getMonth() + 1, d.getFullYear() % 100].map(pad).join('.') + ' ' + [d.getHours(), d.getMinutes()].map(pad).join(':')
 }
 
 function CaseEvents({ item, disabled, eventPage }: { item: CaseItem, disabled: boolean, eventPage: (page: number) => void }) {

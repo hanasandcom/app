@@ -5,7 +5,7 @@ import { View } from 'react-native'
 import { Text } from '../../components/LocalizedText'
 import { useAppTheme } from '../../theme/context'
 import { PillButton } from '../../components/ui'
-import { text, type Row } from './model'
+import { text, type CaseItem, type Row } from './model'
 import type { CaseController } from './controller'
 export function CaseText({ children, heading = false, numberOfLines }: { children: React.ReactNode; heading?: boolean; numberOfLines?: number }) {
     const t = useAppTheme()
@@ -73,5 +73,19 @@ export function CheckFields({ value }: { value: Row }) {
             ['Timeout', value.timeoutSeconds == null ? 'Not recorded' : `${value.timeoutSeconds} seconds`], ['Retries', value.retryCount == null ? 'Not recorded' : String(value.retryCount)],
             ['Follow redirects', value.followRedirects == null ? 'Not recorded' : value.followRedirects ? 'Yes' : 'No'], ['Expected result', value.expectedDown || value.upsideDown ? 'Failure / unavailable (inverted)' : 'Successful response'],
         ].map(([k, v]) => <CaseText key={k}>{k}: {v}</CaseText>)}
+    </View>
+}
+
+export function CaseLabels({ status, severity }: Pick<CaseItem, 'status' | 'severity'>) {
+    const theme = useAppTheme()
+    const color = severity === 'low' ? theme.success : severity === 'medium' ? theme.warning : theme.danger
+    const pill = { fontSize: 12, fontWeight: '600', paddingHorizontal: 9, paddingVertical: 3, borderRadius: 99, overflow: 'hidden' } as const
+    return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        <Text style={[pill, { backgroundColor: theme.surfaceStrong, color: theme.text }]}>
+            {status.charAt(0).toUpperCase() + status.slice(1).replaceAll('_', ' ')}
+        </Text>
+        <Text style={[pill, { backgroundColor: color + '1A', color }]}>
+            {severity.charAt(0).toUpperCase() + severity.slice(1)}
+        </Text>
     </View>
 }

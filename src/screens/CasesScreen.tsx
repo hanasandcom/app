@@ -3,33 +3,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, AppState, Keyboard, Pressable, ScrollView, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { randomUUID } from 'expo-crypto'
-import { Text } from '../components/LocalizedText'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { Circle, CircleCheck, ChevronLeft, Filter, Search, X } from 'lucide-react-native'
+import { Activity, Bell, GitBranch, History, LayoutDashboard, MessageSquare, Circle, CircleCheck, ChevronLeft, Filter, Search, X } from 'lucide-react-native'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import type { AppSettings } from '../types'
 import { caseServices, type CaseServices } from '../features/cases/api'
 import { CaseController, caseCallbackAllowed, caseReadComplete, type CaseIntent } from '../features/cases/controller'
 import { CaseError, caseId, caseWorkspaceKey, filterCases, keepCasesOnError, toggleCaseSelection, intentScope, own, type CaseChange, type CaseItem, type Repository } from '../features/cases/model'
-import { CaseText, Options } from '../features/cases/ui'
+import { CaseLabels, CaseText, Options } from '../features/cases/ui'
 import { CaseDetail, type CasePanel } from '../features/cases/CaseDetail'
 import { Development, type CommitPage, type DevelopmentPage } from '../features/cases/Development'
 export type CasesScreenProps = { settings: AppSettings; initialCaseId?: string; onOpenIntelligence?: () => void; onOpenHealth?: (automationId: string) => void; services?: CaseServices }
 export function CasesScreen(props: CasesScreenProps) { return <CasesWorkspace key={caseWorkspaceKey(props.settings, props.initialCaseId)} {...props} /> }
-function CaseLabels({ status, severity }: Pick<CaseItem, 'status' | 'severity'>) {
-    const theme = useAppTheme()
-    const color = severity === 'low' ? theme.success : severity === 'medium' ? theme.warning : theme.danger
-    const pill = { fontSize: 12, fontWeight: '600', paddingHorizontal: 9, paddingVertical: 3, borderRadius: 99, overflow: 'hidden' } as const
-    return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        <Text style={[pill, { backgroundColor: theme.surfaceStrong, color: theme.text }]}>
-            {status.charAt(0).toUpperCase() + status.slice(1).replaceAll('_', ' ')}
-        </Text>
-        <Text style={[pill, { backgroundColor: color + '1A', color }]}>
-            {severity.charAt(0).toUpperCase() + severity.slice(1)}
-        </Text>
-    </View>
-}
+const caseTabs = [
+    ['overview', LayoutDashboard], ['events', Activity], ['comments', MessageSquare],
+    ['history', History], ['notifications', Bell], ['development', GitBranch],
+] as const
 
 function activeCaseFilters(status: string, severity: string, owner: string, resolution: string, review: string) {
     return [status !== 'active', severity !== 'all', owner !== 'all', resolution !== 'all', review !== 'all'].filter(Boolean).length
@@ -228,7 +218,7 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
     function save(change: CaseChange, title: string) {
         const item = detail
         if (!item?.canManage) return
-        confirm(title, 'The case will be updated. Closing this view does not cancel a submitted change.', { kind: 'update', target: item.id }, (signal, valid) => services.update(item.id, change, signal, valid), () => { if (change.comment !== undefined) setComment(''); setAi(false) })
+        confirm(title, change.status === 'closed' ? 'Closing the case does not mark the health check as recovered.' : 'The case will be updated. Closing this view does not cancel a submitted change.', { kind: 'update', target: item.id }, (signal, valid) => services.update(item.id, change, signal, valid), () => { if (change.comment !== undefined) setComment(''); setAi(false) })
     }
     function acknowledge() {
         const token = ops.unknown?.token, generation = host
@@ -246,7 +236,7 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
         setSearchOpen(!searchOpen)
     }
     return <Screen
-        title='Cases'
+        title={detail?.id || 'Cases'}
         onScroll={event => {
             if (!selected && shown.length > listLimit && nearEnd(event)) setListLimit(listLimit + 50)
         }}
@@ -273,20 +263,16 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
                 {searchOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={filtered ? theme.accent : theme.text} />}
             </Pressable>
         </View>}
-        belowHeader={selected ? <ScrollView horizontal showsHorizontalScrollIndicator={false}
-            style={{ flexGrow: 0, flexShrink: 0, marginBottom: 12 }}
-            contentContainerStyle={{ paddingHorizontal: 20, gap: 20 }}>
-            {(['overview', 'events', 'comments', 'history', 'notifications', 'development'] as CasePanel[]).map(section => {
+        belowHeader={selected ? <View accessibilityRole='tablist' style={{ marginHorizontal: 20, marginBottom: 12, flexDirection: 'row', padding: 4, borderRadius: 26, backgroundColor: theme.backgroundRaised }}>
+            {caseTabs.map(([section, Icon]) => {
                 const active = panel === section
-                return <Pressable key={section} accessibilityRole='tab' accessibilityState={{ selected: active }}
+                return <Pressable key={section} accessibilityRole='tab' accessibilityLabel={casePanelLabel(section)} accessibilityState={{ selected: active }}
                     disabled={!ops.idle(host) || active} onPress={() => tab(section)}
-                    style={{ minHeight: 44, justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: active ? theme.text : 'transparent' }}>
-                    <Text style={{ fontSize: 14, fontWeight: active ? '600' : '400', color: active ? theme.text : theme.textMuted }}>
-                        {casePanelLabel(section)}
-                    </Text>
+                    style={{ flex: 1, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: active ? theme.surfaceStrong : 'transparent' }}>
+                    <Icon size={20} color={active ? theme.accent : theme.textMuted} />
                 </Pressable>
             })}
-        </ScrollView> : searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12, paddingLeft: 14, paddingRight: 4,
+        </View> : searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12, paddingLeft: 14, paddingRight: 4,
             flexDirection: 'row', alignItems: 'center', backgroundColor: theme.backgroundRaised, borderWidth: 1, borderColor: theme.surfaceBorder, borderRadius: 16 }}>
             <VoiceTextInput autoFocus placeholder='Search cases' accessibilityLabel='Search cases' placeholderTextColor={theme.textSoft}
                 value={query} maxLength={200} autoCorrect={false} returnKeyType='search' onSubmitEditing={Keyboard.dismiss}
