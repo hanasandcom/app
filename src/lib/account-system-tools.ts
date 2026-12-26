@@ -125,6 +125,6 @@ export function periodCountdown(value: string, now: Date, language: AppSettings[
     const h = language === 'nb' ? 't' : 'h'
     const duration = days ? [days + 'd', hours % 24 && hours % 24 + h]
         : hours ? [hours + h, minutes % 60 && minutes % 60 + 'm']
-        : [minutes + (language === 'en' && minutes !== 1 ? ' mins' : ' min')]
+            : [minutes + (language === 'en' && minutes !== 1 ? ' mins' : ' min')]
     return { en: 'in ', nb: 'om ', es: 'en ' }[language] + duration.filter(Boolean).join(' ')
 }

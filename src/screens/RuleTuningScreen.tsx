@@ -142,13 +142,13 @@ function TuningWorkspace({ settings }: { settings: AppSettings }) {
                 <Text style={{ fontSize: 13, color: theme.textMuted }}>1%</Text>
             </View>}
             <DropdownMenu iconOnly outlined label='Sort patterns' title='Sort patterns' icon={<ArrowUpDown size={19} color={theme.text} />}
-            items={[...(Object.keys(sorts) as TuningSort[]).map(key => ({ label: sorts[key], selected: sort === key, onPress: () => { setSort(key); setPage(0) } })),
-                { label: descending ? 'Sort ascending' : 'Sort descending', onPress: () => setDescending(!descending) },
-                { label: 'Recalculate estimates', disabled: disabled || snapshot?.refreshing, onPress: () => void refreshSummary() }]} />
+                items={[...(Object.keys(sorts) as TuningSort[]).map(key => ({ label: sorts[key], selected: sort === key, onPress: () => { setSort(key); setPage(0) } })),
+                    { label: descending ? 'Sort ascending' : 'Sort descending', onPress: () => setDescending(!descending) },
+                    { label: 'Recalculate estimates', disabled: disabled || snapshot?.refreshing, onPress: () => void refreshSummary() }]} />
         </View>}
         {...pullRefresh}>
         <InlineNotice message={error} /><InlineNotice message={notice} />
-        {blocked && <InlineNotice message='Changes are locked. Refresh manually and review saved rules and job status. No operation is retried automatically.' />}
+        {blocked && reconciliation.current.pending && <InlineNotice message='Changes are locked. Refresh manually and review saved rules and job status. No operation is retried automatically.' />}
         {access && !access.canWrite && <InlineNotice message='Read-only view. Changes require verified active Hanasand editing access in your own account.' />}
         {focused && foreground && initial && access && sessionSignal && <RuleTuningEditor key={editorKey} settings={settings} access={access} initial={initial} signal={sessionSignal} disabled={disabled}
             onCreated={value => { setRule(value); setInitial(null); setNotice('Rule saved. Existing logs have not been reprocessed.'); scroll.current?.scrollTo({ y: 0, animated: false }) }}

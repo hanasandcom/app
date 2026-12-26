@@ -1,12 +1,14 @@
-import { Cpu, MemoryStick, Gpu, Zap, Gauge, Server, Layers, BatteryCharging } from 'lucide-react-native'
-import { Metric } from '../components/CompactControls'
+import { Text } from '../components/LocalizedText'
+import { useAppTheme } from '../theme/context'
+import { ScrollText, Cpu, MemoryStick, Gpu, Zap, Gauge, Server, Layers, BatteryCharging } from 'lucide-react-native'
+import { IconAction, Metric } from '../components/CompactControls'
 import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
 import { AppState, ScrollView, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
 import * as Crypto from 'expo-crypto'
 import type { AppSettings } from '../types'
-import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
+import { GlassCard, InlineNotice, Screen, SectionTitle } from '../components/ui'
 import { AiMetricsClients, AiMetricsText } from '../components/AiMetricsClients'
 import { AiMetricsQueue } from '../components/AiMetricsQueue'
 import { AiMetricsPrompt } from '../components/AiMetricsPrompt'
@@ -147,6 +149,7 @@ function MetricsWorkspace({ settings, live, onViewLogs }: { settings: AppSetting
         testController.current?.abort(); setPartial('')
     }
     function closeTest() { stopTest(); pending.current = false; setBusy(false); clearTest(); setDisplayEpoch(++epoch.current); setRevision(value => value + 1) }
+    const theme = useAppTheme()
     const summary = aiSummary(clients), testDisabled = !active.current || busy || needsReview || authBlocked.current || connection !== 'connected' || !snapshot.current || Boolean(settings.impersonationToken || settings.impersonatingUserId)
     const pullRefresh = useScreenRefresh(loading, busy, manualRefresh)
     return <Screen title='AI Metrics' scrollViewRef={scroll}
@@ -156,7 +159,7 @@ function MetricsWorkspace({ settings, live, onViewLogs }: { settings: AppSetting
         {selected && <AiMetricsPrompt key={selected} clientName={selected} epoch={displayEpoch} disabled={testDisabled} busy={busy} status={testStatus} messages={messages} partial={partial} onSend={send} onStop={stopTest} onClose={closeTest} />}
         <GlassCard style={{ gap: 12 }}>
             <View style={{ flexDirection: 'row', gap: 16, flexWrap: 'wrap' }}>
-                <Metric icon={Server} label='Clients' value={clients.length + ' · ' + connection} />
+                <Metric icon={Server} label='Clients' value={connection === 'connected' ? String(clients.length) : connection} />
                 {summary.tps != null && <Metric icon={Gauge} label='Average throughput' value={aiValue(summary.tps, ' TPS')} />}
                 {summary.maximum != null && summary.active != null && <Metric icon={Layers} label='Active lanes' value={summary.active + '/' + summary.maximum} />}
                 {summary.cpu != null && <Metric icon={Cpu} label='CPU' value={aiPercent(summary.cpu)} />}
@@ -171,10 +174,17 @@ function MetricsWorkspace({ settings, live, onViewLogs }: { settings: AppSetting
         {containers && <GlassCard style={{ gap: 12 }}>
             <SectionTitle title='Containers' />
             {!!containers?.unavailable && <InlineNotice message={containers.unavailable} />}
-            {containers?.items.map(container => <View key={container.id || container.name} style={{ gap: 8 }}>
-                <AiMetricsText>{container.name} · {container.health}{'\n'}{container.image} · {container.status}</AiMetricsText>
-                {onViewLogs && <PillButton small label='Logs' onPress={() => onViewLogs(container.name)} />}
-            </View>)}
+            {containers.items.map(container => {
+                const name = container.name.replace(/^hanasand_ai_/, 'AI_').replaceAll('_', ' ')
+                const status = container.status.replace(/ *\(healthy\)$/i, '')
+                return <View key={container.id || container.name} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <View style={{ flex: 1, gap: 3 }}>
+                        <Text style={{ color: theme.text, fontWeight: '600' }}>{name || container.name}</Text>
+                        <AiMetricsText>{[...new Set([container.health, status].filter(Boolean))].join(' · ')}</AiMetricsText>
+                    </View>
+                    {onViewLogs && <IconAction icon={ScrollText} label={'Logs for ' + container.name} onPress={() => onViewLogs(container.name)} />}
+                </View>
+            })}
             {!containers?.items.length && <AiMetricsText>No container readings.</AiMetricsText>}
         </GlassCard>}
     </Screen>

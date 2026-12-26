@@ -12,6 +12,7 @@ import { CalendarClock, Play, RefreshCw, History, Trash2, ChevronDown } from 'lu
 import { createAutomation, deleteAutomation, fetchAutomationDetails, fetchAutomationOverview, runAutomationNow, updateAutomation } from '../lib/api'
 import { automationEditError, automationInitialTab, automationReadCurrent, automationSelection, automationSavePayload, defaultJsonRule, monitoringTypes, newAutomationDraft, toAutomationDraft, validateAutomationDraft } from '../lib/automation-contract'
 import type { AgentAutomation, AgentAutomationPayload, AgentAutomationRun, AppSettings } from '../types'
+import { cronIssue, cronSchedule, cronState } from '../lib/cron-display'
 import { changeWorkspaceCronJob, loadWorkspaceCronJobs, workspaceAccountKey, type WorkspaceCronJob } from '../lib/workspace-data'
 import { DropdownMenu, GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { spacing, type ThemePalette } from '../theme/tokens'
@@ -305,16 +306,16 @@ function AccountAutomations({ settings, section, initialAutomationId }: { settin
                         onPress={() => setExpanded(expanded === job.id ? '' : job.id)}>
                         <Text style={styles.cardTitle}>{job.name}</Text>
                         <View style={styles.actions}>
-                            <Text style={{ color: job.lastError ? theme.danger : job.running ? theme.success : theme.textMuted }}>{job.running ? 'Running' : job.status}</Text>
-                            {!!job.schedule && <Metric icon={Clock} label='Schedule' value={job.schedule} />}
+                            {!!cronState(job) && <Text style={{ color: job.running ? theme.success : theme.textMuted }}>{cronState(job)}</Text>}
+                            {!!job.schedule && <Metric icon={Clock} label='Schedule' value={cronSchedule(job.schedule)} />}
                         </View>
-                        {!!job.lastError && <Text numberOfLines={expanded === job.id ? undefined : 1} style={{ color: theme.danger }}>{job.lastError}</Text>}
+                        {!!job.lastError && <Text numberOfLines={expanded === job.id ? undefined : 2} style={{ color: theme.danger }}>{cronIssue(job.lastError)}</Text>}
                     </Pressable>
                     {expanded === job.id && <>
                         <Text style={styles.cardBody}>{job.description}</Text>
                         {!!job.lastRunAt && <Text style={styles.cardMeta}>Last · {formatDate(job.lastRunAt)}</Text>}
                         {!!job.nextRunAt && <Text style={styles.cardMeta}>Next · {formatDate(job.nextRunAt)}</Text>}
-                        {!!job.logExcerpt && <Text style={styles.cardBody} numberOfLines={4}>{job.logExcerpt}</Text>}
+                        {!!job.logExcerpt && <Text style={styles.cardBody} numberOfLines={4}>{cronIssue(job.logExcerpt)}</Text>}
                         {job.controls.includes('edit_schedule') && <Field disabled={!!cronBusy} label='Schedule' value={cronDrafts[job.id] ?? job.schedule} onChangeText={value => setCronDrafts(current => ({ ...current, [job.id]: value }))} />}
                         <View style={styles.actions}>
                             {job.controls.includes('edit_schedule') && <PillButton label='Save schedule' small disabled={!!cronBusy || !(cronDrafts[job.id] ?? job.schedule).trim()} onPress={() => void changeCron(job, { schedule: cronDrafts[job.id] ?? job.schedule })} />}

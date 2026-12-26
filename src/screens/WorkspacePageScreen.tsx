@@ -310,12 +310,19 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
         if (!definition || needsOrganization || !authenticated) { setLoading(false); setPulling(false); clearTimeout(timeout); return }
         setLoading(true)
         const requests = new Map<string, Promise<unknown>>()
-        const work = definition.sections.map(async section => {
+        const work = definition.sections.map(async (section, index) => {
             const url = workspaceRequestUrl(settings, section, undefined, serverSearch)
             let pending = requests.get(url)
             if (!pending) { pending = fetchWorkspaceSection(settings, section, controller.signal, undefined, serverSearch); requests.set(url, pending) }
             const payload = await pending
-            return { definition: section, rows: workspaceRows(payload, section), notice: workspaceSectionNotice(payload, section), nextCursor: nextCursor(payload, section) }
+            const result = { definition: section, rows: workspaceRows(payload, section), notice: workspaceSectionNotice(payload, section), nextCursor: nextCursor(payload, section) }
+            // The Events tab can render before either case collection finishes.
+            if (events && active) setSections(previous => {
+                const next = previous.slice()
+                next[index] = result
+                return next
+            })
+            return result
         })
         void Promise.allSettled(work).then(results => {
             if (!active) return
@@ -334,7 +341,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
             clearTimeout(timeout)
         })
         return () => { active = false; controller.abort(); clearTimeout(timeout) }
-    }, [path, settings.apiBaseUrl, settings.siteBaseUrl, settings.authToken, settings.userId, settings.impersonationToken, settings.selectedOrganizationId, revision, serverSearch, serviceFilter])
+    }, [path, settings.apiBaseUrl, settings.siteBaseUrl, settings.authToken, settings.userId, settings.impersonationToken, settings.selectedOrganizationId, revision, serverSearch, serviceFilter, events])
 
     useEffect(() => {
         const controller = new AbortController()
@@ -399,6 +406,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
             return value === null ? [] : [{ label: field[0], value }]
         }).slice(0, limit).map(field => <View key={field.label} style={[{ gap: 3 }, compact && { width: '47%' }]}><Text style={styles.label}>{field.label}</Text><Text selectable numberOfLines={limit ? 2 : undefined} style={styles.text}>{field.value}</Text></View>)
     }
+    const tabs = events ? definition?.sections.map(definition => ({ definition, rows: [] })) || [] : sections
     const section = sections[activeSection]
     const filteredRows = section?.rows.filter(row => logSearch || !query.trim() || [itemTitle(row, section.definition, ''), ...section.definition.fields.map(field => workspaceFieldValue(row, field) || '')].join(' ').toLowerCase().includes(query.trim().toLowerCase())) || []
     const selectedFields = selected?.section.detailFields || selected?.section.fields || []
@@ -464,7 +472,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
         {needsOrganization && <InlineNotice message='Select an organization from Organizations to view this page.' />}
         {unsupported && <InlineNotice message='This service does not have a native workflow yet.' />}
         {!!error && <InlineNotice message={error} />}
-        {loading && (!autoRefresh || !sections.length && !pulling) && <GlassCard><Text style={styles.text}>Loading {title.toLowerCase()}…</Text></GlassCard>}
+        {loading && !autoRefresh && !sections.length && !pulling && <GlassCard><Text style={styles.text}>Loading {title.toLowerCase()}…</Text></GlassCard>}
         {selected ? <GlassCard style={styles.card}>
             {!(repositories && selected.section.detailTreePath) && <Text style={styles.heading} accessibilityRole='header'>{selected.title}</Text>}
             {detailLoading && <Text style={styles.text}>Loading details…</Text>}
@@ -481,9 +489,10 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
             </> : fields(detail || selected.row, detail ? selectedFields : selected.section.fields)}
             {!!error && <ReadRetry disabled={detailLoading} read={() => setSelected({ ...selected })} />}
         </GlassCard> : <>
-            {autoRefresh && sections.length > 1 && <WorkspaceTabs sections={sections} index={activeSection} onSelect={index => {
+            {autoRefresh && tabs.length > 1 && <WorkspaceTabs sections={tabs} index={activeSection} onSelect={index => {
                 if (index !== activeSection) { readingHistory.current = false; setActiveSection(index); setQuery(''); setVisibleLimit(100) }
             }} />}
+            {autoRefresh && loading && !section && !pulling && <ActivityIndicator accessibilityLabel={'Loading ' + title} color={theme.textMuted} />}
             {!autoRefresh && sections.length > 1 && <View style={styles.row}>{sections.map((item, index) => <PillButton key={`${item.definition.label}:${index}`} label={`${item.definition.label}${item.definition.listPath === undefined ? '' : ` · ${item.rows.length}`}`} small tone={index === activeSection ? 'accent' : 'default'} onPress={() => { setActiveSection(index); setQuery(''); setVisibleLimit(100) }} />)}</View>}
             {section && <GlassCard style={styles.card}>
                 {!headerSearch && !repositories && <SectionTitle eyebrow={section.definition.statusFeed ? 'Monitoring' : section.definition.listPath === undefined ? 'Overview' : 'Records'} title={section.definition.label} />}
@@ -526,7 +535,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
                         <File size={18} color={theme.textMuted} />
                         <Text style={[styles.text, { flex: 1 }]}>{rowTitle}</Text>
                     </Pressable>
-                    return <Pressable key={`${String(row.id || row.name || row.alias || index)}`} accessibilityRole='button' accessibilityLabel={`View ${rowTitle}`} style={styles.item} onPress={() => setSelected({ section: section.definition, row, title: rowTitle })}>
+                    return <Pressable key={`${String(row.id || row.name || row.alias || index)}`} accessibilityRole='button' accessibilityLabel={`View ${rowTitle}`} style={events && !index ? { gap: spacing.sm } : styles.item} onPress={() => setSelected({ section: section.definition, row, title: rowTitle })}>
                         <Text numberOfLines={2} style={styles.heading}>{rowTitle}</Text>
                         {events ? <RecordSummary row={row} title={rowTitle} /> : fields(row, section.definition.fields, 3)}
                         {!headerSearch && <Text style={styles.label}>View details</Text>}
@@ -576,10 +585,10 @@ function RecordSummary({ row, title }: { row: RecordValue, title: string }) {
     const description = workspaceValue(row, 'summary|description')
     return <>
         {typeof description === 'string' && description !== title && <Text numberOfLines={2} style={{ color: theme.textMuted }}>{description}</Text>}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        {(!!info.length || typeof time === 'string' && Number.isFinite(Date.parse(time))) && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             {!!info.length && <Text numberOfLines={2} style={{ color: theme.textMuted, flexShrink: 1 }}>{info.join(' · ')}</Text>}
             {typeof time === 'string' && Number.isFinite(Date.parse(time)) && <Text style={{ fontSize: 12, color: theme.textMuted }}>{findingTime(time)}</Text>}
-        </View>
+        </View>}
     </>
 }
 

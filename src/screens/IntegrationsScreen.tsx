@@ -1,5 +1,5 @@
 import { CompactTabs, ListActions } from '../components/CompactControls'
-import { Ellipsis } from 'lucide-react-native'
+import { Ellipsis, Workflow, SearchX } from 'lucide-react-native'
 import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
@@ -87,6 +87,8 @@ function WorkspaceIntegrations({ settings }: { settings: AppSettings }) {
         ])
     }
     const visible = filterIntegrations(page?.items || [], query, kind, status)
+    const filtered = page?.items.some(item => item.status !== 'archived')
+    const EmptyIcon = filtered ? SearchX : Workflow
     const [searchOpen, setSearchOpen] = useState(false)
     const pullRefresh = useScreenRefresh(loading, busy, () => setRevision(n => n + 1), draft || mustRefresh ? undefined : () => setRevision(n => n + 1))
     return <Screen title='Integrations' right={!draft && <ListActions search='Search destinations' open={searchOpen} toggle={() => {
@@ -112,7 +114,11 @@ function WorkspaceIntegrations({ settings }: { settings: AppSettings }) {
                 <CompactTabs labels={['All types', 'Discord', 'Webhook']} selected={['', 'discord', 'webhook'].indexOf(kind)} onSelect={i => setKind(['', 'discord', 'webhook'][i])} />
                 <CompactTabs labels={['All states', 'Active', 'Paused']} selected={['', 'active', 'paused'].indexOf(status)} onSelect={i => setStatus(['', 'active', 'paused'][i])} />
             </>}
-            {!loading && page && !visible.length && <Text style={meta}>{page.items.some(item => item.status !== 'archived') ? 'No destinations match these filters.' : 'No delivery destinations yet.'}</Text>}
+            {!loading && !error && page && !visible.length && <View style={{ alignItems: 'center', paddingHorizontal: 20, paddingVertical: 54, gap: 12 }}>
+                <EmptyIcon size={36} strokeWidth={1.5} color={theme.textMuted} />
+                <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 17, fontWeight: '600', textAlign: 'center' }}>{filtered ? 'No matching destinations' : 'No integrations yet'}</Text>
+                {!filtered && !readOnly && <Text style={{ ...meta, textAlign: 'center' }}>Tap + to connect Discord or a webhook.</Text>}
+            </View>}
             {visible.map(destination => <GlassCard key={destination.id} style={{ gap: 10 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                     <View style={{ flex: 1, gap: 4 }}>

@@ -452,3 +452,7 @@ test('removing an indexed condition replaces native targets before the next row 
     const typing = source.slice(source.indexOf('function condition('), source.indexOf('async function check('))
     expect(typing).not.toContain('renewHosts()')
 })
+test('normalizes PostgreSQL timestamps for the mobile date parser', () => {
+    const result = api.parseTuningSnapshot({ ...snapshot, logs: [{ ...log, last_triggered: '2026-10-01 23:52:16.38+00' }] })
+    expect(result.logs[0].last_triggered).toBe('2026-10-01T23:52:16.380+00:00')
+})

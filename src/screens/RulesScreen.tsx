@@ -1,3 +1,4 @@
+import { ruleCopy } from '../lib/rule-copy'
 import { ReadRetry } from '../components/ReadRetry'
 import { PreviewMore } from '../components/PreviewMore'
 import { ScrollMore } from '../components/ScrollMore'
@@ -66,7 +67,7 @@ function RulesWorkspace({ settings, category }: { settings: AppSettings, categor
     const impersonating = rulesImpersonationActive(settings)
     const editable = !impersonating && !!context?.canManage && (!detail || detail.canEdit && !detail.isHistorical)
         && (draft?.definition.stage !== 'analyze' || context?.canManageRetention === true)
-    const filtered = context?.rules.filter(rule => `${rule.name} ${rule.id} ${rule.explanation} ${rule.family || ''}`.toLowerCase().includes(query.trim().toLowerCase())) || []
+    const filtered = context?.rules.map(ruleCopy).filter(rule => `${rule.name} ${rule.id} ${rule.explanation} ${rule.family || ''}`.toLowerCase().includes(query.trim().toLowerCase())) || []
     const isBuiltin = detail?.rule.source === 'hanasand'
     const canPreview = useMemo(() => {
         try { return canPreviewOrganizationRule(isBuiltin ? JSON.parse(definitionJson) : draft?.definition) }
@@ -209,7 +210,7 @@ function RulesWorkspace({ settings, category }: { settings: AppSettings, categor
                     <View style={row}>
                         <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: item.enabled ? theme.success : theme.textSoft }} />
                         <Text style={text}>{item.enabled ? 'Enabled' : 'Disabled'} · {item.severity}</Text>
-                        {item.hitCount != null && <Text style={[text, { marginLeft: 'auto' }]}>{item.hitCount} {item.hitCount === 1 ? 'hit' : 'hits'}</Text>}
+                        {item.hitCount != null && item.hitCount > 0 && <Text style={[text, { marginLeft: 'auto' }]}>{item.hitCount} {item.hitCount === 1 ? 'hit' : 'hits'}</Text>}
                     </View>
                 </GlassCard>
             </Pressable>} />

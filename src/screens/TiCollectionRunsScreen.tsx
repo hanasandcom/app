@@ -4,7 +4,7 @@ import { ActivityIndicator, AppState, FlatList, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
-import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
+import { GlassCard, InlineNotice, Screen, SectionTitle } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import { loadTiCollectionRuns, mergeTiRuns, tiRunTotals, TiRunsAccessError, tiRunsAccountKey, type TiCollectionRunsPage } from '../lib/ti-runs'
 

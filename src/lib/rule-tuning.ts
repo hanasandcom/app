@@ -113,7 +113,12 @@ export function parseTuningSnapshot(value: unknown): TuningSnapshot {
     if (body.organizationId !== tuningOrganizationId || !Array.isArray(body.logs) || body.logs.length > 100 || typeof body.pending !== 'boolean'
         || typeof body.refreshing !== 'boolean' || body.generatedAt !== null && !timestamp(body.generatedAt)) throw new TuningError('The tuning snapshot is invalid. Refresh before continuing.')
     const logs = body.logs.map(value => {
-        const row = object(value)
+        const row = { ...object(value) }
+        // PostgreSQL emits a space and short UTC offset that Hermes cannot parse.
+        if (typeof row.last_triggered === 'string') row.last_triggered = row.last_triggered.replace(
+            /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d+))?([+-]\d{2})(?::?(\d{2}))?$/,
+            (_, day, time, fraction = '', hours, minutes = '00') => `${day}T${time}.${fraction.padEnd(3, '0').slice(0, 3)}${hours}:${minutes}`,
+        )
         if (['message', 'ip', 'user_agent'].some(key => typeof row[key] !== 'string')
             || ['event_count', 'last_24h_count', 'storage_bytes'].some(key => !decimal(row[key]))
             || row.last_triggered !== null && !timestamp(row.last_triggered)

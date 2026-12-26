@@ -255,3 +255,12 @@ test('all retained history is the initial view and exposes orphan receipt B besi
     expect(source).toContain('{pickerOpen && <>')
     expect(source).not.toContain('value.alerts[0]')
 })
+test('shows only a matching sanitized delivery preview', async () => {
+    const context = { orgId: 'org', alertId: 'alert' }
+    const sanitizedPayloadPreview = { context, title: 'Exposure', descriptionPreview: 'Example account', redaction: { safeForCustomerDisplay: true } }
+    const entries = [{ orgId: 'org', deliveryId: 'attempt', alert: { id: 'alert' }, sanitizedPayloadPreview }]
+    handle = url => url.pathname.endsWith('/webhook-deliveries') ? Response.json(history({ deliveryHistory: { entries } })) : defaults(url)
+    expect((await loadDeliveryHistory(settings)).attempts[0]).toMatchObject({ title: 'Exposure', body: 'Example account' })
+    context.orgId = 'different'
+    expect((await loadDeliveryHistory(settings)).attempts[0].title).toBe('Example')
+})

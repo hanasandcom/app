@@ -11,7 +11,7 @@ import type { SupportMessage } from '../lib/profile-api'
 import { ProfileSupportPanel } from '../components/ProfileSupportPanel'
 import { SupportAccountEditor } from '../components/SupportAccountEditor'
 import { SupportDeskFilters, SupportDeskInput } from '../components/SupportDeskFilters'
-import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
+import { GlassCard, InlineNotice, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import {
     canEditDeskInput, deskInputKey, changeDeskAccount, deskFilterQuery, emptyDeskFilters, loadDeskMessages, loadSupportDesk,
@@ -256,9 +256,9 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
             </GlassCard>}
             {queue.map(item => <Pressable key={item.id} accessibilityRole='button' disabled={busy || loading} onPress={() => select(item)}>
                 <GlassCard style={{ gap: 8 }}>
-                <Text style={{ color: theme.text, fontWeight: '700' }}>{item.subject}</Text>
-                <Text style={meta}>{item.user_name || item.user_id || 'Visitor'} · {item.status} · {date(item.updated_at)}</Text>
-                {!!item.last_message && <Text numberOfLines={2} style={meta}>{item.last_message}</Text>}
+                    <Text style={{ color: theme.text, fontWeight: '700' }}>{item.subject}</Text>
+                    <Text style={meta}>{item.user_name || item.user_id || 'Visitor'} · {item.status} · {date(item.updated_at)}</Text>
+                    {!!item.last_message && <Text numberOfLines={2} style={meta}>{item.last_message}</Text>}
                 </GlassCard>
             </Pressable>)}
             {!ticket && !queue.length && !error && (emptyInbox

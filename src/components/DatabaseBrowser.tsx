@@ -7,7 +7,7 @@ import { ActivityIndicator, Pressable, ScrollView, useWindowDimensions, View } f
 import { Text } from './LocalizedText'
 import type { AppSettings } from '../types'
 import { DatabaseError, browseDatabase, databaseBytes, type DatabaseInstance, type DatabaseItem, type DatabasePage } from '../lib/database-operations'
-import { GlassCard, InlineNotice, PillButton } from './ui'
+import { GlassCard, InlineNotice } from './ui'
 import { DatabaseInput, DatabaseRows } from './DatabaseQuery'
 import { useAppTheme } from '../theme/context'
 

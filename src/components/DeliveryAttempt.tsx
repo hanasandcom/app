@@ -16,16 +16,20 @@ export function DeliveryAttempt({ attempt, disabled, onRetry }: { attempt: Attem
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <Pressable accessibilityRole='button' accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)} style={{ gap: 6, flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>{attempt.dryRun ? 'Test · ' : ''}{attempt.status || 'Unknown'}</Text>
-                    {attempt.httpStatus != null && <Text style={meta}>HTTP {attempt.httpStatus}</Text>}
+                    <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>{attempt.dryRun ? 'Test · ' : ''}{attempt.title || 'Notification'}</Text>
                     {expanded ? <ChevronDown size={17} color={theme.textMuted} /> : <ChevronRight size={17} color={theme.textMuted} />}
                 </View>
-                <Text style={meta}>{date(attempt.attemptedAt)}</Text>
+                {!!attempt.body && <Text numberOfLines={expanded ? undefined : 3} style={meta}>{attempt.body}</Text>}
                 {!!attempt.error && <Text style={{ ...meta, color: theme.text }}>{attempt.error}</Text>}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text style={{ ...meta, flex: 1, color: attempt.status === 'failed' ? theme.danger : theme.textMuted }}>{attempt.status === 'delivered' ? '' : attempt.status}</Text>
+                    <Text style={meta}>{date(attempt.attemptedAt)}</Text>
+                </View>
             </Pressable>
             {attempt.canRetry && <IconAction icon={RotateCw} label='Retry delivery' disabled={disabled} onPress={onRetry} />}
         </View>
         {expanded && <View style={{ gap: 5 }}>
+            <Text style={meta}>{[attempt.status, attempt.httpStatus != null && 'HTTP ' + attempt.httpStatus].filter(Boolean).join(' · ')}</Text>
             {attempt.attemptCount != null && <Text style={meta}>Attempt #{attempt.attemptCount}</Text>}
             <Text selectable style={meta}>Delivery: {attempt.id}</Text>
             <Text style={meta}>Destination: {attempt.destinationId ? 'Saved destination' : 'Redacted destination'}</Text>

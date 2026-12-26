@@ -39,14 +39,13 @@ export function AiMetricsClients({ clients, selected, disabled, onTest }: {
                         {expanded === client.name ? <ChevronDown size={15} color={theme.textMuted} /> : <ChevronRight size={15} color={theme.textMuted} />}
                     </View>
                     <Text style={{ color: theme.textMuted, fontSize: 13 }}>{[client.model.status, client.model.tps != null && aiValue(client.model.tps, ' TPS'),
-                        client.model.currentTokens != null && client.model.maximumTokens != null && client.model.currentTokens + '/' + client.model.maximumTokens + ' tokens',
                         client.watts != null && aiValue(client.watts, ' W')].filter(Boolean).join(' · ')}</Text>
                 </Pressable>
                 <IconAction icon={FlaskConical} label={'Test ' + (client.displayName || client.name)} disabled={disabled} onPress={() => onTest(client.name)} />
             </View>
             {expanded === client.name && <View style={{ gap: 14 }}>
                 <AiMetricsText>{[client.modelId, client.profile, client.monthlyKwh != null && aiValue(client.monthlyKwh, ' kWh/mo')].filter(Boolean).join(' · ')}</AiMetricsText>
-                <AiMetricsText>Client identifier: {client.name}{'\n'}Model sample: {client.model.lastUpdated || 'Unavailable'}{'\n'}Prompt tokens: {aiValue(client.model.promptTokens, '', 0)} · Generated: {aiValue(client.model.generatedTokens, '', 0)}</AiMetricsText>
+                <AiMetricsText>{client.model.currentTokens != null && client.model.maximumTokens != null ? client.model.currentTokens + '/' + client.model.maximumTokens + ' tokens\n' : ''}Client identifier: {client.name}{'\n'}Model sample: {client.model.lastUpdated || 'Unavailable'}{'\n'}Prompt tokens: {aiValue(client.model.promptTokens, '', 0)} · Generated: {aiValue(client.model.generatedTokens, '', 0)}</AiMetricsText>
                 {!!client.model.lastError && <AiMetricsText>Model reported: {client.model.lastError}</AiMetricsText>}
                 <Sensors title='RAM' sensors={client.ram} />
                 <Sensors title='CPU' sensors={client.cpu} />

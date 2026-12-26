@@ -10,6 +10,7 @@ export type DeliveryAction = 'test' | 'send' | 'retry'
 export type DeliveryCaseRef = { caseId: string; organizationId: string; alertId: string }
 export type DeliveryAlert = { id: string; title: string; organizationId: string; actor: string; matchedTerm: string; reviewState: string; deliveryState: string; caseId: string; full: Record<string, unknown> }
 export type DeliveryAttempt = {
+    title?: string; body?: string
     id: string; alertId: string; organizationId: string; status: string; attemptedAt: string; dryRun: boolean
     httpStatus?: number; attemptCount?: number; nextRetryAt: string; error: string; errorClass: string
     destinationId: string; requestId: string; auditEventId: string; dedupeKey: string; payloadHash: string; canRetry: boolean
@@ -102,6 +103,19 @@ export async function loadDeliveryHistory(settings: AppSettings, signal?: AbortS
     }
     const findingsValid = !!findings?.response.ok && Array.isArray(findings.body.alerts) && findings.body.alerts.length <= 1000
     const alerts = findingsValid ? (findings!.body.alerts as unknown[]).map(row => alert(row, organizationId)) : []
+    const entries = rows(object(history.body.deliveryHistory).entries)
+    for (const receipt of attempts) {
+        const entry = entries.find(item => item.orgId === organizationId && item.deliveryId === receipt.id && object(item.alert).id === receipt.alertId)
+        const preview = object(entry?.sanitizedPayloadPreview)
+        const context = object(preview.context)
+        const finding = alerts.find(item => item.id === receipt.alertId)
+        if (object(preview.redaction).safeForCustomerDisplay === true && context.orgId === organizationId && context.alertId === receipt.alertId) {
+            receipt.title = safe(preview.title === receipt.alertId ? context.alertTitle : preview.title)
+            receipt.body = [preview.descriptionPreview, preview.contentPreview, context.matchReason].map(value => safe(value)).find(value => value && value !== receipt.title)
+        }
+        receipt.title ||= safe(finding?.full.title) || finding?.title
+        receipt.body ||= safe(finding?.full.claimSummary) || [finding?.actor, finding?.matchedTerm].filter(value => value && value !== receipt.title).join(' · ')
+    }
     const notice = !findingsValid ? 'Findings could not be loaded. History remains available; refresh before sending.'
         : !integrations ? 'Workspace permissions could not be verified. History is read-only.'
             : integrations.lifecycleUnavailable ? 'Workspace lifecycle could not be verified. History is read-only.'
