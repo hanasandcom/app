@@ -47,12 +47,22 @@ export function activityIncident(value: unknown) {
     const id = text(entry.id)
     if (!id) throw new Error('Invalid incident.')
     const originalTitle = text(entry.title).trim()
-    const claim = originalTitle.replace(/^(?:RansomLook Recent|Ransomware\.live Victim Feed)\s*/i, '').replace(/^[^\p{L}\p{N}]+/u, '')
-        .match(/^(.+?)\s+has (?:just )?(?:published|posted) a new victim\s*:\s*(.+)$/i)
-    const title = claim ? `${claim[1].trim()} claims to have breached ${claim[2].trim()}` : originalTitle
-    const rawSummary = text(entry.summary).trim()
-    const summary = claim && (rawSummary.includes(originalTitle) || /post_title:|has (?:just )?(?:published|posted) a new victim/i.test(rawSummary))
-        ? '' : rawSummary
+    const sources = [text(entry.sourceName), text(entry.feedName), 'RansomLook Recent', 'Ransomware.live Victim Feed'].filter(Boolean)
+    function clean(value: string) {
+        let result = value.trim()
+        for (const source of sources) {
+            if (result.toLowerCase().startsWith(source.toLowerCase())) result = result.slice(source.length).replace(/^[\s:|•–—-]+/, '')
+        }
+        return result.replace(/^[^\p{L}\p{N}]+/u, '')
+            .replace(/\bhas just\s+/gi, 'has ')
+            .replace(/\bhas (?:published|posted|added|listed) (?:a )?new victim\s*:\s*/gi, 'claims to have breached ')
+            .replace(/\b(?:published|posted) (?:a )?(?:new )?(?:post|update|announcement) (?:about|regarding)\s+/gi, 'reported ')
+            .trim()
+    }
+    const title = clean(originalTitle)
+    let summary = clean(text(entry.summary))
+    if (summary.startsWith(title)) summary = summary.slice(title.length).replace(/^[\s.:;–—-]+/, '')
+    summary = summary.replace(/\bpost_title:\s*[^\n]+/gi, '').trim()
     const actor = entry.reviewState === 'confirmed' ? text(object(entry.actorAttribution).canonicalName) : ''
     return { id, title, actor, lastSeenAt: text(entry.firstSeenAt), reviewState: text(entry.reviewState),
         summary: summary === title || /^A victim listing was observed on the .* source\. This is the source's claim/.test(summary) ? '' : summary }
