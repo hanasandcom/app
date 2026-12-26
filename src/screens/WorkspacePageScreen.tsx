@@ -506,9 +506,8 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
             }} />}
             {autoRefresh && loading && !section && !pulling && <ActivityIndicator accessibilityLabel={'Loading ' + title} color={theme.textMuted} />}
             {!autoRefresh && sections.length > 1 && <View style={styles.row}>{sections.map((item, index) => <PillButton key={`${item.definition.label}:${index}`} label={`${item.definition.label}${item.definition.listPath === undefined ? '' : ` · ${item.rows.length}`}`} small tone={index === activeSection ? 'accent' : 'default'} onPress={() => { setActiveSection(index); setQuery(''); setVisibleLimit(100) }} />)}</View>}
-            {section && <ListSurface style={styles.card}>
+            {section && (logs && section.error ? <View style={{ marginTop: spacing.md }}><InlineNotice message={section.error} /></View> : <ListSurface style={styles.card}>
                 {!headerSearch && !repositories && <SectionTitle eyebrow={section.definition.statusFeed ? 'Monitoring' : section.definition.listPath === undefined ? 'Overview' : 'Records'} title={section.definition.label} />}
-                {!!section.error && <InlineNotice message={section.error} />}
                 {!!section.notice && (logs ? <LogNotice notice={section.notice} /> : <InlineNotice message={section.notice} />)}
                 {!headerSearch && section.definition.listPath !== undefined && <>
                     <VoiceTextInput accessibilityLabel='Search records' value={query} onChangeText={setQuery} onSubmitEditing={() => { if (section.definition.searchParam) setServerSearch(query.trim()) }} placeholder={repositories ? 'Search…' : section.definition.searchParam ? 'Search records' : 'Filter loaded records'} placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} returnKeyType='search' style={styles.input} />
@@ -561,7 +560,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
                 {!!section.pageError && <InlineNotice message={section.pageError} />}
                 {paging && <ActivityIndicator accessibilityLabel='Loading more records' />}
                 {!!section.pageError && !!section.nextCursor && <ReadRetry disabled={paging || loading} read={() => void loadMore()} />}
-            </ListSurface>}
+            </ListSurface>)}
         </>}
     </Screen>
 }
