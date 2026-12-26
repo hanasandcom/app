@@ -85,7 +85,7 @@ test('requires a signed-in, non-impersonated account and an HTTPS CDN before sen
 test('keeps authorization and service failures visible and filters without extra requests', async () => {
     for (const status of [401, 403, 429, 503]) {
         send = () => Response.json({ error: 'sensitive backend detail' }, { status })
-        const expected = status === 401 || status === 403 ? 'does not have permission' : status === 429 ? 'Too many blocklist requests' : '(503)'
+        const expected = status === 401 ? 'session verification failed' : status === 403 ? 'access denied' : status === 429 ? 'Too many blocklist requests' : '(503)'
         await expect(listBlocklist(settings)).rejects.toThrow(expected)
     }
     send = () => Response.json([overviewRow(), overviewRow({ id: 13, type: 'user_agent', value: 'Fixture Browser', is_proxy: false, location: { country: null, region: null, city: null } })])

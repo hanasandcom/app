@@ -9,7 +9,7 @@ import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
-import { IntelligenceAccessError, refreshDeliveryPages, deliveryIssueLabel, deliveryStages, deliveryStatuses, formatActorActivityTime, intelligenceAccountKey, loadActorProfiles, loadDeliveryHealth, mergeIntelligencePage, recordDeliveryEvidence, refreshActorPages, sortActorActivity, validateReportEvidence } from '../lib/intelligence'
+import { IntelligenceAccessError, refreshDeliveryPages, deliveryIssueLabel, deliveryStages, deliveryStatuses, formatActorActivityTime, intelligenceAccountKey, loadIntelligencePage, loadDeliveryHealth, mergeIntelligencePage, recordDeliveryEvidence, refreshActorPages, sortActorActivity, validateReportEvidence } from '../lib/intelligence'
 import type { DeliveryFilter, DeliveryRecord, DeliverySnapshot, ReportEvidence } from '../lib/intelligence'
 
 export type IntelligenceMode = 'profiles' | 'activity' | 'timeliness'
@@ -52,8 +52,8 @@ function Profiles({ settings, title, activity = false }: { settings: AppSettings
         if (mode !== 'background') { setPending(mode); setError('') }
         try {
             const data = mode === 'more'
-                ? { ...await loadActorProfiles(settings, { query, page }, controller.signal), loaded: pages.current + 1 }
-                : await refreshActorPages(settings, query, pages.current, controller.signal)
+                ? { ...await loadIntelligencePage(settings, { query, page }, controller.signal, activity), loaded: pages.current + 1 }
+                : await refreshActorPages(settings, query, pages.current, controller.signal, activity)
             if (request.current !== controller) return
             pages.current = data.loaded
             setResult(previous => {
@@ -63,7 +63,7 @@ function Profiles({ settings, title, activity = false }: { settings: AppSettings
             setError('')
         } catch (cause) {
             if (request.current === controller && mode !== 'background') {
-                setError(controller.signal.aborted ? 'Profiles took too long to load. Pull down to retry.' : message(cause))
+                setError(controller.signal.aborted ? 'Intelligence request timed out.' : message(cause))
             }
         } finally {
             clearTimeout(timeout)
@@ -114,7 +114,7 @@ function Profiles({ settings, title, activity = false }: { settings: AppSettings
             {searchOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={theme.text} />}
         </Pressable>}
         belowHeader={searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <VoiceTextInput autoFocus accessibilityLabel='Actor name or alias' placeholder='Actor name or alias' placeholderTextColor={theme.textSoft}
+            <VoiceTextInput autoFocus accessibilityLabel={activity ? 'Search incidents' : 'Actor name or alias'} placeholder={activity ? 'Search incidents' : 'Actor name or alias'} placeholderTextColor={theme.textSoft}
                 value={draft} onChangeText={setDraft} autoCapitalize='none' autoCorrect={false} maxLength={200}
                 returnKeyType='search' onSubmitEditing={() => search(draft)}
                 style={{ flex: 1, minWidth: 0, minHeight: 46, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, color: theme.text, backgroundColor: theme.backgroundRaised }} />
@@ -124,22 +124,33 @@ function Profiles({ settings, title, activity = false }: { settings: AppSettings
         {!result && pending === 'initial' && <Body>Loading…</Body>}
         {!!error && <InlineNotice message={error} />}
         {!pending && !error && !items.length && <Body>{activity ? 'No recent actor activity was found.' : 'No actor profiles match this search.'}</Body>}
-        {items.map(profile => <Pressable key={profile.id} accessibilityRole='button' accessibilityState={{ expanded: selected === profile.id }}
-            onPress={() => setSelected(current => current === profile.id ? '' : profile.id)}>
-            <GlassCard style={{ gap: 10 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-                    <View style={{ flex: 1 }}><Heading>{profile.name || profile.normalizedName || profile.id}</Heading></View>
-                    <Text style={{ color: theme.textMuted, fontSize: 13, fontVariant: ['tabular-nums'] }}>{formatActorActivityTime(profile.lastSeenAt)}</Text>
-                </View>
-                <Body>{[profile.actorType, profile.evidenceCount === null ? '' : `${profile.evidenceCount} evidence record${profile.evidenceCount === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</Body>
-                {selected === profile.id && <>
-                    <Body>Aliases: {profile.aliases.join(', ') || 'None reported'}</Body><Body>First seen: {date(profile.firstSeenAt)}</Body><Body>Updated: {date(profile.updatedAt)}</Body>
-                    <Body>Profile ID: {profile.id}</Body><Body>Source IDs: {profile.sourceIds.join(', ') || 'None reported'}</Body><Body>Capture IDs: {profile.captureIds.join(', ') || 'None reported'}</Body>
-                </>}
-            </GlassCard>
-        </Pressable>)}
-        {nextPage != null && <PillButton label={pending === 'more' ? 'Loading…' : 'Load next 50 profiles'}
-            disabled={!!pending} onPress={() => void load('more', nextPage)} />}
+        {items.map(item => {
+            const open = selected === item.id
+            const incident = 'title' in item
+            const heading = incident ? item.title || item.summary : item.name || item.normalizedName || item.id
+            return <Pressable key={item.id} accessibilityRole='button' accessibilityState={{ expanded: open }}
+                onPress={() => setSelected(open ? '' : item.id)}>
+                <GlassCard style={{ gap: 6, padding: 14 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                        <Text style={{ color: theme.textMuted, fontSize: 12 }}>{incident ? item.actor || item.reviewState.replaceAll('_', ' ') : item.actorType}</Text>
+                        <Text style={{ color: theme.textMuted, fontSize: 12 }}>{formatActorActivityTime(item.lastSeenAt)}</Text>
+                    </View>
+                    <Heading>{heading || item.id}</Heading>
+                    {incident ? <>
+                        {!!item.summary && item.summary !== heading && <Text numberOfLines={open ? undefined : 2} style={{ color: theme.textMuted, lineHeight: 20 }}>{item.summary}</Text>}
+                        {open && <Body>{item.id}</Body>}
+                    </> : open && <>
+                        {!!item.aliases.length && <Body>{item.aliases.join(', ')}</Body>}
+                        {!!item.firstSeenAt && <Body>First seen · {formatActorActivityTime(item.firstSeenAt)}</Body>}
+                        {!!item.updatedAt && <Body>Updated · {formatActorActivityTime(item.updatedAt)}</Body>}
+                        <Body>{item.id}</Body>
+                        {!!item.sourceIds.length && <Body>Sources · {item.sourceIds.join(', ')}</Body>}
+                        {!!item.captureIds.length && <Body>Captures · {item.captureIds.join(', ')}</Body>}
+                    </>}
+                </GlassCard>
+            </Pressable>
+        })}
+        {nextPage != null && !error && <ScrollMore key={nextPage} remote disabled={!!pending} load={() => void load('more', nextPage)} />}
     </Screen>
 }
 function DeliveryHealth({ settings }: { settings: AppSettings }) {

@@ -1,7 +1,9 @@
 import { ReadRetry } from '../components/ReadRetry'
 import { useCallback, useMemo, useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { Search, X } from 'lucide-react-native'
+import { formatActorActivityTime } from '../lib/intelligence'
+import { IconAction, Metric } from '../components/CompactControls'
+import { Activity, Target, Pause, Play, Search, X } from 'lucide-react-native'
 import { ActivityIndicator, Alert, AppState, FlatList, Keyboard, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
@@ -135,7 +137,7 @@ function TiSourcesWorkspace({ settings }: { settings: AppSettings }) {
                 : pages.length && !error ? <Text style={{ color: theme.textMuted }}>No matching feeds.</Text> : null}
             ListFooterComponent={pending === 'more' ? <ActivityIndicator accessibilityLabel='Loading more feeds' color={theme.accent} />
                 : moreFailed && nextTiPage(pages) ? <ReadRetry disabled={!!pending || !!busyId} read={() => void load('more')} /> : null}
-            renderItem={({ item }) => <GlassCard><SourceCard source={item} busy={busyId === item.id} onStatus={() => void changeStatus(item)}
+            renderItem={({ item }) => <GlassCard style={{ paddingHorizontal: 14, paddingVertical: 10 }}><SourceCard source={item} busy={busyId === item.id} onStatus={() => void changeStatus(item)}
                 onOpen={() => void openWebsite(`/dashboard/ti/sources/${encodeURIComponent(item.id)}?scope=global`)} /></GlassCard>} />
     </Screen>
 }
@@ -143,25 +145,20 @@ function TiSourcesWorkspace({ settings }: { settings: AppSettings }) {
 function SourceCard({ source, busy, onStatus, onOpen }: { source: TiSource; busy: boolean; onStatus: () => void; onOpen: () => void }) {
     const theme = useAppTheme()
     const statusColor = source.status === 'active' ? theme.success : source.status === 'unknown' ? theme.warning : theme.textMuted
-    return <View style={{ gap: 7 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-            <View style={{ flex: 1 }}>
-                <Text style={{ color: theme.text, fontSize: 15, fontWeight: '700' }}>{source.name}</Text>
-                <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 2 }}>{source.family.replaceAll('_', ' ')} · {source.accessMethod || source.type}</Text>
+    const active = source.status === 'active'
+    return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Pressable accessibilityRole='button' accessibilityLabel={[source.name, source.status, source.healthState, source.domain].filter(Boolean).join(', ')} onPress={onOpen} style={{ flex: 1, gap: 5 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusColor }} />
+                <Text numberOfLines={2} style={{ flex: 1, color: theme.text, fontSize: 15, fontWeight: '600' }}>{source.name.replace(/ public intelligence feed$/i, '')}</Text>
             </View>
-            <Text style={{ color: statusColor, fontSize: 12, fontWeight: '700', textTransform: 'uppercase' }}>{source.status === 'candidate' ? 'Inactive' : source.status}</Text>
-        </View>
-        <Text style={{ color: theme.textSoft, fontSize: 12 }}>Health: {source.healthState.replaceAll('_', ' ')} · {source.productiveCycleCount.toLocaleString()} useful runs · {source.customerMatchCount.toLocaleString()} matches</Text>
-        {!!(source.domain || source.domains.length) && <Text numberOfLines={2} style={{ color: theme.textMuted, fontSize: 12 }}>{[source.domain, ...source.domains].filter((value, index, values) => value && values.indexOf(value) === index).join(' · ')}</Text>}
-        {!!source.lastUsefulAt && <Text style={{ color: theme.textSoft, fontSize: 12 }}>Last useful result {formatDate(source.lastUsefulAt)}</Text>}
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <PillButton small label={busy ? 'Saving…' : source.status === 'active' ? 'Pause collection' : 'Activate'} disabled={busy || source.status === 'unknown'} onPress={onStatus} />
-            <Pressable accessibilityRole='button' accessibilityLabel={`Open full settings for ${source.name} on the TI website`} onPress={onOpen} style={{ minHeight: 38, justifyContent: 'center', paddingHorizontal: 12 }}><Text style={{ color: theme.accentAlt, fontSize: 13, fontWeight: '700' }}>Details</Text></Pressable>
-        </View>
+            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Text style={{ color: theme.textMuted, fontSize: 12 }}>{source.healthState.replaceAll('_', ' ')}</Text>
+                <Metric icon={Activity} label='Useful runs' value={source.productiveCycleCount.toLocaleString()} />
+                <Metric icon={Target} label='Matches' value={source.customerMatchCount.toLocaleString()} />
+                {!!source.lastUsefulAt && <Text style={{ color: theme.textMuted, fontSize: 12 }}>{formatActorActivityTime(source.lastUsefulAt)}</Text>}
+            </View>
+        </Pressable>
+        {busy ? <ActivityIndicator color={theme.accent} /> : <IconAction icon={active ? Pause : Play} label={active ? 'Pause collection' : 'Activate source'} disabled={source.status === 'unknown'} onPress={onStatus} />}
     </View>
-}
-
-function formatDate(value: string) {
-    const date = new Date(value)
-    return Number.isFinite(date.getTime()) ? date.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Oslo' }) : 'not recorded'
 }

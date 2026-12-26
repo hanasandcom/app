@@ -56,13 +56,13 @@ export function parseTelemetry(value: unknown): Telemetry {
         containers: docker.containers, load: Array.isArray(system.load) ? system.load.slice(0, 3).map(numeric) : [], memoryUsed: numeric(memory.used), memoryTotal: numeric(memory.total), memoryPercent: percent,
         vmCount: vms?.length ?? null, runningVms: vms ? vms.filter(v => String(v.status).toLowerCase() === 'running').length : null, stoppedVms: vms ? vms.filter(v => String(v.status).toLowerCase() === 'stopped').length : null }
 }
-export function applyLive(previous: Telemetry, value: unknown): Telemetry {
+export function applyLive(previous: Telemetry | null, value: unknown): Telemetry {
     const r = record(value)
     if (r.type === 'error') throw new SystemError(text(r.message) || 'Live telemetry is unavailable.')
     if (r.type !== 'snapshot') throw new SystemError('Unsupported system stream message.')
     // Live messages omit VM inventory and an outer timestamp; retain that independently sampled inventory.
     const result = parseTelemetry({ systemTelemetry: r.system, dockerTelemetry: r.docker, generated_at: record(r.docker).generated_at })
-    return { ...result, vmCount: previous.vmCount, runningVms: previous.runningVms, stoppedVms: previous.stoppedVms }
+    return previous ? { ...result, vmCount: previous.vmCount, runningVms: previous.runningVms, stoppedVms: previous.stoppedVms } : result
 }
 export function parseStorage(value: unknown, now = Date.now()): Storage {
     const r = record(value), cache = numeric(r.cacheBytes), checkedAt = timestamp(r.checkedAt)

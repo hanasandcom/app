@@ -67,7 +67,8 @@ async function request(settings: AppSettings, path: string, method: string, body
     })
     const payload = await response.json().catch(() => null)
     if (!response.ok) {
-        if (response.status === 401 || response.status === 403) throw new Error('Your account does not have permission to manage the traffic blocklist.')
+        if (response.status === 401) throw new Error('Blocklist session verification failed.')
+        if (response.status === 403) throw new Error('Blocklist access denied.')
         if (response.status === 429) throw new Error('Too many blocklist requests. Wait, then refresh.')
         throw new Error(`The traffic blocklist request failed (${response.status}). Refresh before trying again.`)
     }

@@ -20,7 +20,7 @@ describe('native intelligence routes and contracts', () => {
         ]
         const page = await intel.refreshActorPages(settings, 'Actor', 2, signal())
         expect(page.items.map(item => item.id)).toEqual(['one', 'two', 'three'])
-        expect(page.items[1].name).toBe('Updated')
+        expect(page.items[1]).toMatchObject({ name: 'Updated' })
         expect(page.nextPage).toBe(4)
         expect(calls.map(call => call.url.searchParams.get('q'))).toEqual(['Actor', 'Actor'])
     })
@@ -159,4 +159,11 @@ describe('Delivery Health refresh', () => {
 it('labels delivery issues without guessing a time zone', () => {
     expect(intel.deliveryIssueLabel('timezone_missing:publication')).toBe('Missing time zone for publication')
     expect(intel.deliveryIssueLabel('invalid_time:first_report')).toBe('invalid time · first report')
+})
+
+it('shows distinct incident reports and keeps unconfirmed actor names out of attribution', async () => {
+    payload = { data: ['A', 'B'].map((target, index) => ({ id: target, title: 'Group lists ' + target, firstSeenAt: '2026-10-22T12:00:00Z', reviewState: index ? 'confirmed' : 'unreviewed', actorAttribution: { canonicalName: 'Group' } })), pagination: { page: 1, nextPage: null, total: 2 } }
+    const data = await intel.refreshActorPages(settings, '', 1, signal(), true)
+    expect(calls[0].url.pathname).toBe('/api/v1/incidents')
+    expect(data.items).toMatchObject([{ title: 'Group lists A', actor: '' }, { title: 'Group lists B', actor: 'Group' }])
 })

@@ -133,6 +133,10 @@ test('1008 and invalid frames close without retry; stream values preserve indepe
     const socket = new Socket(), failures: number[] = []; let connections = 0
     await watchSystem(settings, signal(), { data: () => {}, status: () => {}, error: e => failures.push(e.status) }, () => { connections++; return socket }, async () => ({ proof: 'proof' }))
     socket.onclose?.({ code: 1008 }); expect(failures).toEqual([403]); expect(connections).toBe(1)
+    const initial = m.applyLive(null, { type: 'snapshot', system: snapshot().systemTelemetry, docker: snapshot().dockerTelemetry })
+    expect(initial.containers).toHaveLength(1)
+    expect(initial.vmCount).toBeNull()
+    expect(() => m.applyLive(null, { type: 'snapshot' })).toThrow()
     const next = m.applyLive(m.parseTelemetry(snapshot({ vms: [{ status: 'running' }] })), { type: 'snapshot', system: snapshot().systemTelemetry, docker: snapshot().dockerTelemetry })
     expect(next.vmCount).toBe(1); expect(next.runningVms).toBe(1)
 })

@@ -42,8 +42,25 @@ function actorProfile(value: unknown) {
     if (!text(row.id)) throw new Error('The profile response is invalid. Try again.')
     return { id: text(row.id), name: text(row.canonicalName), normalizedName: text(row.normalizedName), actorType: text(row.actorType), aliases: strings(row.aliases), confidence: number(row.confidence), evidenceCount: number(row.evidenceCount), sourceIds: strings(row.sourceIds), captureIds: strings(row.captureIds), reviewState: text(row.reviewState), firstSeenAt: text(row.firstSeenAt), lastSeenAt: text(row.lastSeenAt), updatedAt: text(row.updatedAt) }
 }
-export async function loadActorProfiles(settings: AppSettings, input: { query: string; page: number }, signal: AbortSignal) {
-    const url = endpoint(settings, '/api/v1/actors')
+export function activityIncident(value: unknown) {
+    const entry = object(value)
+    const id = text(entry.id)
+    if (!id) throw new Error('Invalid incident.')
+    const title = text(entry.title).trim()
+    const summary = text(entry.summary).trim()
+    const actor = entry.reviewState === 'confirmed' ? text(object(entry.actorAttribution).canonicalName) : ''
+    return { id, title, actor, lastSeenAt: text(entry.firstSeenAt), reviewState: text(entry.reviewState),
+        summary: summary === title || /^A victim listing was observed on the .* source\. This is the source's claim/.test(summary) ? '' : summary }
+}
+export type IntelligenceEntry = ActorProfile | ReturnType<typeof activityIncident>
+export function loadActorProfiles(settings: AppSettings, input: { query: string; page: number }, signal: AbortSignal) {
+    return intelligencePage(settings, input, signal, '/api/v1/actors', actorProfile)
+}
+export async function loadIntelligencePage(settings: AppSettings, input: { query: string; page: number }, signal: AbortSignal, activity: boolean): Promise<{ items: IntelligenceEntry[]; total: number; page: number; nextPage: number | null }> {
+    return activity ? intelligencePage(settings, input, signal, '/api/v1/incidents', activityIncident) : loadActorProfiles(settings, input, signal)
+}
+async function intelligencePage<T>(settings: AppSettings, input: { query: string; page: number }, signal: AbortSignal, path: string, parse: (value: unknown) => T) {
+    const url = endpoint(settings, path)
     if (!Number.isSafeInteger(input.page) || input.page < 1) throw new Error('Choose a valid profile page.')
     const query = input.query.trim()
     if (query.length > 200) throw new Error('Search with 200 characters or fewer.')
@@ -53,15 +70,16 @@ export async function loadActorProfiles(settings: AppSettings, input: { query: s
     const pagination = object(payload.pagination)
     if (!Array.isArray(payload.data) || pagination.page !== input.page || (number(pagination.total) === null || Number(pagination.total) < 0) || (pagination.nextPage !== null && (!Number.isSafeInteger(pagination.nextPage) || Number(pagination.nextPage) <= input.page))) throw new Error('The profile response is invalid. Try again.')
     // The public proxy accepts numeric cursors; upstream nextCursor may be opaque. Follow nextPage.
-    return { items: payload.data.map(actorProfile), total: Number(pagination.total), page: input.page, nextPage: pagination.nextPage as number | null }
+    const items = payload.data.map(parse)
+    return { items, total: Number(pagination.total), page: input.page, nextPage: pagination.nextPage as number | null }
 }
 // Rebuild the visible pages before replacing them so changed ordering and
 // removed profiles cannot leave duplicates or stale rows in the list.
-export async function refreshActorPages(settings: AppSettings, query: string, pages: number, signal: AbortSignal) {
-    let result = await loadActorProfiles(settings, { query, page: 1 }, signal)
+export async function refreshActorPages(settings: AppSettings, query: string, pages: number, signal: AbortSignal, activity = false) {
+    let result = await loadIntelligencePage(settings, { query, page: 1 }, signal, activity)
     let loaded = 1
     while (loaded < pages && result.nextPage !== null) {
-        const next = await loadActorProfiles(settings, { query, page: result.nextPage }, signal)
+        const next = await loadIntelligencePage(settings, { query, page: result.nextPage }, signal, activity)
         result = { ...next, items: mergeIntelligencePage(result.items, next.items) }
         loaded++
     }

@@ -107,3 +107,10 @@ export function toggleCaseSelection(ids: string[], item: CaseItem) {
     if (!item.canManage || ids.length >= 50) return ids
     return [...ids, item.id]
 }
+
+export function eventDate(raw: unknown) {
+    const d = new Date(text(raw))
+    if (!Number.isFinite(d.getTime())) return ''
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return [d.getDate(), d.getMonth() + 1, d.getFullYear() % 100].map(pad).join('.') + ' ' + [d.getHours(), d.getMinutes()].map(pad).join(':')
+}

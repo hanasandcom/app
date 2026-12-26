@@ -9,7 +9,7 @@ import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { TrafficMap, type TrafficPing } from '../components/TrafficMap'
 import { useAppTheme } from '../theme/context'
 import { countryCentroids, locatedTrafficCountries } from '../data/traffic-geography'
-import { loadTrafficDomains, loadTrafficMetrics, loadTrafficRecords, trafficAccountKey, type TrafficMetrics, type TrafficRecord } from '../lib/traffic'
+import { loadTrafficDomains, loadTrafficRecords, trafficAccountKey, type TrafficRecord } from '../lib/traffic'
 import { openTrafficStream, TrafficStreamError, trafficStreamingFetch } from '../lib/traffic-stream'
 
 type Status = 'Connecting' | 'Live' | 'Reconnecting' | 'Polling snapshots' | 'Access refresh required'
@@ -20,9 +20,9 @@ function TrafficMapWorkspace({ settings, streamTransport }: { settings: AppSetti
     const theme = useAppTheme(), focused = useIsFocused(), generation = useRef(0), running = useRef<AbortController | null>(null)
     const [foreground, setForeground] = useState(AppState.currentState !== 'background' && AppState.currentState !== 'inactive')
     const [domain, setDomain] = useState(''), [domains, setDomains] = useState<string[]>([]), [showDomains, setShowDomains] = useState(false), [revision, setRevision] = useState(0), [blocked, setBlocked] = useState(false)
-    const [snapshot, setSnapshot] = useState<{ domain: string; records: TrafficRecord[]; at: number } | null>(null), [metrics, setMetrics] = useState<TrafficMetrics | null>(null)
+    const [snapshot, setSnapshot] = useState<{ domain: string; records: TrafficRecord[]; at: number } | null>(null)
     const [error, setError] = useState(''), [streamNotice, setStreamNotice] = useState(''), [status, setStatus] = useState<Status>('Connecting'), [loading, setLoading] = useState(true)
-    const [selected, setSelected] = useState('NO'), [pings, setPings] = useState<TrafficPing[]>([]), [now, setNow] = useState(Date.now()), [lastBatch, setLastBatch] = useState<{ count: number; at: number } | null>(null)
+    const [selected, setSelected] = useState(''), [pings, setPings] = useState<TrafficPing[]>([]), [now, setNow] = useState(Date.now()), [lastBatch, setLastBatch] = useState<{ count: number; at: number } | null>(null)
     const cursor = useRef(''), sequence = useRef(0)
     const meta = { color: theme.textMuted, fontSize: 13, lineHeight: 20 }
     useEffect(() => {
@@ -34,19 +34,29 @@ function TrafficMapWorkspace({ settings, streamTransport }: { settings: AppSetti
         const controller = new AbortController(), own = ++generation.current; running.current = controller
         let streamTimer: ReturnType<typeof setTimeout>, snapshotTimer: ReturnType<typeof setTimeout>, failures = 0
         const active = () => !controller.signal.aborted && own === generation.current
-        cursor.current = ''; setPings([]); setLoading(true); setError(''); setStreamNotice('')
-        async function snapshots() {
-            const results = await Promise.allSettled([loadTrafficDomains(settings, controller.signal), loadTrafficMetrics(settings, domain, controller.signal), loadTrafficRecords(settings, { domain, limit: 200, page: 1 }, controller.signal)])
+        cursor.current = ''; setLastBatch(null); setPings([]); setLoading(true); setError(''); setStreamNotice('')
+        function handleError(cause: unknown) {
             if (!active()) return
-            const [choices, summary, records] = results
-            if (choices.status === 'fulfilled') setDomains(choices.value)
-            if (summary.status === 'fulfilled') setMetrics(summary.value)
-            // Only live batches advance the stream cursor. A snapshot can arrive ahead of the stream.
-            if (records.status === 'fulfilled') setSnapshot({ domain, records: records.value.result, at: Date.now() })
-            const failures = results.filter(result => result.status === 'rejected').map(result => result.status === 'rejected' ? message(result.reason) : '')
-            setError(failures.join(' ')); setLoading(false)
-            if (failures.some(value => /Sign in again|Traffic access is unavailable/.test(value))) { setSnapshot(null); setMetrics(null); setBlocked(true); setStatus('Access refresh required'); return }
-            snapshotTimer = setTimeout(() => { if (active()) void snapshots() }, 15000)
+            const value = message(cause)
+            if (/Sign in again|Traffic access is unavailable/.test(value)) {
+                controller.abort()
+                setSnapshot(null); setDomains([]); setBlocked(true); setStatus('Access refresh required')
+            }
+            setError(value); setLoading(false)
+        }
+        void loadTrafficDomains(settings, controller.signal).then(values => {
+            if (active()) setDomains(values)
+        }, handleError)
+        async function snapshots() {
+            if (!active()) return
+            // The stream only sends country totals. Read the actual requests independently.
+            try {
+                const page = await loadTrafficRecords(settings, { domain, limit: 200, page: 1 }, controller.signal)
+                if (!active()) return
+                setSnapshot({ domain, records: page.result, at: Date.now() })
+                setError(''); setLoading(false)
+            } catch (cause) { handleError(cause) }
+            if (active()) snapshotTimer = setTimeout(snapshots, 5000)
         }
         async function connect() {
             if (!active()) return
@@ -65,7 +75,7 @@ function TrafficMapWorkspace({ settings, streamTransport }: { settings: AppSetti
                 }, controller.signal, streamTransport)
             } catch (cause) {
                 if (!active()) return
-                if (cause instanceof TrafficStreamError && [401, 403].includes(cause.status)) { setSnapshot(null); setMetrics(null); setBlocked(true); setStatus('Access refresh required'); setStreamNotice(cause.message); return }
+                if (cause instanceof TrafficStreamError && [401, 403].includes(cause.status)) { controller.abort(); setSnapshot(null); setDomains([]); setBlocked(true); setStatus('Access refresh required'); setStreamNotice(cause.message); return }
                 failures++; setStreamNotice('Live updates interrupted. Retrying…')
                 const polling = failures >= 5
                 setStatus(polling ? 'Polling snapshots' : 'Reconnecting')
@@ -76,13 +86,16 @@ function TrafficMapWorkspace({ settings, streamTransport }: { settings: AppSetti
         return () => { controller.abort(); generation.current++; clearTimeout(streamTimer); clearTimeout(snapshotTimer) }
     }, [settings, streamTransport, domain, revision, focused, foreground, blocked])
     useEffect(() => {
-        if (!foreground || !focused) return
+        if (!foreground || !focused || !pings.length) return
         const timer = setInterval(() => { const time = Date.now(); setNow(time); setPings(previous => previous.filter(item => time - item.at < 2200)) }, 200)
         return () => clearInterval(timer)
-    }, [foreground, focused])
-    const current = snapshot?.domain === domain ? snapshot : null, records = current?.records || [], countries = locatedTrafficCountries(records), located = countries.reduce((sum, item) => sum + item.count, 0)
-    const selectedCountry = countries.some(item => item.iso === selected) ? selected : countries[0]?.iso || selected
-    const country = countries.find(item => item.iso === selectedCountry), selectedRecords = useMemo(() => records.filter(item => item.country_iso === selectedCountry), [records, selectedCountry])
+    }, [foreground, focused, pings.length])
+    const current = snapshot?.domain === domain ? snapshot : null
+    const records = current?.records
+    const countries = useMemo(() => locatedTrafficCountries(records || []), [records])
+    const located = countries.reduce((sum, item) => sum + item.count, 0)
+    const country = countries.find(item => item.iso === selected)
+    const selectedRecords = useMemo(() => country ? records?.filter(item => item.country_iso === country.iso) : records, [records, country])
     const pullRefresh = useScreenRefresh(loading, false, () => { setBlocked(false); setRevision(value => value + 1) })
     return <Screen title='Live traffic map' {...pullRefresh}
         right={<Pressable accessibilityRole='button' accessibilityLabel={showDomains ? 'Close domains' : domain || 'All domains · Global'}
@@ -93,7 +106,7 @@ function TrafficMapWorkspace({ settings, streamTransport }: { settings: AppSetti
             {['', ...domains].map(value => <PillButton small key={value} tone={domain === value ? 'accent' : 'default'} label={value || 'All domains · Global'} onPress={() => {
                 setShowDomains(false)
                 if (domain === value) return
-                setDomain(value); setSelected('NO'); setSnapshot(null); setMetrics(null); setLastBatch(null)
+                setDomain(value); setSelected(''); setSnapshot(null); setLastBatch(null)
             }} />)}
         </ScrollView>}>
         <InlineNotice message={error} /><InlineNotice message={streamNotice} />
@@ -102,24 +115,21 @@ function TrafficMapWorkspace({ settings, streamTransport }: { settings: AppSetti
                 <Radio size={16} color={status === 'Live' ? theme.success : theme.textMuted} />
                 <Text numberOfLines={1} style={[meta, { flex: 1 }]}>{status === 'Live' ? domain || 'Global' : status}</Text>
                 {lastBatch && <Text accessibilityLabel={`Latest batch: ${lastBatch.count} requests`} style={meta}>+{lastBatch.count} · {new Date(lastBatch.at).toTimeString().slice(0, 8)}</Text>}
-                {current && <View accessible accessibilityLabel={`${located} of ${records.length} requests located`} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                {records && <View accessible accessibilityLabel={`${located} of ${records.length} requests located`} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                     <MapPin size={14} color={theme.textMuted} /><Text style={meta}>{located}/{records.length}</Text>
                 </View>}
             </View>
-            <TrafficMap key={domain} countries={countries} selected={selectedCountry} onSelect={iso => { setSelected(iso) }} pings={pings} now={now} />
+            <TrafficMap key={domain} countries={countries} selected={country?.iso || ''} onSelect={iso => setSelected(selected === iso ? '' : iso)} pings={pings} now={now} />
         </GlassCard>
-        {country && <GlassCard style={{ gap: 10 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Text style={{ color: theme.text, fontWeight: '700' }}>{selectedCountry}</Text>
-                <Text style={meta}>{country.count} · {(country.count / located * 100).toFixed(1)}% · {new Date(country.lastSeen).toTimeString().slice(0, 8)}</Text>
+        {!!selectedRecords?.length && <GlassCard style={{ gap: 8, padding: 14 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={{ flex: 1, color: theme.text, fontWeight: '700' }}>{country ? country.iso : 'Latest requests'}</Text>
+                {country ? <Pressable accessibilityRole='button' accessibilityLabel='Show all requests' hitSlop={10} onPress={() => setSelected('')}>
+                    <X size={18} color={theme.text} />
+                </Pressable> : !located && <Text style={meta}>Location unknown</Text>}
             </View>
-            <CountryRequests key={domain + ':' + selectedCountry} records={selectedRecords} />
+            <CountryRequests key={domain + ':' + (country?.iso || '')} records={selectedRecords} />
         </GlassCard>}
-        {metrics && <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-            <Text style={meta}>{metrics.total_requests.toLocaleString()} requests</Text>
-            <Text accessibilityLabel='Average response time' style={meta}>{Math.round(metrics.avg_request_time)} ms</Text>
-            <Text style={meta}>{(metrics.error_rate * 100).toFixed(1)}% errors</Text>
-        </View>}
     </Screen>
 }
 function message(cause: unknown) { return cause instanceof Error ? cause.message : 'Traffic snapshots are unavailable. Refresh to try again.' }
@@ -128,7 +138,7 @@ const CountryRequests = memo(function CountryRequests({ records }: { records: Tr
     const theme = useAppTheme()
     const [expanded, setExpanded] = useState<string | null>(null)
     const meta = { color: theme.textMuted, fontSize: 13, lineHeight: 19 }
-    return <View>{records.map(item => {
+    return <View>{records.slice(0, 20).map(item => {
         const open = expanded === item.id
         return <View key={item.id} style={{ borderTopWidth: 1, borderColor: theme.surfaceBorderSoft, paddingVertical: 10 }}>
             <Pressable accessibilityRole='button' accessibilityState={{ expanded: open }} onPress={() => setExpanded(open ? null : item.id)} style={{ gap: 5 }}>
@@ -136,6 +146,7 @@ const CountryRequests = memo(function CountryRequests({ records }: { records: Tr
                     <Text style={{ color: theme.text, fontWeight: '600' }}>{item.method}</Text>
                     <Text style={{ color: item.status >= 400 ? theme.danger : theme.textMuted }}>{item.status}</Text>
                     <Text style={[meta, { flex: 1 }]}>{new Date(item.timestamp).toTimeString().slice(0, 8)}</Text>
+                    {!!item.country_iso && <Text style={meta}>{item.country_iso}</Text>}
                     <Timer size={14} color={theme.textMuted} />
                     <Text style={meta}>{item.request_time} ms</Text>
                     <ChevronDown size={16} color={theme.textMuted} style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />

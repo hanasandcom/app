@@ -213,8 +213,8 @@ const definitions: WorkspacePageDefinition[] = [
         const dashboard = path === '/logs'
         const realtime = path === '/logs/realtime'
         const sections: WorkspaceSection[] = [{
-            label: realtime ? 'Recent high severity logs' : dashboard ? 'Recent events' : 'Logs',
-            endpoint: `logs/search?hours=24&hql=Logs%20%7C%20take%20${realtime ? 100 : 200}&paginate=1${realtime ? '&realtime=1&severity=high,critical' : ''}`,
+            label: realtime ? 'Recent logs' : dashboard ? 'Recent events' : 'Logs',
+            endpoint: `logs/search?hours=24&hql=Logs%20%7C%20take%20${realtime ? 100 : 200}&paginate=1`,
             listPath: 'rows', titlePath: 'normalized.message|id', fields: logFields, searchParam: 'search',
             cursorPath: 'next_cursor', cursorParam: 'cursor',
         }]

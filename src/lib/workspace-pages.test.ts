@@ -6,7 +6,7 @@ const originalFetch = globalThis.fetch
 const publicRequests: Array<{ url: string; init?: RequestInit }> = []
 const requests: Array<{ settings: AppSettings; url: string; init: RequestInit }> = []
 let response = () => Response.json({ checks: [] })
-mock.module('lucide-react-native', () => ({ Plus: () => null, ExternalLink: () => null, File: () => null, User: () => null, HardDrive: () => null, Search: () => null, X: () => null, ChevronLeft: () => null }))
+mock.module('lucide-react-native', () => ({ Timer: () => null, Clock: () => null, ChevronDown: () => null, TriangleAlert: () => null, Plus: () => null, ExternalLink: () => null, File: () => null, User: () => null, HardDrive: () => null, Search: () => null, X: () => null, ChevronLeft: () => null }))
 mock.module('./api', () => ({ apiFetch: async (settings: AppSettings, url: string, init: RequestInit) => { requests.push({ settings, url, init }); return response() } }))
 mock.module('@react-navigation/native', () => ({ useIsFocused: () => true }))
 mock.module('react-native', () => ({ ActivityIndicator: () => null, useWindowDimensions: () => ({ height: 800 }), Animated: {}, AppState: {}, BackHandler: {}, Pressable: () => null, Text: () => null, TextInput: () => null, View: () => null }))
@@ -123,7 +123,10 @@ describe('maintained workspace API contracts', () => {
             expect(url.searchParams.get('paginate')).toBe('1')
             expect(definition.listPath).toBe('rows')
             expect(workspaceRows({ rows: [{ id: 'log' }], next_cursor: 'next' }, definition)).toEqual([{ id: 'log' }])
-            if (path === '/logs/realtime') expect(url.searchParams.get('severity')).toBe('high,critical')
+            if (path === '/logs/realtime') {
+                expect(url.searchParams.has('severity')).toBe(false)
+                expect(url.searchParams.has('realtime')).toBe(false)
+            }
         }
     })
 

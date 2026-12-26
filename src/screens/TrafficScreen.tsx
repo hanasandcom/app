@@ -71,7 +71,7 @@ function TrafficWorkspace({ settings, mode }: { settings: AppSettings; mode: Mod
         setSnapshot(previous => ({ key, loading: true, domains: previous?.domains || null, metrics: previous?.key === key ? previous.metrics : null, records: previous?.key === key ? previous.records : null, errors: [] }))
         const domainsRequest = (search || method || status) && domainCache.current
             ? Promise.resolve(domainCache.current) : loadTrafficDomains(settings, controller.signal)
-        void Promise.allSettled([domainsRequest, view === 'overview' ? loadTrafficMetrics(settings, domain, controller.signal) : Promise.resolve(null), loadTrafficRecords(settings, { domain, search, method, statusClass: status, limit: view === 'overview' ? 12 : 50, page: 1 }, controller.signal)]).then(([domains, metrics, result]) => {
+        void Promise.allSettled([domainsRequest, view === 'overview' ? loadTrafficMetrics(settings, domain, controller.signal) : Promise.resolve(null), loadTrafficRecords(settings, { domain, search, method, statusClass: status, limit: 50, page: 1 }, controller.signal)]).then(([domains, metrics, result]) => {
             if (controller.signal.aborted || generation !== epoch.current) return
             setSnapshot(previous => ({ key, loading: false, domains: domains.status === 'fulfilled' ? domains.value : previous?.domains || null,
                 metrics: metrics.status === 'fulfilled' ? metrics.value : previous?.key === key ? previous.metrics : null,
@@ -85,7 +85,7 @@ function TrafficWorkspace({ settings, mode }: { settings: AppSettings; mode: Mod
         const timer = setTimeout(() => setRevision(value => value + 1), 30000)
         return () => clearTimeout(timer)
     }, [focused, foreground, loading, records?.page, appending, selected, key, revision])
-    const hasMore = view === 'recent' && records && records.result.length > 0 && (records.hasMore ?? (records.total !== null && records.page * records.limit < records.total))
+    const hasMore = records && records.result.length > 0 && (records.hasMore ?? (records.total !== null && records.page * records.limit < records.total))
     async function loadMore() {
         if (!hasMore || !records || !focused || !foreground || loading || selected || append.current) return
         const controller = new AbortController()
@@ -113,10 +113,10 @@ function TrafficWorkspace({ settings, mode }: { settings: AppSettings; mode: Mod
     return <Screen title={selected ? 'Request' : view === 'overview' ? 'Traffic' : 'Recent traffic'}
         left={selected && <IconAction icon={ChevronLeft} label='Back to requests' onPress={() => { setSelected(null); top() }} />} scrollViewRef={scroll}
         right={!selected && <View style={row}>
-            {view === 'recent' && <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search requests'} style={circle}
+            <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search requests'} style={circle}
                 onPress={() => { setDomainsOpen(false); setSearchOpen(!searchOpen) }}>
                 {searchOpen ? <X size={19} color={theme.text} /> : <Search size={19} color={query || status || method ? theme.accent : theme.text} />}
-            </Pressable>}
+            </Pressable>
             <Pressable accessibilityRole='button' accessibilityLabel={domainsOpen ? 'Close domains' : domain || 'All domains · Global'} style={circle}
                 onPress={() => { setSearchOpen(false); setDomainsOpen(!domainsOpen) }}>
                 {domainsOpen ? <X size={19} color={theme.text} /> : <Globe size={19} color={domain ? theme.accent : theme.text} />}

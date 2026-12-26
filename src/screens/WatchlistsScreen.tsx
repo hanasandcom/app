@@ -195,7 +195,7 @@ function WatchlistEmpty({ filtered, writable, clear }: { filtered: boolean; writ
     return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 28, gap: 10 }}>
         <Icon size={36} strokeWidth={1.5} color={theme.textMuted} />
         <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 17, fontWeight: '600', textAlign: 'center' }}>
-            {filtered ? 'No matching terms' : 'Not watching anything yet'}
+            {filtered ? 'No matching terms' : 'No watchlists yet'}
         </Text>
         {filtered ? <PillButton small label='Clear filters' onPress={clear} /> : writable &&
             <Text style={{ color: theme.textMuted, fontSize: 15, lineHeight: 22, maxWidth: 280, textAlign: 'center' }}>

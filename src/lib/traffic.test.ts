@@ -74,8 +74,9 @@ test('pre-aborted read makes no request and abort forwarding rejects a late resp
 })
 test('screen source keeps focused detail, bounded pages and all breakdowns with navigation/background stale-result guards', () => {
     const screen = readFileSync(`${import.meta.dir}/../screens/TrafficScreen.tsx`, 'utf8')
-    for (const marker of ['useIsFocused()', 'AppState.addEventListener(\'change\'', 'controller.signal.aborted || generation !== epoch.current', 'controller.abort(); epoch.current++', 'All domains · Global', 'Average response time', '4xx/5xx share', 'Back to requests', 'Search requests', 'limit: view === \'overview\' ? 12 : 50', 'top_methods', 'top_status_codes', 'top_domains', 'top_paths', 'top_error_paths', 'top_slow_paths', 'top_os', 'top_browsers', 'requests_over_time']) expect(screen).toContain(marker)
+    for (const marker of ['useIsFocused()', 'AppState.addEventListener(\'change\'', 'controller.signal.aborted || generation !== epoch.current', 'controller.abort(); epoch.current++', 'All domains · Global', 'Average response time', '4xx/5xx share', 'Back to requests', 'Search requests', 'limit: 50, page: 1', 'top_methods', 'top_status_codes', 'top_domains', 'top_paths', 'top_error_paths', 'top_slow_paths', 'top_os', 'top_browsers', 'requests_over_time']) expect(screen).toContain(marker)
     expect(screen).not.toContain('label=\'Next page\'')
+    expect(screen).not.toContain('view === \'recent\' &&')
     expect(screen).toContain('page: records.page + 1')
     expect(screen).not.toContain('Linking.openURL'); expect(screen).not.toContain('JSON.stringify(metrics)')
 })

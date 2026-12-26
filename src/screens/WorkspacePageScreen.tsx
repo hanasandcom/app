@@ -2,7 +2,7 @@ import { ReadRetry } from '../components/ReadRetry'
 import { ScrollMore } from '../components/ScrollMore'
 import { findingTime } from '../lib/findings'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Plus, ExternalLink, ChevronLeft, File, HardDrive, Search, User, X } from 'lucide-react-native'
+import { Clock, Timer, ChevronDown, TriangleAlert, Plus, ExternalLink, ChevronLeft, File, HardDrive, Search, User, X } from 'lucide-react-native'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useIsFocused } from '@react-navigation/native'
 import { ActivityIndicator, Animated, AppState, BackHandler, Pressable, View } from 'react-native'
@@ -488,7 +488,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
             {section && <GlassCard style={styles.card}>
                 {!headerSearch && !repositories && <SectionTitle eyebrow={section.definition.statusFeed ? 'Monitoring' : section.definition.listPath === undefined ? 'Overview' : 'Records'} title={section.definition.label} />}
                 {!!section.error && <InlineNotice message={section.error} />}
-                {!!section.notice && <InlineNotice message={section.notice} />}
+                {!!section.notice && (logs ? <LogNotice notice={section.notice} /> : <InlineNotice message={section.notice} />)}
                 {!headerSearch && section.definition.listPath !== undefined && <>
                     <VoiceTextInput accessibilityLabel='Search records' value={query} onChangeText={setQuery} onSubmitEditing={() => { if (section.definition.searchParam) setServerSearch(query.trim()) }} placeholder={repositories ? 'Search…' : section.definition.searchParam ? 'Search records' : 'Filter loaded records'} placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} returnKeyType='search' style={styles.input} />
                     {section.definition.searchParam && <View style={styles.row}><PillButton label='Search service' small disabled={loading} onPress={() => setServerSearch(query.trim())} />{!!serverSearch && <PillButton label='Clear' small onPress={() => { setQuery(''); setServerSearch('') }} />}</View>}
@@ -496,7 +496,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
                 </>}
                 {!section.error && !filteredRows.length && <Text style={styles.text}>{query ? 'No matching records.' : 'No records found.'}</Text>}
                 {section.definition.listPath === undefined ? <>
-                    {section.rows.map((row, index) => <View key={index} style={[styles.card, compactStatusSummary && { flexDirection: 'row', flexWrap: 'wrap' }]}>{fields(row, section.definition.fields, undefined, compactStatusSummary)}</View>)}
+                    {section.rows.map((row, index) => logs ? <LogOverview key={index} row={row} /> : <View key={index} style={[styles.card, compactStatusSummary && { flexDirection: 'row', flexWrap: 'wrap' }]}>{fields(row, section.definition.fields, undefined, compactStatusSummary)}</View>)}
                     {compactStatusSummary && statusChecks && <View style={{ borderTopWidth: 1, borderColor: theme.surfaceBorderSoft, paddingTop: spacing.md, gap: spacing.sm }}>
                         <Text style={[styles.heading, attentionChecks.length > 0 && { color: attentionColor }]}>{statusSummary}</Text>
                         {attentionChecks.slice(0, 2).map((check, index) => <View key={`${String(check.id || check.check_name || check.service || index)}`} style={{ gap: 3 }}>
@@ -508,6 +508,13 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
                     </View>}
                 </> : filteredRows.slice(0, visibleLimit).map((row, index) => {
                     const rowTitle = itemTitle(row, section.definition, `${section.definition.label} ${index + 1}`)
+                    if (logs) return <Pressable key={String(row.id || index)} accessibilityRole='button'
+                        style={{ gap: 5, paddingVertical: 6, ...(index ? { borderTopWidth: 1, borderColor: theme.surfaceBorderSoft, paddingTop: 12 } : {}) }}
+                        onPress={() => setSelected({ section: section.definition, row, title: rowTitle })}>
+                        {section.definition.listPath === 'counts' || section.definition.listPath === 'services'
+                            ? <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={styles.text}>{rowTitle}</Text><Text style={styles.heading}>{String(row.count ?? '—')}</Text></View>
+                            : <LogRow row={row} title={rowTitle} />}
+                    </Pressable>
                     if (repositories && section.definition.label === 'Repositories') {
                         return <Pressable key={rowTitle} accessibilityRole='button' accessibilityLabel={`Open project ${rowTitle}`} style={styles.item}
                             onPress={() => setSelected({ section: section.definition, row, title: rowTitle })}>
@@ -521,7 +528,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
                     </Pressable>
                     return <Pressable key={`${String(row.id || row.name || row.alias || index)}`} accessibilityRole='button' accessibilityLabel={`View ${rowTitle}`} style={styles.item} onPress={() => setSelected({ section: section.definition, row, title: rowTitle })}>
                         <Text numberOfLines={2} style={styles.heading}>{rowTitle}</Text>
-                        {events || path === '/logs/errors' ? <RecordSummary row={row} title={rowTitle} /> : fields(row, section.definition.fields, 3)}
+                        {events ? <RecordSummary row={row} title={rowTitle} /> : fields(row, section.definition.fields, 3)}
                         {!headerSearch && <Text style={styles.label}>View details</Text>}
                     </Pressable>
                 })}
@@ -573,5 +580,63 @@ function RecordSummary({ row, title }: { row: RecordValue, title: string }) {
             {!!info.length && <Text numberOfLines={2} style={{ color: theme.textMuted, flexShrink: 1 }}>{info.join(' · ')}</Text>}
             {typeof time === 'string' && Number.isFinite(Date.parse(time)) && <Text style={{ fontSize: 12, color: theme.textMuted }}>{findingTime(time)}</Text>}
         </View>
+    </>
+}
+
+function LogNotice({ notice }: { notice: string }) {
+    const theme = useAppTheme()
+    const short = notice.replace(/Historical error totals are temporarily unavailable[^\n]*/i, 'Historical totals unavailable')
+        .replace(/The historical excluded event count is temporarily unavailable[^\n]*/i, 'Excluded count unavailable')
+    return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <TriangleAlert size={15} color={theme.warning} /><Text style={{ color: theme.textMuted, flex: 1, fontSize: 13 }}>{short}</Text>
+    </View>
+}
+
+function LogOverview({ row }: { row: RecordValue }) {
+    const theme = useAppTheme()
+    const [open, setOpen] = useState(false)
+    const value = (path: string) => workspaceFieldValue(row, ['', path])
+    const generated = value('generated_at')
+    const error = value('processing.catchup.last_error')
+    const delay = value('processing.last_error')
+    const muted = { color: theme.textMuted, fontSize: 13 }
+    const line = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8 }
+    const metrics = [['Pending', 'pending_commands.count'], ['Backlog', 'catchup.remaining']]
+    if (open) metrics.push(['Processed', 'catchup.processed'], ['Excluded', 'skipped_events'], ['Processor', 'updated_at'], ['Catch-up', 'catchup.updated_at'])
+    return <Pressable accessibilityRole='button' accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={{ gap: 10 }}>
+        <View style={line}>
+            <Timer size={16} color={theme.textMuted} /><Text style={muted}>{value('hours')}h</Text>
+            <View style={{ flex: 1 }} />
+            {generated && <><Clock size={15} color={theme.textMuted} /><Text style={muted}>{findingTime(generated)}</Text></>}
+            <ChevronDown size={17} color={theme.textMuted} style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
+        </View>
+        {metrics.map(([label, path]) => {
+            const v = workspaceValue(row, 'processing.' + path)
+            if (typeof v !== 'number' && typeof v !== 'string') return null
+            return <View key={path} style={line}><Text style={[muted, { flex: 1 }]}>{label}</Text>
+                <Text style={{ color: theme.text }}>{path.endsWith('updated_at') ? findingTime(String(v)) : v.toLocaleString()}</Text>
+            </View>
+        })}
+        {error && <Text numberOfLines={open ? undefined : 1} style={{ color: theme.warning }}>{!open && /timeout/i.test(error) ? 'Catch-up timed out' : error}</Text>}
+        {delay && delay !== error && <Text numberOfLines={open ? undefined : 1} style={{ color: theme.warning }}>{delay}</Text>}
+    </Pressable>
+}
+
+function LogRow({ row, title }: { row: RecordValue; title: string }) {
+    const theme = useAppTheme()
+    const value = (path: string) => workspaceFieldValue(row, ['', path])
+    const status = value('status_code|normalized.severity|normalized.level|level')
+    const at = value('event_timestamp|created_at')
+    const path = value('path')
+    const method = value('method') || title.match(/^[A-Z]+(?= \/)/)?.[0]
+    const message = path && title.includes(path) && title.includes(' responded with ') ? path : value('normalized.message|message') || title
+    const color = status && /^(5\d\d|critical|error|high)$/i.test(status) ? theme.danger : theme.textMuted
+    return <>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+            {status && <Text style={{ color, fontSize: 12, fontWeight: '600', borderWidth: 1, borderColor: color, borderRadius: 10, paddingHorizontal: 7 }}>{status}</Text>}
+            <Text numberOfLines={1} style={{ color: theme.text, flex: 1, fontWeight: '600' }}>{[method, value('service|normalized.service')].filter(Boolean).join(' · ')}</Text>
+            {at && <Text style={{ color: theme.textMuted, fontSize: 12 }}>{findingTime(at)}</Text>}
+        </View>
+        <Text numberOfLines={2} style={{ color: theme.textMuted }}>{message}</Text>
     </>
 }

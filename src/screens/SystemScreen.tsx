@@ -26,6 +26,7 @@ function SystemWorkspace({ settings, mode, onOpenLogs, onOpenVms, services: inje
     const [showImages, setShowImages] = useState(false)
     const storageObservation = useRef(new StorageObservation()).current
     const [access, setAccess] = useState<Access | null>(null), [snapshot, setSnapshot] = useState<Telemetry | null>(null), [storage, setStorage] = useState<Storage | null>(null)
+    const [telemetryError, setTelemetryError] = useState('')
     const [error, setError] = useState(''), [notice, setNotice] = useState(''), [storageError, setStorageError] = useState('')
     const [visible, setVisible] = useState(false), [auto, setAuto] = useState(true), [liveStatus, setLiveStatus] = useState('Not connected')
     const [selected, setSelected] = useState(''), [logs, setLogs] = useState<RuntimeLogs | null>(null), [logsError, setLogsError] = useState(''), [logsBusy, setLogsBusy] = useState(false)
@@ -38,7 +39,7 @@ function SystemWorkspace({ settings, mode, onOpenLogs, onOpenVms, services: inje
     async function refresh(generation: number, manual: boolean) {
         const read = ops.beginRead(generation, manual)
         if (!read) return
-        storageObservation.unavailable(); logRequest.current?.abort(); setLogsError(''); setError(''); setStorageError(''); setAccess(null); publish()
+        storageObservation.unavailable(); logRequest.current?.abort(); setLogsError(''); setError(''); setTelemetryError(''); setStorageError(''); setAccess(null); publish()
         let complete = false, canRead = false
         try {
             const permission = await services.access(read.controller.signal)
@@ -48,7 +49,15 @@ function SystemWorkspace({ settings, mode, onOpenLogs, onOpenVms, services: inje
             if (!canRead) { setSnapshot(null); setStorage(null); setLogs(null); return }
             const [telemetry, disk] = await Promise.allSettled([services.telemetry(read.controller.signal), mode === 'overview' || ops.unknown?.kind === 'cleanup' ? services.storage(read.controller.signal) : Promise.resolve(null)])
             if (!ops.current(read.ticket.generation)) return
-            if (telemetry.status === 'fulfilled') { setSnapshot(telemetry.value); latest.current.snapshot = telemetry.value } else { if (telemetry.reason instanceof SystemError && [401, 403].includes(telemetry.reason.status)) { setSnapshot(null); setLogs(null); setStorage(null) }; setError(message(telemetry.reason)) }
+            if (telemetry.status === 'fulfilled') {
+                setSnapshot(telemetry.value)
+                latest.current.snapshot = telemetry.value
+            } else if (telemetry.reason instanceof SystemError && [401, 403].includes(telemetry.reason.status)) {
+                canRead = false
+                setAccess(null); setSnapshot(null); setLogs(null); setStorage(null)
+                setError(message(telemetry.reason))
+                return
+            } else setTelemetryError(message(telemetry.reason))
             if (disk.status === 'fulfilled' && disk.value) { storageObservation.observe(disk.value); setStorage(disk.value) }
             else if (disk.status === 'rejected') { storageObservation.unavailable(); setStorageError(message(disk.reason)) }
             const unknown = ops.unknown
@@ -83,7 +92,12 @@ function SystemWorkspace({ settings, mode, onOpenLogs, onOpenVms, services: inje
         let stop = () => {}
         const current = () => mounted.current && ops.visible && !controller.signal.aborted
         void services.live(controller.signal, {
-            data: value => { if (!current() || ops.reading || ops.writing) return; const previous = latest.current.snapshot; if (!previous) return; try { const next = applyLive(previous, value); latest.current.snapshot = next; setSnapshot(next) } catch (cause) { setError(message(cause)); controller.abort(); stop() } },
+            data: value => { if (!current() || ops.reading || ops.writing) return; try {
+                const next = applyLive(latest.current.snapshot, value)
+                latest.current.snapshot = next
+                setSnapshot(next)
+                setTelemetryError('')
+            } catch (cause) { setTelemetryError(message(cause)); controller.abort(); stop() } },
             status: value => { if (current()) setLiveStatus(value) },
             error: cause => { if (!current()) return; setError(message(cause)); if (cause.status === 403) { setAccess(null); setSnapshot(null); setStorage(null); setLogs(null) } },
         }).then(close => { if (controller.signal.aborted) close(); else stop = close }).catch(cause => { if (current()) setError(message(cause)) })
@@ -175,13 +189,14 @@ function SystemWorkspace({ settings, mode, onOpenLogs, onOpenVms, services: inje
             { text: 'Cancel', style: 'cancel' }, { text: 'I reviewed the state', onPress: () => { if (ops.acknowledge(generation, intent.token)) { setNotice('Review acknowledged. No previous action was repeated.'); publish() } } },
         ])
     }
-    const pullRefresh = useScreenRefresh(ops.reading, !ops.usable(captured), () => void refresh(captured, true), auto && !ops.unknown && (!access?.canRead || !ownAccount(settings) || !snapshot || ops.needsReview || staleTelemetry(snapshot)) ? () => void refresh(captured, false) : undefined)
+    const pullRefresh = useScreenRefresh(ops.reading, !ops.usable(captured), () => void refresh(captured, true), auto && !ops.unknown && (!access?.canRead || !ownAccount(settings) || !snapshot || snapshot.vmCount === null || !!telemetryError || ops.needsReview || staleTelemetry(snapshot)) ? () => void refresh(captured, false) : undefined)
     const total = mode === 'containers' ? snapshot?.containers.length : showImages ? storage?.images.length : 0
     return <Screen onScroll={event => {
         if (limit < (total ?? 0) && nearEnd(event)) setLimit(limit + 30)
     }} title={mode === 'overview' ? 'System' : 'Containers'} refreshKey={`refresh:${captured}`} right={ownAccount(settings) ? <Pressable accessibilityRole='button' accessibilityLabel={auto ? 'Pause live telemetry' : 'Resume live telemetry'}
         style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' }}
         onPress={() => setAuto(!auto)}>{auto ? <Pause color={theme.text} size={18} /> : <Play color={theme.text} size={18} />}</Pressable> : undefined} {...pullRefresh}>
+        {!!telemetryError && !error && <InlineNotice message={telemetryError} />}
         {!!error && <InlineNotice message={error} />}{!!notice && <InlineNotice tone='info' message={notice} />}
         {ops.unknown && !ops.writing && <GlassCard>
             <View style={{ gap: 10 }}>
