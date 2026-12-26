@@ -3,11 +3,15 @@ import { Plus, Search, X } from 'lucide-react-native'
 import { useAppTheme } from '../theme/context'
 import { Text } from './LocalizedText'
 
+export function roundIconStyle(borderColor: string, size = 38) {
+    return { width: size, height: size, borderRadius: size / 2, borderWidth: 1, borderColor, alignItems: 'center', justifyContent: 'center' } as const
+}
+
 export function ListActions({ search, open, toggle, create, add }: {
     search: string, open: boolean, toggle: () => void, create?: string, add?: () => void
 }) {
     const theme = useAppTheme()
-    const style = { width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' } as const
+    const style = roundIconStyle(theme.surfaceBorder)
     return <View style={{ flexDirection: 'row', gap: 8 }}>
         <Pressable accessibilityRole='button' accessibilityState={{ expanded: open }} accessibilityLabel={open ? 'Close search' : search} style={style} onPress={toggle}>
             {open ? <X color={theme.text} size={20} /> : <Search color={theme.text} size={20} />}
@@ -40,7 +44,7 @@ export function IconAction({ icon: Icon, label, onPress, disabled, danger }: {
     const theme = useAppTheme()
     return <Pressable accessibilityRole='button' accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }}
         disabled={disabled} onPress={onPress} hitSlop={3}
-        style={({ pressed }) => ({ opacity: disabled ? 0.35 : pressed ? 0.6 : 1, width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' })}>
+        style={({ pressed }) => ({ opacity: disabled ? 0.35 : pressed ? 0.6 : 1, ...roundIconStyle(theme.surfaceBorder) })}>
         <Icon size={18} color={danger ? theme.danger : theme.text} />
     </Pressable>
 }

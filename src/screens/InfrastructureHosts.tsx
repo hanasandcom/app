@@ -7,6 +7,7 @@ import { accountToolKey, loadHostAccess } from '../lib/account-system-tools'
 import { loadHostAccessCache, saveHostAccessCache } from '../features/virtual-machines/host-access-cache'
 import { useRefreshOnReentry } from '../hooks/useRefreshOnReentry'
 import { GlassCard, InlineNotice, useBottomBarRefreshReporter } from '../components/ui'
+import { roundIconStyle } from '../components/CompactControls'
 import { useAppTheme } from '../theme/context'
 
 type HostAccess = Awaited<ReturnType<typeof loadHostAccess>>
@@ -86,13 +87,13 @@ function InfrastructureHostsForAccount({ settings, search, status, onOpenHostDet
             <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} details`} onPress={() => onOpenHostDetails?.(host.id, 'overview')} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} details`} onPress={() => onOpenHostDetails?.(host.id, 'overview')} style={{ flex: 1, minHeight: 40, justifyContent: 'center' }}><Text accessibilityRole='header' style={{ color: theme.text, fontSize: 21, fontWeight: '700' }}>{host.name}</Text></Pressable>
-                <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} host console`} disabled={Boolean(settings.impersonationToken || settings.impersonatingUserId)} onPress={() => onOpenHostDetails?.(host.id, 'console')} style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.backgroundRaised, opacity: pressed ? 0.7 : 1 })}>
+                <Pressable accessibilityRole='button' accessibilityLabel={`Open ${host.name} host console`} disabled={Boolean(settings.impersonationToken || settings.impersonatingUserId)} onPress={() => onOpenHostDetails?.(host.id, 'console')} style={({ pressed }) => ({ ...roundIconStyle(theme.surfaceBorder, 40), opacity: pressed ? 0.7 : 1 })}>
                     <Terminal size={19} color={theme.textMuted} />
                 </Pressable>
-                <Pressable accessibilityRole='button' accessibilityLabel={`${expandedHost === host.id ? 'Hide' : 'Show'} SSH users for ${host.name}`} accessibilityState={{ expanded: expandedHost === host.id }} onPress={() => setExpandedHost(current => current === host.id ? '' : host.id)} style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.backgroundRaised, opacity: pressed ? 0.7 : 1 })}>
+                <Pressable accessibilityRole='button' accessibilityLabel={`${expandedHost === host.id ? 'Hide' : 'Show'} SSH users for ${host.name}`} accessibilityState={{ expanded: expandedHost === host.id }} onPress={() => setExpandedHost(current => current === host.id ? '' : host.id)} style={({ pressed }) => ({ ...roundIconStyle(theme.surfaceBorder, 40), opacity: pressed ? 0.7 : 1 })}>
                     <KeyRound size={19} color={expandedHost === host.id ? theme.accent : theme.textMuted} />
                 </Pressable>
-                <Pressable accessibilityRole='button' accessibilityLabel={`${detailsHost === host.id ? 'Hide' : 'Show'} connection details for ${host.name}`} accessibilityState={{ expanded: detailsHost === host.id }} onPress={() => setDetailsHost(current => current === host.id ? '' : host.id)} style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.backgroundRaised, opacity: pressed ? 0.7 : 1 })}>
+                <Pressable accessibilityRole='button' accessibilityLabel={`${detailsHost === host.id ? 'Hide' : 'Show'} connection details for ${host.name}`} accessibilityState={{ expanded: detailsHost === host.id }} onPress={() => setDetailsHost(current => current === host.id ? '' : host.id)} style={({ pressed }) => ({ ...roundIconStyle(theme.surfaceBorder, 40), opacity: pressed ? 0.7 : 1 })}>
                     <Info size={19} color={detailsHost === host.id ? theme.accent : theme.textMuted} />
                 </Pressable>
             </View>

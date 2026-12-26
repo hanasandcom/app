@@ -40,6 +40,7 @@ import { InlineNotice, Screen, useBottomBarScrollReporter } from '../components/
 import { MarkdownView } from '../components/MarkdownView'
 import { completedReply, fetchAiWorkspace, interruptedReply, recoverReply, createAiConversation, deleteAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, patchAiConversation, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, expiredTurn, lastTurnActivity, turnExpiryMs, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem, type AiPromptImage } from '../lib/ai-workspace'
 import { spacing, type ThemePalette } from '../theme/tokens'
+import { roundIconStyle } from '../components/CompactControls'
 import { useAppTheme } from '../theme/context'
 import { appText } from '../lib/localization'
 
@@ -1091,8 +1092,8 @@ export function HomeScreen({
                 left={shortcut ? <Pressable accessibilityLabel='Close chat' accessibilityRole='button' onPress={onClose} style={{ padding: 9, backgroundColor: theme.surface, borderRadius: 18 }}><X color={theme.text} size={20} /></Pressable> : undefined}
                 showWorkspaceControls={!shortcut} contentStyle={keyboardVisible ? styles.aiScreenKeyboard : styles.aiScreen} right={<View style={{ position: 'relative', flexDirection: 'row', gap: spacing.xs }}>
                     {showTip && tip && <ChatOnboardingTip history={!tip.historySeen} label={historyText(tip.historySeen ? 'New chat' : 'Chat history', settings.language)} onPress={() => setTip(null)} />}
-                    <Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => { setTip(null); setHistoryVisible(value => !value) }} disabled={call.active || busy || workspaceLoading} style={{ zIndex: 2, width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Clock3 size={18} color={theme.text} /></Pressable>
-                    <Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={call.active || busy || workspaceLoading} style={{ zIndex: 2, width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Pencil size={18} color={theme.text} /></Pressable>
+                    <Pressable accessibilityRole='button' accessibilityLabel='Conversation history' onPress={() => { setTip(null); setHistoryVisible(value => !value) }} disabled={call.active || busy || workspaceLoading} style={{ zIndex: 2, ...roundIconStyle(theme.surfaceBorder) }}><Clock3 size={18} color={theme.text} /></Pressable>
+                    <Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={call.active || busy || workspaceLoading} style={{ zIndex: 2, ...roundIconStyle(theme.surfaceBorder) }}><Pencil size={18} color={theme.text} /></Pressable>
                 </View>}>
                 <View {...viewport} style={styles.aiRoot}>
                     {showNewChatWelcome && !shortcut && <View pointerEvents='box-none' style={{ position: 'absolute', zIndex: 2, left: spacing.sm, right: spacing.sm, bottom: Math.max(0, (aiRootHeight + promptHeight) / 2) + 14, alignItems: 'center', gap: spacing.sm }}>
