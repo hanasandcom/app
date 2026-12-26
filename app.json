@@ -12,7 +12,7 @@
       "**/*"
     ],
     "ios": {
-      "buildNumber": "131",
+      "buildNumber": "132",
       "appleTeamId": "8VBNY258K7",
       "supportsTablet": true,
       "icon": "./assets/icon.png",
@@ -21,13 +21,18 @@
         "webcredentials:hanasand.com"
       ],
       "entitlements": {
-        "com.apple.security.application-groups": ["group.com.hanasand.app.widgets"],
+        "com.apple.security.application-groups": [
+          "group.com.hanasand.app.widgets"
+        ],
         "keychain-access-groups": [
           "$(AppIdentifierPrefix)$(CFBundleIdentifier)"
         ]
       },
       "infoPlist": {
-        "UIBackgroundModes": ["audio", "voip"],
+        "UIBackgroundModes": [
+          "audio",
+          "voip"
+        ],
         "ITSAppUsesNonExemptEncryption": false,
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": false,
