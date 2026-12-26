@@ -1,3 +1,4 @@
+import { gatewayNotice, isGatewayFailure } from '../lib/infrastructure-read'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
@@ -13,11 +14,11 @@ import { useAppTheme } from '../theme/context'
 type HostAccess = Awaited<ReturnType<typeof loadHostAccess>>
 export type InfrastructureHost = HostAccess['hosts'][number]
 
-export function InfrastructureHosts({ settings, search = '', status = '', onOpenHostDetails }: { settings: AppSettings; search?: string; status?: string; onOpenHostDetails?: (id: string, tab?: 'overview' | 'console') => void }) {
-    return <InfrastructureHostsForAccount key={accountToolKey(settings)} settings={settings} search={search} status={status} onOpenHostDetails={onOpenHostDetails} />
+export function InfrastructureHosts({ settings, refreshRef, gatewayReported, search = '', status = '', onOpenHostDetails }: { settings: AppSettings; refreshRef?: { current: (() => Promise<void>) | null }; gatewayReported?: boolean; search?: string; status?: string; onOpenHostDetails?: (id: string, tab?: 'overview' | 'console') => void }) {
+    return <InfrastructureHostsForAccount key={accountToolKey(settings)} refreshRef={refreshRef} gatewayReported={gatewayReported} settings={settings} search={search} status={status} onOpenHostDetails={onOpenHostDetails} />
 }
 
-function InfrastructureHostsForAccount({ settings, search, status, onOpenHostDetails }: { settings: AppSettings; search: string; status: string; onOpenHostDetails?: (id: string, tab?: 'overview' | 'console') => void }) {
+function InfrastructureHostsForAccount({ settings, refreshRef, gatewayReported, search, status, onOpenHostDetails }: { settings: AppSettings; refreshRef?: { current: (() => Promise<void>) | null }; gatewayReported?: boolean; search: string; status: string; onOpenHostDetails?: (id: string, tab?: 'overview' | 'console') => void }) {
     const theme = useAppTheme()
     const [data, setData] = useState<HostAccess | null>(null)
     const [error, setError] = useState('')
@@ -34,7 +35,7 @@ function InfrastructureHostsForAccount({ settings, search, status, onOpenHostDet
         const controller = new AbortController()
         request.current = controller
         setLoading(true); setError('')
-        void loadHostAccess(settings, controller.signal).then(value => {
+        return loadHostAccess(settings, controller.signal).then(value => {
             if (request.current === controller) {
                 receivedFreshData.current = true
                 setData(value)
@@ -42,7 +43,7 @@ function InfrastructureHostsForAccount({ settings, search, status, onOpenHostDet
             }
         }).catch(cause => {
             if (request.current !== controller) return
-            setError(cause instanceof Error ? cause.message : 'Unable to load hosts.')
+            setError(isGatewayFailure(cause) ? gatewayNotice : cause instanceof Error ? cause.message : 'Unable to load hosts.')
             if (cause && typeof cause === 'object' && 'status' in cause && [401, 403].includes(Number(cause.status))) setData(null)
         }).finally(() => {
             if (request.current === controller) { request.current = null; setLoading(false) }
@@ -62,6 +63,11 @@ function InfrastructureHostsForAccount({ settings, search, status, onOpenHostDet
         reportRefreshState?.(refreshSource, loading)
         return () => reportRefreshState?.(refreshSource, false)
     }, [reportRefreshState, refreshSource, loading])
+    useEffect(() => {
+        if (!refreshRef) return
+        refreshRef.current = run
+        return () => { refreshRef.current = null }
+    }, [refreshRef, run])
     useRefreshOnReentry(run, Boolean(settings.authToken && settings.userId))
     const text = { color: theme.textMuted, fontSize: 14, lineHeight: 20 }
     const detail = (label: string, value: string) => <View key={label} style={{ flex: 1, minWidth: 0, gap: 4 }}>
@@ -79,7 +85,7 @@ function InfrastructureHostsForAccount({ settings, search, status, onOpenHostDet
 
     return <View style={{ gap: 10 }}>
         <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Hosts</Text>
-        {!!error && <InlineNotice message={error} tone='error' />}
+        {!!error && !(gatewayReported && error === gatewayNotice) && <InlineNotice message={error} tone='error' />}
         {loading && cacheResolved && !data && <Text style={text}>Loading accessible hosts…</Text>}
         {data?.hosts.length === 0 && <Text style={text}>No hosts are currently available to this account.</Text>}
         {filteredHosts && data && data.hosts.length > 0 && hosts.length === 0 && <Text style={text}>No hosts match these filters.</Text>}

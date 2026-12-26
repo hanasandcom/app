@@ -1,3 +1,4 @@
+import { gatewayNotice, isGatewayFailure } from '../../lib/infrastructure-read'
 import type { ToolOrganization } from '../../lib/organization-tools'
 import type { AppSettings } from '../../types'
 import type { VmRead, VmReadSet } from './controller'
@@ -72,7 +73,8 @@ export async function readVmWorkspace(settings: AppSettings, read: VmRead, servi
         catch (error) {
             if (!signal.aborted) {
                 if (error instanceof VmError && (error.status === 401 || error.status === 403)) onDenied?.()
-                result.errors.push(safeVmMessage(error))
+                const message = isGatewayFailure(error) ? gatewayNotice : safeVmMessage(error)
+                if (!result.errors.includes(message)) result.errors.push(message)
             }
         }
         publish()
@@ -99,7 +101,8 @@ export async function readVmWorkspace(settings: AppSettings, read: VmRead, servi
             if (!signal.aborted) {
                 if (error instanceof VmError && (error.status === 401 || error.status === 403)) deniedInventoryReads++
                 else failedInventoryReads++
-                result.errors.push(safeVmMessage(error))
+                const message = isGatewayFailure(error) ? gatewayNotice : safeVmMessage(error)
+                if (!result.errors.includes(message)) result.errors.push(message)
             }
         } finally {
             inventoryRequestsSettled++

@@ -93,3 +93,16 @@ it('host reports group matching versions without merging security policies', () 
     const groups = tools.packageGroups([pkg, { ...pkg, name: 'libegl' }, { ...pkg, security: true, name: 'mesa' }], 72, 100000)
     expect(groups.map(g => g.names)).toEqual([['libgl', 'libegl'], ['mesa']])
 })
+
+it('recovers host access after a gateway restart without retrying authorization failures', async () => {
+    failure = Object.assign(new Error('gateway'), { status: 502 })
+    response = { hosts: [], users: [] }
+    const pending = tools.loadHostAccess(settings, signal())
+    await new Promise(resolve => setTimeout(resolve, 10))
+    failure = null
+    expect((await pending).hosts).toEqual([])
+    expect(calls.length).toBe(2)
+    failure = Object.assign(new Error('denied'), { status: 403 })
+    await expect(tools.loadHostAccess(settings, signal())).rejects.toThrow('denied')
+    expect(calls.length).toBe(3)
+})

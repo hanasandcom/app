@@ -1,3 +1,4 @@
+import { infrastructureRead } from './infrastructure-read'
 import type { AppSettings } from '../types'
 import { accountRequest } from './profile-api'
 
@@ -64,7 +65,7 @@ export function packageGroups(items: HostUpdates['pending'], delay: number | nul
 }
 export async function loadHostAccess(settings: AppSettings, signal: AbortSignal) {
     if (settings.impersonationToken) throw new Error('Return to your own account to review host access.')
-    const payload = object(await accountRequest<unknown>(settings, 'host-overview', { signal }))
+    const payload = object(await infrastructureRead(signal, () => accountRequest<unknown>(settings, 'host-overview', { signal })))
     if (!Array.isArray(payload.hosts) || !Array.isArray(payload.users)) throw new Error('Host access information is unavailable. Try again.')
     return {
         hosts: rows(payload.hosts).map(row => ({ id: text(row.id), name: text(row.name), address: text(row.address), username: text(row.username), status: row.status === 'online' ? 'online' : row.status === 'offline' ? 'offline' : 'unknown', hostname: text(row.hostname), operatingSystem: text(row.operatingSystem) })),

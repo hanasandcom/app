@@ -1,3 +1,4 @@
+import { gatewayNotice } from '../lib/infrastructure-read'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useVmDisplayNames } from '../features/virtual-machines/displayNames'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -53,6 +54,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
     const scrollViewRef = useRef<ScrollView>(null)
     const workspaceRef = useRef(w); workspaceRef.current = w
     const metricsLoadMoreRef = useRef<(() => void) | null>(null)
+    const hostsRefreshRef = useRef<(() => Promise<void>) | null>(null)
     const hostDetailsRefreshRef = useRef<(() => Promise<void>) | null>(null)
     const metricsActiveRef = useRef(false)
     const bindMetricsLoadMore = useCallback((loadMore: (() => void) | null) => { metricsLoadMoreRef.current = loadMore }, [])
@@ -344,7 +346,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                 if (refreshHost) void refreshHost().finally(() => setPullRefreshing(false))
                 else setPullRefreshing(false)
             }
-            else void w.refresh(g, true).finally(() => setPullRefreshing(false))
+            else void Promise.all([w.refresh(g, true), hostsRefreshRef.current?.()]).finally(() => setPullRefreshing(false))
         }}>
             <View style={{ gap: 12 }}>
                 {searchOpen && <>
@@ -372,7 +374,7 @@ function VmWorkspaceScreen({ settings, onOpenCheckout, services: injected }: Vir
                     <VmText>{w.ops.unknown.kind.replaceAll('_', ' ')} · {w.ops.unknown.target}. No automatic retry was made. Refresh reads its exact current target and authority. Acknowledging only permits a new reviewed action; it does not establish the prior outcome.</VmText>
                     <PillButton label='Acknowledge reviewed current state' disabled={!w.ops.canAcknowledge} onPress={() => { const token = w.ops.unknown?.token; if (token && w.ops.acknowledge(g, token)) w.publish() }} />
                 </GlassCard>}
-                {mode === 'inventory' && <InfrastructureHosts settings={settings} search={globalSearch} status={filter.status} onOpenHostDetails={(id, tab = 'overview') => { setSelectedHostId(id); setHostInitialTab(tab); setMode('host-details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }} />}
+                {mode === 'inventory' && <InfrastructureHosts refreshRef={hostsRefreshRef} gatewayReported={w.snapshot.errors.includes(gatewayNotice)} settings={settings} search={globalSearch} status={filter.status} onOpenHostDetails={(id, tab = 'overview') => { setSelectedHostId(id); setHostInitialTab(tab); setMode('host-details'); scrollViewRef.current?.scrollTo({ y: 0, animated: true }) }} />}
                 {mode === 'host-details' && !!selectedHostId && <HostDetailsPanel key={`host:${selectedHostId}`} hostId={selectedHostId} settings={settings} initialTab={hostInitialTab} onBindRefresh={refresh => { hostDetailsRefreshRef.current = refresh }} />}
                 {mode === 'details' && !!w.selected && <DetailPanel key={w.selected} workspace={w} settings={settings} services={services} onOpenCheckout={onOpenCheckout} onMetricsActiveChange={setMetricsActive} onBindMetricsLoadMore={bindMetricsLoadMore} metricsShortcut={metricsShortcut} />}
                 {mode === 'inventory' && <>

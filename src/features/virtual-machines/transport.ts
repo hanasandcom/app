@@ -1,3 +1,4 @@
+import { infrastructureRead, isGatewayFailure } from '../../lib/infrastructure-read'
 import type { AppSettings } from '../../types'
 import { getHeader } from '../../lib/headers'
 import { apiFetch } from '../../lib/api'
@@ -57,14 +58,14 @@ export async function vmRequest(s: AppSettings, path: string, method: string, si
         for (let attempt = 0; ; attempt++) {
             try { return await runOnce() }
             catch (error) {
-                const retryable = retryRead && attempt < 2 && !controller.signal.aborted && !signal.aborted
+                const retryable = retryRead && attempt < 2 && !isGatewayFailure(error) && !controller.signal.aborted && !signal.aborted
                     && (!(error instanceof VmError) || error.status >= 500)
                 if (!retryable) throw error
                 await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)))
             }
         }
     }
-    try { return await Promise.race([run(), cancelled]) }
+    try { return await Promise.race([retryRead ? infrastructureRead(controller.signal, run) : run(), cancelled]) }
     catch (error) { if (error instanceof VmError) throw error; throw new VmError(effect && dispatched ? 'We could not confirm whether your request completed. Refresh this page before trying again.' : 'The VM service is unavailable. Refresh to try again.', 0, effect && dispatched) }
     finally { clearTimeout(timer); signal.removeEventListener('abort', abort); controller.signal.removeEventListener('abort', interrupted) }
 }
