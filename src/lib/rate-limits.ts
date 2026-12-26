@@ -240,3 +240,12 @@ export class RateOperations {
         return true
     }
 }
+
+export async function deleteRateKeys(settings: AppSettings, organizations: ToolOrganization[], ids: string[], signal: AbortSignal, removed: (id: string) => void) {
+    for (const id of new Set(ids)) {
+        if (signal.aborted) return
+        await deleteRateKey(settings, organizations, id, signal)
+        if (signal.aborted) return
+        removed(id)
+    }
+}

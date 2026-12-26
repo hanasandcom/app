@@ -251,3 +251,17 @@ describe('screen operation lifecycle', () => {
         expect(source).toContain('if (operations.current.finish(operation))')
     })
 })
+
+it('deletes each selected key once and stops on an uncertain receipt', async () => {
+    const removed: string[] = []
+    respond = () => Response.json({ ok: calls.length === 1 })
+    await expect(api.deleteRateKeys(settings, organizations, ['a', 'a', 'b', 'c'], signal(), id => removed.push(id))).rejects.toThrow()
+    expect(removed).toEqual(['a'])
+    expect(calls.map(call => call.url.split('/').pop())).toEqual(['a', 'b'])
+})
+it('cancels remaining deletes on loss of focus', async () => {
+    const controller = new AbortController()
+    respond = () => Response.json({ ok: true })
+    await api.deleteRateKeys(settings, organizations, ['a', 'b'], controller.signal, () => controller.abort())
+    expect(calls).toHaveLength(1)
+})

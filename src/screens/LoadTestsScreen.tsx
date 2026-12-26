@@ -116,9 +116,11 @@ function LoadTestsWorkspace({ settings, liveTransport }: { settings: AppSettings
         try { value = rerun ? draft : validateLoadDraft(latestDraft.current) } catch (cause) { setError(message(cause)); return }
         const id = selected.current, target = rerun ? report?.url : value.url, version = ++review.current, captured = generation.current
         if (rerun && (!report || ['queued', 'running'].includes(report.status))) return
-        Alert.alert(rerun ? 'Rerun this endpoint check?' : 'Start endpoint load test?',
-            `${target}\n${rerun ? 'Uses this saved test’s traffic configuration.' : `${value.stages.map(stage => `${stage.duration}: ${stage.target} users`).join('\n')}\nRequest timeout ${value.timeout} seconds.`}\n\nConfirm you own this service or have permission to generate this traffic. Closing the app does not stop server work.`, [
-                { text: 'Cancel', style: 'cancel' }, { text: 'I have permission · Start', onPress: () => {
+        const plan = rerun && report ? report : value
+        const stages = plan.stages.map(stage => `${stage.duration} · ${stage.target} ${stage.target === 1 ? 'user' : 'users'}`)
+        Alert.alert(rerun ? 'Run again?' : 'Start load test?',
+            [target, ...stages, plan.timeout != null && `Timeout · ${plan.timeout}s`].filter(Boolean).join('\n'), [
+                { text: 'Cancel', style: 'cancel' }, { text: 'Start', onPress: () => {
                     if (!alive.current || !active.current || pending.current || reading.current || lock.current || review.current !== version || generation.current !== captured || selected.current !== id || !loadOwnAccount(settings)) return
                     void write(rerun, value, id)
                 } },

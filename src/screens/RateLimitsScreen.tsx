@@ -1,5 +1,7 @@
+import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable'
+import { Circle, CircleCheck, ListChecks, Trash2, X } from 'lucide-react-native'
 import { useScreenRefresh } from '../components/useScreenRefresh'
-import { ListActions, CompactTabs } from '../components/CompactControls'
+import { IconAction, ListActions, CompactTabs } from '../components/CompactControls'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, AppState, Pressable, View } from 'react-native'
@@ -10,7 +12,7 @@ import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import { loadToolOrganizations, type ToolOrganization } from '../lib/organization-tools'
 import {
-    canWriteRates, deleteRateKey, loadRateConfiguration, loadRateKeys, loadRateOwners, rateAccountScope,
+    canWriteRates, deleteRateKeys, loadRateConfiguration, loadRateKeys, loadRateOwners, rateAccountScope,
     saveRateKey, saveRatePolicy, validRateConfirmation, mayRevealRateSecret, RateOperations, type RateOperation, type RateConfiguration, type RateKey,
     type RateKeyDraft, type RateOwner, type RatePolicy
 } from '../lib/rate-limits'
@@ -28,6 +30,7 @@ function AccountRates({ settings }: { settings: AppSettings }) {
     const [owners, setOwners] = useState<RateOwner[]>([])
     const [organizations, setOrganizations] = useState<ToolOrganization[]>([])
     const [tab, setTab] = useState<'keys' | 'policy'>('keys')
+    const [selection, setSelection] = useState<string[] | null>(null)
     const [selected, setSelected] = useState<string | null>(null)
     const [search, setSearch] = useState('')
     const [secret, setSecret] = useState<string | null>(null)
@@ -47,6 +50,7 @@ function AccountRates({ settings }: { settings: AppSettings }) {
     const visible = () => active.current && focused.current && foreground.current
     const message = (cause: unknown) => cause instanceof Error ? cause.message : 'The operation failed. Refresh before trying again.'
     function hide() {
+        setSelection(null)
         epoch.current++
         operations.current.invalidate()
         running.current = false
@@ -79,6 +83,7 @@ function AccountRates({ settings }: { settings: AppSettings }) {
     }, [])
     async function load(explicit: boolean) {
         if (running.current || !visible()) return
+        setSelection(null)
         running.current = true; allowed.current = false
         setBusy(true); setSecret(null); setOwners([]); setNotice(''); setLocked(true); epoch.current++
         if (!operations.current.requiresRefresh) setError('')
@@ -150,22 +155,42 @@ function AccountRates({ settings }: { settings: AppSettings }) {
             setNotice(result.secret && !reveal ? 'Key created while hidden. Delete it and create a replacement if you could not save its secret.' : id ? 'Key saved.' : 'Key created. Save its one-time secret now.')
         })
     }
-    function removeKey(key: RateKey) {
-        confirm('Delete API key permanently?', `Delete “${key.name}” (${key.keyPrefix})? Access using this key will stop. This cannot be undone.`, async (operation) => {
-            await deleteRateKey(settings, organizations, key.id, operation.controller.signal)
-            if (!operations.current.canApply(operation, visible())) return
-            setKeys((items) => items.filter((item) => item.id !== key.id)); setSelected(null); setNotice('API key deleted.')
-        })
+    function removeKeys(targets: RateKey[]) {
+        if (!targets.length) return
+        const count = targets.length
+        const enabled = targets.filter(key => key.enabled).length
+        const names = targets.slice(0, 5).map(key => key.name + ' · ' + key.keyPrefix)
+        if (count > 5) names.push('+' + (count - 5) + ' more')
+        const warning = enabled ? 'Access will stop for ' + enabled + ' enabled ' + (enabled === 1 ? 'key.' : 'keys.') : ''
+        confirm(count === 1 ? 'Delete API key permanently?' : 'Delete ' + count + ' API keys?',
+            [...names, warning, 'This cannot be undone.'].filter(Boolean).join('\n'), async operation => {
+                setSelection(null)
+                await deleteRateKeys(settings, organizations, targets.map(item => item.id), operation.controller.signal, id => {
+                    if (!operations.current.canApply(operation, visible())) return
+                    setKeys(items => items.filter(item => item.id !== id))
+                    setSelected(null)
+                })
+                if (operations.current.canApply(operation, visible())) setNotice(count === 1 ? 'API key deleted.' : count + ' keys deleted.')
+            })
     }
-    function changeTab(value: 'keys' | 'policy') { epoch.current++; setSecret(null); setTab(value) }
+    function changeTab(value: 'keys' | 'policy') { epoch.current++; setSelection(null); setSecret(null); setTab(value) }
     const matching = keys.filter((item) => `${item.name} ${item.ownerId} ${item.keyPrefix} ${item.tier} ${item.description}`.toLowerCase().includes(search.toLowerCase()))
     const [searchOpen, setSearchOpen] = useState(false)
     const listing = tab === 'keys' && selected === null
-    const pull = useScreenRefresh(busy, false, () => void load(true), listing && !locked && !secret ? () => void load(false) : undefined)
+    const pull = useScreenRefresh(busy, false, () => void load(true), listing && !locked && !secret && !selection ? () => void load(false) : undefined)
     return <Screen title='Rate Limits' {...pull}
-        right={listing && <ListActions search='Search client keys' open={searchOpen} toggle={() => { setSearch(''); setSearchOpen(!searchOpen) }}
-            create='Create client key' add={!busy && writable ? () => { epoch.current++; setSelected(''); setSecret(null) } : undefined} />}
-        belowHeader={listing && searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12 }}>
+        right={listing && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {selection ? <>
+                <IconAction icon={X} label='Cancel selection' onPress={() => { epoch.current++; setSelection(null) }} />
+                <IconAction icon={Trash2} danger label={'Delete selected keys (' + selection.length + ')'} disabled={!selection.length || busy || !writable}
+                    onPress={() => removeKeys(matching.filter(item => selection.includes(item.id)))} />
+            </> : <>
+                {writable && !busy && !!matching.length && <IconAction icon={ListChecks} label='Select keys' onPress={() => setSelection([])} />}
+                <ListActions search='Search client keys' open={searchOpen} toggle={() => { setSearch(''); setSearchOpen(!searchOpen) }}
+                    create='Create client key' add={!busy && writable ? () => { epoch.current++; setSelected(''); setSecret(null) } : undefined} />
+            </>}
+        </View>}
+        belowHeader={listing && searchOpen && !selection && <View style={{ marginHorizontal: 20, marginBottom: 12 }}>
             <VoiceTextInput autoFocus accessibilityLabel='Search client keys' placeholder='Search keys…' placeholderTextColor={theme.textMuted}
                 value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize='none' style={{ color: theme.text, backgroundColor: theme.surfaceStrong, padding: 12, borderRadius: 15 }} />
         </View>}>
@@ -188,15 +213,32 @@ function AccountRates({ settings }: { settings: AppSettings }) {
             <PillButton label='Back to keys' onPress={() => { epoch.current++; setSelected(null) }} />
         </GlassCard> : selected !== null ? <ApiKeyEditor key={`${selected}:${keyVersion}`}
             apiKey={keys.find((item) => item.id === selected) || null} routes={configuration.routes} tiers={configuration.tierPresets}
-            owners={owners} disabled={busy || !writable} onDraftChange={() => { epoch.current++ }} onSave={saveKey} onDelete={removeKey} onClose={() => { epoch.current++; setSelected(null); setSecret(null) }} /> : <GlassCard style={{ gap: 12 }}>
-            {matching.map(item => <Pressable key={item.id} accessibilityRole='button' style={{ paddingVertical: 8, gap: 5 }}
-                onPress={() => { epoch.current++; setSelected(item.id); setSecret(null) }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <Text style={{ color: theme.text, fontWeight: '600', flex: 1, fontSize: 16 }}>{item.name}</Text>
+            owners={owners} disabled={busy || !writable} onDraftChange={() => { epoch.current++ }} onSave={saveKey} onDelete={key => removeKeys([key])} onClose={() => { epoch.current++; setSelected(null); setSecret(null) }} /> : <GlassCard style={{ gap: 12 }}>
+            {matching.map(item => {
+                const checked = selection?.includes(item.id) || false
+                const row = <Pressable accessibilityRole={selection ? 'checkbox' : 'button'} accessibilityState={selection ? { checked } : {}}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 }}
+                    onPress={() => {
+                        epoch.current++
+                        if (selection) setSelection(checked ? selection.filter(id => id !== item.id) : [...selection, item.id])
+                        else { setSelected(item.id); setSecret(null) }
+                    }}>
+                    {selection && (checked ? <CircleCheck size={21} color={theme.accent} /> : <Circle size={21} color={theme.textMuted} />)}
+                    <View style={{ flex: 1, gap: 5 }}>
+                        <Text style={{ color: theme.text, fontWeight: '600', fontSize: 16 }}>{item.name}</Text>
+                        <RateText>{item.keyPrefix} · {item.tier}</RateText>
+                    </View>
                     <Text style={{ color: item.enabled ? theme.success : theme.textMuted }}>{item.enabled ? 'Enabled' : 'Disabled'}</Text>
-                </View>
-                <RateText>{item.keyPrefix} · {item.tier}</RateText>
-            </Pressable>)}
+                </Pressable>
+                if (selection || busy || !writable) return <View key={item.id}>{row}</View>
+                return <Swipeable key={item.id} overshootRight={false} rightThreshold={24}
+                    renderRightActions={(_, __, swipe) => <View style={{ width: 60, alignItems: 'flex-end', justifyContent: 'center' }}>
+                        <IconAction danger icon={Trash2} label={'Delete ' + item.name + ' ' + item.keyPrefix}
+                            onPress={() => { swipe.close(); removeKeys([item]) }} />
+                    </View>}>
+                    {row}
+                </Swipeable>
+            })}
             {!matching.length && <RateText>No matching keys.</RateText>}
         </GlassCard>)}</View>}
     </Screen>
