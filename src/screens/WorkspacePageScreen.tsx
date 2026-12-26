@@ -1,7 +1,11 @@
+import { ReadRetry } from '../components/ReadRetry'
+import { ScrollMore } from '../components/ScrollMore'
+import { findingTime } from '../lib/findings'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Plus, ExternalLink, ChevronLeft, File, HardDrive, Search, User, X } from 'lucide-react-native'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useIsFocused } from '@react-navigation/native'
-import { Animated, AppState, BackHandler, Pressable, View } from 'react-native'
+import { ActivityIndicator, Animated, AppState, BackHandler, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { apiFetch } from '../lib/api'
@@ -14,7 +18,7 @@ import { PublicStatusScreen } from './PublicStatusScreen'
 
 type RecordValue = Record<string, unknown>
 type SectionState = { definition: WorkspaceSection; rows: RecordValue[]; error?: string; notice?: string; nextCursor?: string; pageError?: string }
-type SelectedItem = { section: WorkspaceSection; row: RecordValue; title: string }
+type SelectedItem = { parent?: SelectedItem; section: WorkspaceSection; row: RecordValue; title: string }
 const object = (value: unknown): RecordValue => value && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : {}
 
 /** Reads only explicitly described fields; response objects and secrets are never serialized into UI. */
@@ -69,7 +73,7 @@ function retryableWorkspaceReadFailure(error: unknown, definition: WorkspaceSect
     if (error instanceof TypeError) return true
     if (!(error instanceof WorkspaceResponseError)) return false
     if (error.status !== 429 && error.status < 500) return false
-    const logSearch = definition.endpoint.split('?')[0].replace(/^\//, '') === 'api/backend/logs/search'
+    const logSearch = definition.endpoint.split('?')[0].replace(/^\//, '') === 'logs/search'
     return !(logSearch && /database-query-timeout|search took too long|query timed? out/i.test(error.message))
 }
 
@@ -188,7 +192,7 @@ function itemTitle(row: RecordValue, definition: WorkspaceSection, fallback: str
     return typeof title === 'string' || typeof title === 'number' ? String(title) : fallback
 }
 
-export function WorkspacePageScreen(props: { settings: AppSettings; path: string; title: string }) {
+export function WorkspacePageScreen(props: { settings: AppSettings; path: string; title: string; service?: string; openWebsite?: (path: string) => void }) {
     if (props.path === '/status') return <PublicStatusScreen />
     return <WorkspaceDataPage {...props} />
 }
@@ -197,7 +201,7 @@ export function repositoryResultCount(count: number) {
     return `${count} ${count === 1 ? 'result' : 'results'}`
 }
 
-function RepositoryTabs({ sections, index, onSelect }: { sections: SectionState[]; index: number; onSelect: (index: number) => void }) {
+function WorkspaceTabs({ sections, index, onSelect }: { sections: SectionState[]; index: number; onSelect: (index: number) => void }) {
     const theme = useAppTheme()
     const [width, setWidth] = useState(0)
     const position = useRef(new Animated.Value(index)).current
@@ -212,16 +216,24 @@ function RepositoryTabs({ sections, index, onSelect }: { sections: SectionState[
                 backgroundColor: theme.surfaceStrong, borderColor: theme.surfaceBorder, borderWidth: 1, transform: [{ translateX: Animated.multiply(position, width) }] }} />
             {sections.map(({ definition }, i) => <Pressable key={definition.label} accessibilityRole='tab' accessibilityState={{ selected: index === i }}
                 onPress={() => onSelect(i)} style={{ flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center' }}>
-                <Text style={{ fontWeight: '600', fontSize: 15, color: index === i ? theme.text : theme.textMuted }}>{definition.label}</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit style={{ fontWeight: '600', fontSize: sections.length > 2 ? 13 : 15, color: index === i ? theme.text : theme.textMuted }}>{sections.length === 4 ? ['Overview', 'Severity', 'Services', 'Events'][i] : definition.label === 'Repositories' ? 'Projects' : definition.label.replace(/ cases$/, '')}</Text>
             </Pressable>)}
         </View>
     </View>
 }
 
-function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; path: string; title: string }) {
+function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { settings: AppSettings; path: string; title: string; service?: string; openWebsite?: (path: string) => void }) {
     const theme = useAppTheme()
-    const definition = workspacePageDefinition(path)
+    const [searchOpen, setSearchOpen] = useState(false)
+    const [serverSearch, setServerSearch] = useState('')
+    const logSearch = path === '/logs' || path === '/logs/realtime'
+    const logs = logSearch || path === '/logs/errors'
+    const [serviceFilter, setServiceFilter] = useState(path === '/logs' ? service : undefined)
+    const definition = workspacePageDefinition(logSearch && (serverSearch || serviceFilter) ? '/logs/search' : path, serviceFilter)
     const repositories = definition?.path === '/repositories'
+    const events = path === '/organizations/events'
+    const headerSearch = logs || events || repositories
+    const autoRefresh = headerSearch
     const focused = useIsFocused()
     const [pulling, setPulling] = useState(false)
     const [sections, setSections] = useState<SectionState[]>([])
@@ -231,7 +243,6 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
     const [detailFiles, setDetailFiles] = useState<RecordValue[]>([])
     const [error, setError] = useState('')
     const [query, setQuery] = useState('')
-    const [serverSearch, setServerSearch] = useState('')
     const [loading, setLoading] = useState(false)
     const [detailLoading, setDetailLoading] = useState(false)
     const [revision, setRevision] = useState(0)
@@ -241,6 +252,8 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
     const currentScope = useRef(accountScope)
     currentScope.current = accountScope
     const pagingRequest = useRef(0)
+    const pageController = useRef<AbortController | null>(null)
+    const readingHistory = useRef(false)
     const loadedScope = useRef('')
     const sequence = useRef(0)
     const selectedOrganization = settings.selectedOrganizationId && settings.selectedOrganizationId !== 'personal'
@@ -257,28 +270,42 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
     }), [theme])
 
     useEffect(() => {
-        setActiveSection(0); setSelected(null); setDetail(null); setQuery(''); setServerSearch(''); setVisibleLimit(100); setPaging(false); pagingRequest.current += 1
+        setSearchOpen(false); setActiveSection(0); setSelected(null); setDetail(null); setQuery(''); setServerSearch(''); setVisibleLimit(100); setPaging(false); pagingRequest.current += 1
     }, [path, settings.apiBaseUrl, settings.siteBaseUrl, settings.userId, settings.impersonationToken, settings.selectedOrganizationId])
 
-    const refreshList = repositories && focused && authenticated && !selected && !loading && !paging
+    useEffect(() => {
+        if (!logSearch || !searchOpen || query.trim() === serverSearch) return
+        const timer = setTimeout(() => {
+            setActiveSection(0)
+            setVisibleLimit(100)
+            setServerSearch(query.trim())
+        }, 400)
+        return () => clearTimeout(timer)
+    }, [query, serverSearch, logSearch, searchOpen])
+
+    const refreshList = autoRefresh && focused && authenticated && !selected && !loading && !paging
     useEffect(() => {
         if (!refreshList) return
         const refresh = () => {
-            if (AppState.currentState === 'active') setRevision(value => value + 1)
+            if (!readingHistory.current && !pageController.current && AppState.currentState === 'active') setRevision(value => value + 1)
         }
-        const timer = setInterval(refresh, 30_000)
+        const timer = setInterval(refresh, path === '/logs/realtime' && !serverSearch ? 10_000 : 30_000)
         const listener = AppState.addEventListener('change', refresh)
         return () => { clearInterval(timer); listener.remove() }
-    }, [refreshList])
+    }, [refreshList, path, serverSearch])
 
     useEffect(() => {
         const controller = new AbortController()
         const timeout = setTimeout(() => controller.abort(), Math.max(20_000, ...(definition?.sections.map(section => workspaceRequestTimeoutMs(section)) || [])))
         let active = true
-        const loadKey = JSON.stringify([accountScope, serverSearch])
-        const retainRows = (repositories || path === '/status') && loadedScope.current === loadKey
+        pageController.current?.abort()
+        pageController.current = null
+        pagingRequest.current += 1
+        setPaging(false)
+        const loadKey = JSON.stringify([accountScope, serverSearch, serviceFilter])
+        const retainRows = (autoRefresh || path === '/status') && loadedScope.current === loadKey
         loadedScope.current = loadKey
-        if (!retainRows) setSections([])
+        if (!retainRows) { readingHistory.current = false; setSections([]) }
         setError('')
         if (!definition || needsOrganization || !authenticated) { setLoading(false); setPulling(false); clearTimeout(timeout); return }
         setLoading(true)
@@ -307,7 +334,7 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
             clearTimeout(timeout)
         })
         return () => { active = false; controller.abort(); clearTimeout(timeout) }
-    }, [path, settings.apiBaseUrl, settings.siteBaseUrl, settings.authToken, settings.userId, settings.impersonationToken, settings.selectedOrganizationId, revision, serverSearch])
+    }, [path, settings.apiBaseUrl, settings.siteBaseUrl, settings.authToken, settings.userId, settings.impersonationToken, settings.selectedOrganizationId, revision, serverSearch, serviceFilter])
 
     useEffect(() => {
         const controller = new AbortController()
@@ -323,7 +350,7 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
             const row = workspaceDetailRow(payload, selected.section, String(key))
             if (!Object.keys(row).length) throw new Error('The service returned an invalid item.')
             setDetail(row)
-            if (selected.section.detailTreePath) setDetailFiles(workspaceFiles(workspaceValue(payload, selected.section.detailTreePath)))
+            if (selected.section.detailTreePath) setDetailFiles(workspaceFiles(workspaceValue(payload, selected.section.detailTreePath)).filter(file => file.id !== row.id))
         }).catch(cause => { if (requestId === sequence.current && !controller.signal.aborted) setError(message(cause)); else if (requestId === sequence.current) setError('The item took too long to load. Try again.') })
             .finally(() => { if (requestId === sequence.current) setDetailLoading(false); clearTimeout(timeout) })
         return () => { sequence.current += 1; controller.abort(); clearTimeout(timeout) }
@@ -332,7 +359,7 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
     useEffect(() => {
         const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
             if (!selected) return false
-            setSelected(null)
+            setSelected(selected.parent || null)
             return true
         })
         return () => subscription.remove()
@@ -340,11 +367,12 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
 
     async function loadMore() {
         const section = sections[activeSection]
-        if (paging || !section?.nextCursor) return
+        if (loading || paging || pageController.current || !section?.nextCursor || !focused || selected) return
         const requestScope = accountScope
         const requestId = ++pagingRequest.current
         const index = activeSection
         const controller = new AbortController()
+        pageController.current = controller
         const timeout = setTimeout(() => controller.abort(), workspaceRequestTimeoutMs(section.definition))
         setPaging(true)
         try {
@@ -357,12 +385,13 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
         } catch (cause) {
             if (currentScope.current === requestScope && pagingRequest.current === requestId) setSections(current => current.map((item, position) => position === index && item === section ? { ...item, pageError: message(cause) } : item))
         } finally {
+            if (pageController.current === controller) pageController.current = null
             if (currentScope.current === requestScope && pagingRequest.current === requestId) setPaging(false)
             clearTimeout(timeout)
         }
     }
 
-    useEffect(() => () => { pagingRequest.current += 1 }, [])
+    useEffect(() => () => { pagingRequest.current += 1; pageController.current?.abort() }, [])
 
     function fields(row: RecordValue, definitions: WorkspaceField[], limit?: number, compact = false) {
         return definitions.flatMap(field => {
@@ -371,7 +400,7 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
         }).slice(0, limit).map(field => <View key={field.label} style={[{ gap: 3 }, compact && { width: '47%' }]}><Text style={styles.label}>{field.label}</Text><Text selectable numberOfLines={limit ? 2 : undefined} style={styles.text}>{field.value}</Text></View>)
     }
     const section = sections[activeSection]
-    const filteredRows = section?.rows.filter(row => !query.trim() || [itemTitle(row, section.definition, ''), ...section.definition.fields.map(field => workspaceFieldValue(row, field) || '')].join(' ').toLowerCase().includes(query.trim().toLowerCase())) || []
+    const filteredRows = section?.rows.filter(row => logSearch || !query.trim() || [itemTitle(row, section.definition, ''), ...section.definition.fields.map(field => workspaceFieldValue(row, field) || '')].join(' ').toLowerCase().includes(query.trim().toLowerCase())) || []
     const selectedFields = selected?.section.detailFields || selected?.section.fields || []
     const compactStatusSummary = path === '/status' && section?.definition.label === 'Overview'
     const statusChecks = path === '/status' ? sections.find(item => item.definition.listPath === 'checks') : undefined
@@ -387,35 +416,80 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
                     ? 'All monitored services are healthy.'
                     : 'Loading service checks…'
     const unsupported = !definition
-    return <Screen key={`${path}:${selected ? 'detail' : 'list'}`} title={path === '/status' ? 'Status' : title} subtitle={repositories || path === '/status' ? undefined : selectedOrganization ? 'Organization workspace' : 'Personal workspace'}
-        refreshing={pulling} onRefresh={repositories && !selected && authenticated ? () => {
-            if (refreshList) { setPulling(true); setRevision(value => value + 1) }
+    return <Screen key={`${path}:${selected?.title || 'list'}`} title={path === '/status' ? 'Status' : title} subtitle={autoRefresh || path === '/status' ? undefined : selectedOrganization ? 'Organization workspace' : 'Personal workspace'}
+        onScroll={event => {
+            if (selected || !autoRefresh) return
+            // Keep the current cursor chain intact while reading older records.
+            readingHistory.current = event.nativeEvent.contentOffset.y > 0
+        }}
+        refreshing={pulling || detailLoading} onRefresh={authenticated && definition && !needsOrganization ? () => {
+            if (selected && !detailLoading) setSelected({ ...selected })
+            else if (!selected && !loading && !paging) { readingHistory.current = false; setPulling(true); setRevision(value => value + 1) }
         } : undefined}
-        left={selected ? <PillButton label='Back' small onPress={() => setSelected(null)} /> : undefined}
+        right={<View style={styles.row}>
+            {headerSearch && !selected && <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search ' + title}
+                style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' }}
+                onPress={() => {
+                    if (searchOpen) { setServerSearch(''); setQuery(''); setVisibleLimit(100) }
+                    setSearchOpen(!searchOpen)
+                }}>{searchOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={theme.text} />}</Pressable>}
+            {repositories && openWebsite && !settings.impersonationToken && !settings.impersonatingUserId && <Pressable
+                accessibilityRole='link' accessibilityLabel={selected ? 'Open web editor' : 'Create project on website'}
+                style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: theme.surfaceBorder }}
+                onPress={() => {
+                    if (!selected) return openWebsite('/s')
+                    const project = selected.parent || selected
+                    const alias = project.row.alias || project.row.id
+                    if (typeof alias !== 'string' || !alias || alias === '.' || alias === '..') return
+                    openWebsite('/p/' + encodeURIComponent(alias) + (selected.parent ? '?file=' + encodeURIComponent(String(selected.row.id)) : ''))
+                }}>
+                {selected ? <ExternalLink size={18} color={theme.text} /> : <Plus size={20} color={theme.text} />}
+            </Pressable>}
+        </View>}
+        belowHeader={headerSearch && searchOpen && !selected && <View style={{ marginHorizontal: 20, marginBottom: 12 }}>
+            <VoiceTextInput accessibilityLabel={'Search ' + title} autoFocus value={query} onChangeText={setQuery} placeholder={repositories ? `Search ${activeSection ? 'files' : 'projects'}` : events ? 'Search…' : logSearch ? 'Search all logs…' : 'Search errors…'}
+                autoCapitalize='none' autoCorrect={false} placeholderTextColor={theme.textSoft} returnKeyType='search' style={styles.input} />
+        </View>}
+        left={selected && headerSearch ? <Pressable accessibilityRole='button' accessibilityLabel='Back' hitSlop={10} onPress={() => setSelected(selected.parent || null)}><ChevronLeft color={theme.text} size={24} /></Pressable> : selected ? <PillButton label='Back' small onPress={() => setSelected(null)} /> : undefined}
     >
-        {!repositories && !selected && definition && <View style={styles.row}><PillButton label={loading ? 'Loading…' : 'Refresh'} small disabled={loading || paging || needsOrganization || !authenticated} onPress={() => { pagingRequest.current += 1; setVisibleLimit(100); setRevision(value => value + 1) }} /></View>}
+        {!!serviceFilter && !selected && <Pressable accessibilityRole='button' accessibilityLabel={'Clear service filter ' + serviceFilter}
+            style={[styles.row, { alignItems: 'center', minHeight: 44 }]} onPress={() => {
+                pagingRequest.current += 1
+                setPaging(false); setVisibleLimit(100); setServiceFilter(undefined)
+            }}>
+            <Text style={styles.text}>{serviceFilter}</Text><X size={16} color={theme.text} />
+        </Pressable>}
+        {!autoRefresh && !selected && !!section?.error && <ReadRetry disabled={loading || paging} read={() => setRevision(value => value + 1)} />}
         {!authenticated && <InlineNotice message='Sign in to view your workspace.' />}
         {needsOrganization && <InlineNotice message='Select an organization from Organizations to view this page.' />}
         {unsupported && <InlineNotice message='This service does not have a native workflow yet.' />}
         {!!error && <InlineNotice message={error} />}
-        {loading && (!repositories || !sections.length && !pulling) && <GlassCard><Text style={styles.text}>Loading {title.toLowerCase()}…</Text></GlassCard>}
+        {loading && (!autoRefresh || !sections.length && !pulling) && <GlassCard><Text style={styles.text}>Loading {title.toLowerCase()}…</Text></GlassCard>}
         {selected ? <GlassCard style={styles.card}>
-            <Text style={styles.heading} accessibilityRole='header'>{selected.title}</Text>
+            {!(repositories && selected.section.detailTreePath) && <Text style={styles.heading} accessibilityRole='header'>{selected.title}</Text>}
             {detailLoading && <Text style={styles.text}>Loading details…</Text>}
-            {fields(detail || selected.row, detail ? selectedFields : selected.section.fields)}
-            {detailFiles.length > 0 && <Text style={styles.heading}>Files</Text>}
-            {detailFiles.map(file => <PillButton key={String(file.id)} label={String(file.name || file.alias || file.id)} small onPress={() => setSelected({ row: file, title: String(file.name || file.id), section: { ...selected.section, detailEndpoint: 'share/:id', detailKey: 'id', detailObjectPath: undefined, detailTreePath: undefined } })} />)}
-            {!!error && <PillButton label='Retry details' small onPress={() => setSelected({ ...selected })} />}
+            {repositories ? <>
+                {selected.section.detailTreePath && <RepositorySummary row={selected.row} title={selected.title} />}
+                {!!detail && typeof detail.content === 'string' && !!detail.content && <Text selectable style={{ color: theme.text, fontFamily: 'Courier', fontSize: 14 }}>{detail.content}</Text>}
+                {detail && !detail.content && !detailFiles.length && <Text style={styles.text}>{detail.type === 'folder' ? 'Empty project' : 'Empty file'}</Text>}
+                {detailFiles.map(file =>
+                    <Pressable key={String(file.id)} accessibilityRole='button' style={[styles.item, styles.row, { alignItems: 'center' }]}
+                        onPress={() => setSelected({ parent: selected, row: file, title: String(file.name || file.id), section: definition!.sections[1] })}>
+                        <File color={theme.textMuted} size={18} />
+                        <Text style={[styles.text, { flex: 1 }]}>{String(file.name || file.alias || file.id)}</Text>
+                    </Pressable>)}
+            </> : fields(detail || selected.row, detail ? selectedFields : selected.section.fields)}
+            {!!error && <ReadRetry disabled={detailLoading} read={() => setSelected({ ...selected })} />}
         </GlassCard> : <>
-            {repositories && sections.length > 1 && <RepositoryTabs sections={sections} index={activeSection} onSelect={index => {
-                if (index !== activeSection) { setActiveSection(index); setQuery(''); setVisibleLimit(100) }
+            {autoRefresh && sections.length > 1 && <WorkspaceTabs sections={sections} index={activeSection} onSelect={index => {
+                if (index !== activeSection) { readingHistory.current = false; setActiveSection(index); setQuery(''); setVisibleLimit(100) }
             }} />}
-            {!repositories && sections.length > 1 && <View style={styles.row}>{sections.map((item, index) => <PillButton key={`${item.definition.label}:${index}`} label={`${item.definition.label}${item.definition.listPath === undefined ? '' : ` · ${item.rows.length}`}`} small tone={index === activeSection ? 'accent' : 'default'} onPress={() => { setActiveSection(index); setQuery(''); setVisibleLimit(100) }} />)}</View>}
+            {!autoRefresh && sections.length > 1 && <View style={styles.row}>{sections.map((item, index) => <PillButton key={`${item.definition.label}:${index}`} label={`${item.definition.label}${item.definition.listPath === undefined ? '' : ` · ${item.rows.length}`}`} small tone={index === activeSection ? 'accent' : 'default'} onPress={() => { setActiveSection(index); setQuery(''); setVisibleLimit(100) }} />)}</View>}
             {section && <GlassCard style={styles.card}>
-                <SectionTitle eyebrow={repositories ? undefined : section.definition.statusFeed ? 'Monitoring' : section.definition.listPath === undefined ? 'Overview' : 'Records'} title={section.definition.label} />
+                {!headerSearch && !repositories && <SectionTitle eyebrow={section.definition.statusFeed ? 'Monitoring' : section.definition.listPath === undefined ? 'Overview' : 'Records'} title={section.definition.label} />}
                 {!!section.error && <InlineNotice message={section.error} />}
                 {!!section.notice && <InlineNotice message={section.notice} />}
-                {section.definition.listPath !== undefined && <>
+                {!headerSearch && section.definition.listPath !== undefined && <>
                     <VoiceTextInput accessibilityLabel='Search records' value={query} onChangeText={setQuery} onSubmitEditing={() => { if (section.definition.searchParam) setServerSearch(query.trim()) }} placeholder={repositories ? 'Search…' : section.definition.searchParam ? 'Search records' : 'Filter loaded records'} placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} returnKeyType='search' style={styles.input} />
                     {section.definition.searchParam && <View style={styles.row}><PillButton label='Search service' small disabled={loading} onPress={() => setServerSearch(query.trim())} />{!!serverSearch && <PillButton label='Clear' small onPress={() => { setQuery(''); setServerSearch('') }} />}</View>}
                     {!section.error && <Text style={styles.label}>{repositories ? repositoryResultCount(filteredRows.length) : `${Math.min(visibleLimit, filteredRows.length)} shown · ${filteredRows.length} matching · ${section.rows.length} loaded`}</Text>}
@@ -434,17 +508,70 @@ function WorkspaceDataPage({ settings, path, title }: { settings: AppSettings; p
                     </View>}
                 </> : filteredRows.slice(0, visibleLimit).map((row, index) => {
                     const rowTitle = itemTitle(row, section.definition, `${section.definition.label} ${index + 1}`)
+                    if (repositories && section.definition.label === 'Repositories') {
+                        return <Pressable key={rowTitle} accessibilityRole='button' accessibilityLabel={`Open project ${rowTitle}`} style={styles.item}
+                            onPress={() => setSelected({ section: section.definition, row, title: rowTitle })}>
+                            <RepositorySummary row={row} title={rowTitle} />
+                        </Pressable>
+                    }
+                    if (repositories) return <Pressable key={String(row.id)} accessibilityRole='button' style={[styles.item, styles.row, { alignItems: 'center' }]}
+                        onPress={() => setSelected({ section: row.type === 'folder' ? definition!.sections[0] : section.definition, row: row.type === 'folder' ? { ...row, alias: row.alias || row.id } : row, title: rowTitle })}>
+                        <File size={18} color={theme.textMuted} />
+                        <Text style={[styles.text, { flex: 1 }]}>{rowTitle}</Text>
+                    </Pressable>
                     return <Pressable key={`${String(row.id || row.name || row.alias || index)}`} accessibilityRole='button' accessibilityLabel={`View ${rowTitle}`} style={styles.item} onPress={() => setSelected({ section: section.definition, row, title: rowTitle })}>
                         <Text numberOfLines={2} style={styles.heading}>{rowTitle}</Text>
-                        {fields(row, section.definition.fields, 3)}
-                        <Text style={styles.label}>View details</Text>
+                        {events || path === '/logs/errors' ? <RecordSummary row={row} title={rowTitle} /> : fields(row, section.definition.fields, 3)}
+                        {!headerSearch && <Text style={styles.label}>View details</Text>}
                     </Pressable>
                 })}
+                {autoRefresh && (filteredRows.length > visibleLimit
+                    ? <ScrollMore load={() => setVisibleLimit(visibleLimit + 100)} />
+                    : !!section.nextCursor && !section.pageError && <ScrollMore remote disabled={loading || paging || !focused} load={() => void loadMore()} />)}
                 {!!section.pageError && <InlineNotice message={section.pageError} />}
-                {filteredRows.length > visibleLimit && <PillButton label='Show 100 more' small onPress={() => setVisibleLimit(value => value + 100)} />}
-                {!!section.nextCursor && <PillButton label={paging ? 'Loading more…' : section.pageError ? 'Retry loading more' : 'Load more from service'} small disabled={paging || loading} onPress={() => void loadMore()} />}
+                {paging && <ActivityIndicator accessibilityLabel='Loading more records' />}
+                {!!section.pageError && !!section.nextCursor && <ReadRetry disabled={paging || loading} read={() => void loadMore()} />}
             </GlassCard>}
         </>}
     </Screen>
 }
 function message(cause: unknown) { return cause instanceof Error ? cause.message : 'Unable to load this service.' }
+
+function RepositorySummary({ row, title }: { row: RecordValue, title: string }) {
+    const theme = useAppTheme()
+    const updated = row.last_updated
+    const metrics = [
+        { icon: User, label: 'Owner', value: workspaceFieldValue(row, ['Owner', 'owner']) },
+        { icon: File, label: 'Files', value: workspaceFieldValue(row, ['Files', 'file_count']) },
+        { icon: HardDrive, label: 'Size', value: workspaceFieldValue(row, ['Size', 'total_size', 'bytes'])?.replace(' ', '') },
+    ]
+    return <>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text numberOfLines={1} style={{ flex: 1, color: theme.text, fontSize: 16, fontWeight: '600' }}>{title}</Text>
+            {typeof updated === 'string' && Number.isFinite(Date.parse(updated)) &&
+                <Text style={{ color: theme.textMuted, fontSize: 12 }}>{findingTime(updated).slice(0, -3)}</Text>}
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+            {metrics.map(({ icon: Icon, label, value }) => value && <View key={label} accessible accessibilityLabel={label + ', ' + value}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: label === 'Owner' ? 1 : 0 }}>
+                <Icon size={15} color={theme.textMuted} />
+                <Text numberOfLines={1} style={{ color: theme.textMuted, flexShrink: 1 }}>{value}</Text>
+            </View>)}
+        </View>
+    </>
+}
+
+function RecordSummary({ row, title }: { row: RecordValue, title: string }) {
+    const theme = useAppTheme()
+    const time = workspaceValue(row, 'updatedAt|created_at|createdAt|alertedAt|firstSeenAt')
+    const info = [row.status_code, row.service, row.status, row.severity || row.priority, row.path]
+        .filter(value => typeof value === 'number' || typeof value === 'string' && value && value !== title)
+    const description = workspaceValue(row, 'summary|description')
+    return <>
+        {typeof description === 'string' && description !== title && <Text numberOfLines={2} style={{ color: theme.textMuted }}>{description}</Text>}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {!!info.length && <Text numberOfLines={2} style={{ color: theme.textMuted, flexShrink: 1 }}>{info.join(' · ')}</Text>}
+            {typeof time === 'string' && Number.isFinite(Date.parse(time)) && <Text style={{ fontSize: 12, color: theme.textMuted }}>{findingTime(time)}</Text>}
+        </View>
+    </>
+}

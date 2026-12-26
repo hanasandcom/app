@@ -250,13 +250,8 @@ test('all retained history is the initial view and exposes orphan receipt B besi
     expect(JSON.parse(String(calls[0].init.body)).deliveryId).toBe('orphan-attempt')
     const source = await Bun.file(new URL('../screens/DeliveryHistoryScreen.tsx', import.meta.url)).text()
     expect(source).toContain('setSelectedId(id => deliveryHistorySelection(value, id))')
-    expect(source).toContain('label=\'All retained attempts\'')
+    expect(source).toContain('label=\'All attempts\'')
     expect(source).toContain('onPress={() => choose(\'\')}')
     expect(source).toContain('{pickerOpen && <>')
     expect(source).not.toContain('value.alerts[0]')
-})
-
-test('delivery history counts the visible attempts with singular and plural labels', async () => {
-    const { attemptCountLabel } = await import('./delivery-history')
-    expect([0, 1, 2, 100].map(attemptCountLabel)).toEqual(['0 attempts', '1 attempt', '2 attempts', '100 attempts'])
 })

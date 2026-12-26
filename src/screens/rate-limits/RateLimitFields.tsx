@@ -1,8 +1,8 @@
+import { IncrementalRows } from '../../components/IncrementalRows'
 import { useState } from 'react'
 import { VoiceTextInput } from '../../components/VoiceTextInput'
-import { Switch, View } from 'react-native'
+import { Pressable, Switch, View } from 'react-native'
 import { Text } from '../../components/LocalizedText'
-import { PillButton } from '../../components/ui'
 import { useAppTheme } from '../../theme/context'
 import type { RateRoute } from '../../lib/rate-limits'
 
@@ -36,6 +36,7 @@ export function RateRouteFields({ method, route, routes, disabled, onChange }: {
     onChange: (value: RateRoute) => void
 }) {
     const [query, setQuery] = useState('')
+    const theme = useAppTheme()
     const matches = routes.filter((item) => `${item.method} ${item.route}`.toLowerCase().includes(query.toLowerCase()))
     return <View style={{ gap: 8 }}>
         <RateField label='HTTP method' value={method} disabled={disabled} onChange={(value) => onChange({ method: value.toUpperCase(), route })} />
@@ -43,9 +44,14 @@ export function RateRouteFields({ method, route, routes, disabled, onChange }: {
         {!disabled && <>
             <RateField label='Find a registered route' value={query} onChange={setQuery} placeholder='Method or path' />
             {!!query && <>
-                <RateText>{matches.length} matching routes. Showing up to 12.</RateText>
-                {matches.slice(0, 12).map((item) => <PillButton key={`${item.method}:${item.route}`} small
-                    label={`${item.method} ${item.route}`} onPress={() => { onChange(item); setQuery('') }} />)}
+                {!matches.length && <RateText>No matches</RateText>}
+                <IncrementalRows key={query} rows={matches} batch={12} render={item =>
+                    <Pressable key={`${item.method}:${item.route}`} accessibilityRole='button'
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 }}
+                        onPress={() => { onChange(item); setQuery('') }}>
+                        <Text style={{ color: theme.textMuted, fontWeight: '600' }}>{item.method}</Text>
+                        <Text style={{ flex: 1, color: theme.text }}>{item.route}</Text>
+                    </Pressable>} />
             </>}
         </>}
     </View>

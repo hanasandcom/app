@@ -246,7 +246,7 @@ describe('screen operation lifecycle', () => {
         expect(source).toContain('if (applies()) setOwners(value)')
         expect(source).toContain('if (foreground.current) void load(false)')
         expect(source).toContain('else if (returning && focused.current) void load(false)')
-        expect(source).toContain('onPress={() => void load(true)}')
+        expect(source).toContain('useScreenRefresh(busy, false, () => void load(true)')
         expect(source).not.toContain('if (!active.current) return')
         expect(source).toContain('if (operations.current.finish(operation))')
     })

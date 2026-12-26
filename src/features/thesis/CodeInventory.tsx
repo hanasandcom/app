@@ -1,8 +1,10 @@
+import { IconAction } from '../../components/CompactControls'
+import { ChevronLeft, Info, Network, ChevronRight, Search, X, ArrowDownAZ, ListOrdered } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import * as Crypto from 'expo-crypto'
-import { Alert, ScrollView, View } from 'react-native'
+import { Alert, Pressable, ScrollView, View } from 'react-native'
 import { Text } from '../../components/LocalizedText'
-import { GlassCard, InlineNotice, PillButton } from '../../components/ui'
+import { DropdownMenu, GlassCard, InlineNotice, PillButton } from '../../components/ui'
 import { ThesisError, type Inventory, type ReviewEvent, type SourceNode, type ThesisApi } from './api'
 import { Actions, ThesisField, ThesisText } from './ui'
 import { DependencyGraph } from './DependencyGraph'
@@ -15,7 +17,7 @@ export function reviewPriority(item: SourceNode, now = Date.now()) {
     return item.review?.approved && reviewStatus(item) === 'changed' && now - Date.parse(item.review.reviewed_at) < 14 * 86400000 ? 1 : 0
 }
 type PendingReview = { item: SourceNode; approved: boolean; eventId: string }
-export function CodeInventory({ api, canReview, guard, readGuard, host }: { api: ThesisApi; canReview: boolean; guard: () => boolean; readGuard: () => boolean; host: number }) {
+export function CodeInventory({ nextSource, refreshSource, api, canReview, guard, readGuard, host }: { nextSource: { current: null | (() => void) }; refreshSource: { current: null | (() => void) }; api: ThesisApi; canReview: boolean; guard: () => boolean; readGuard: () => boolean; host: number }) {
     const theme = useAppTheme()
     const [inventory, setInventory] = useState<Inventory | null>(null)
     const [detail, setDetail] = useState<{ item: SourceNode; history: ReviewEvent[] } | null>(null)
@@ -24,8 +26,10 @@ export function CodeInventory({ api, canReview, guard, readGuard, host }: { api:
     const [error, setError] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [denied, setDenied] = useState(false)
     const [pending, setPending] = useState<PendingReview | null>(null), [manualChecked, setManualChecked] = useState(false)
     const [moreHistory, setMoreHistory] = useState(false)
+    const [searching, setSearching] = useState(false)
     const [showList, setShowList] = useState(true)
-    const [sourceLines, setSourceLines] = useState(300)
+    const [graph, setGraph] = useState(false)
+    const [hashes, setHashes] = useState(false)
     const sourcePending = useRef(false), readBlocked = useRef(false)
     const reviewGeneration = useRef(0)
     const [reviewHost, setReviewHost] = useState(0)
@@ -61,12 +65,18 @@ export function CodeInventory({ api, canReview, guard, readGuard, host }: { api:
         if (writing.current || !mounted.current) return
         const captured = ++epoch.current, request = begin()
         sourcePending.current = true
-        if (!older) { select(id); setDetail(null); setShowList(false); setSourceLines(300) }
+        if (!older) { select(id); if (latest.current.detail?.item.id !== id) setDetail(null); setShowList(false); setHashes(false); setGraph(false) }
         setBusy(true)
         try {
             const result = await api.source(id, request.signal, older ? latest.current.detail?.history.at(-1)?.event_id : undefined)
             if (!mounted.current || request.signal.aborted || captured !== epoch.current) return
-            setDetail(older && latest.current.detail?.item.id === id ? { item: result.item, history: [...latest.current.detail.history, ...result.history] } : result)
+            const previous = latest.current.detail
+            if (older && previous && !sourceReviewMatches(previous.item, result.item, result.item)) {
+                setError('Source changed. Pull down to reload.')
+                setMoreHistory(false)
+                return
+            }
+            setDetail(older && previous ? { item: previous.item, history: [...previous.history, ...result.history] } : result)
             setMoreHistory(result.history.length === 50); setError('')
             if (manual) {
                 readBlocked.current = false
@@ -115,107 +125,92 @@ export function CodeInventory({ api, canReview, guard, readGuard, host }: { api:
             } },
         ])
     }
+    useEffect(() => {
+        refreshSource.current = () => {
+            if (!readGuard() || !canReadThesis({ alive: mounted.current, generation: capturedGeneration, currentGeneration: reviewGeneration.current, reading: reading.current || sourcePending.current, saving: writing.current })) return
+            void load(true).then(ok => { if (!ok) return; if (selected) return source(selected, false, true); readBlocked.current = false })
+        }
+        return () => { refreshSource.current = null }
+    })
     const nodes = (inventory?.nodes || []).filter(node => (kind === 'all' || node.kind === kind) && (filter === 'all' || reviewStatus(node) === filter) && `${node.title} ${node.file}`.toLowerCase().includes(query.toLowerCase())).sort((a, b) => (priority ? reviewPriority(a) - reviewPriority(b) : 0) || a.title.localeCompare(b.title))
     const node = detail?.item
+    useEffect(() => {
+        nextSource.current = () => {
+            if (graph || busy || !readGuard()) return
+            if (showList && nodes.length > limit) setLimit(limit + 100)
+            if (!showList && !error && node && moreHistory && !sourcePending.current && !writing.current) void source(node.id, true)
+        }
+        return () => { nextSource.current = null }
+    })
     const currentNode = inventory?.nodes.find(item => item.id === selected)
     const stale = node && (node.reviewHash !== currentNode?.reviewHash || node.sha256 !== currentNode?.sha256)
     return (
         <View style={{ gap: 14 }}>
 
-            <ThesisText heading>Source inventory and review</ThesisText>
-
-            <ThesisText muted>{inventory ? `Release ${inventory.release} · ${inventory.nodes.length} indexed items` : 'Loading source inventory…'}</ThesisText>
-
-            <InlineNotice message={error} />
-
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                {!showList && <IconAction icon={ChevronLeft} label='Source files' onPress={() => { setGraph(false); setShowList(true) }} />}
+                <View style={{ flex: 1 }}>
+                    <ThesisText muted>{inventory ? inventory.release : 'Loading…'}</ThesisText>
+                </View>
+                <IconAction icon={Network} label={graph ? 'Close dependency graph' : 'Dependency graph'} onPress={() => setGraph(!graph)} />
+                {!showList && !graph && <IconAction icon={Info} label='Source identifiers' onPress={() => setHashes(!hashes)} />}
+                {showList && !graph && <>
+                    <IconAction icon={priority ? ArrowDownAZ : ListOrdered} label={priority ? 'Sort alphabetically' : 'Review priority'} onPress={() => setPriority(!priority)} />
+                    <IconAction icon={searching ? X : Search} label={searching ? 'Clear search' : 'Search files'} onPress={() => { setSearching(!searching); setQuery(''); setLimit(100) }} />
+                </>}
+            </View>
+            <InlineNotice message={error || inventory?.sync?.error || inventory?.sync?.warning || ''} />
             <InlineNotice message={message} tone='info' />
-
-            {inventory?.sync && <ThesisText muted>{[inventory.sync.phase, inventory.sync.checkedAt, inventory.sync.warning, inventory.sync.error].filter(Boolean).join(' · ')}</ThesisText>}
-
-            <PillButton
-                key={`refresh:${host}:${reviewHost}`}
-                label='Refresh inventory and selected source'
-                disabled={busy}
-                onPress={() => {
-                    if (!readGuard() || !canReadThesis({ alive: mounted.current, generation: capturedGeneration, currentGeneration: reviewGeneration.current, reading: reading.current || sourcePending.current, saving: writing.current })) return
-                    void load(true).then(ok => { if (!ok) return; if (selected) return source(selected, false, true); readBlocked.current = false })
-                }}
-            />
-
-            <PillButton label={showList ? 'Hide source list' : 'Choose another source'} onPress={() => setShowList(!showList)} />
-            {showList && <View style={{ gap: 10 }}>
-                <ThesisField label='Find source files' value={query} onChange={setQuery} host={host} />
-
-                <Actions>{['all', 'frontend', 'api', 'database', 'source'].map(value => <PillButton
-                    key={value}
-                    label={`${kind === value ? '✓ ' : ''}${value}`}
-                    onPress={() => { setKind(value); setLimit(100) }}
-                />)}</Actions>
-
-                <Actions>
-                    {['all', 'unreviewed', 'changed', 'approved'].map(value => <PillButton
-                        key={value}
-                        label={`${filter === value ? '✓ ' : ''}${value}`}
-                        onPress={() => { setFilter(value); setLimit(100) }}
-                    />)}
-                    <PillButton
-                        label={priority ? 'Sort alphabetically' : 'Sort by review priority'}
-                        onPress={() => setPriority(!priority)}
-                    />
-                </Actions>
-
-                <ThesisText>{nodes.length} matching items</ThesisText>
-
-                {nodes.slice(0, limit).map(item => <PillButton
-                    key={item.id}
-                    label={`${reviewStatus(item)} · ${item.title} · ${item.file}`}
-                    onPress={() => void source(item.id)}
-                    disabled={busy}
-                />)}
-
-                {nodes.length > limit && <PillButton label='Load 100 more items' onPress={() => setLimit(v => v + 100)} />}
+            {!graph && showList && <View style={{ gap: 10 }}>
+                {searching && <ThesisField label='Find source files' value={query} onChange={text => { setQuery(text); setLimit(100) }} host={host} />}
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <View style={{ flex: 1 }}><DropdownMenu label={kind === 'all' ? 'All files' : kind} title='File type'
+                        items={['all', 'frontend', 'api', 'database', 'source'].map(value => ({ label: value, selected: kind === value,
+                            onPress: () => { setKind(value); setLimit(100) } }))} /></View>
+                    <View style={{ flex: 1 }}><DropdownMenu label={filter === 'all' ? 'All reviews' : filter} title='Review status'
+                        items={['all', 'unreviewed', 'changed', 'approved'].map(value => ({ label: value, selected: filter === value,
+                            onPress: () => { setFilter(value); setLimit(100) } }))} /></View>
+                </View>
+                {inventory && !nodes.length && <ThesisText muted>No matches</ThesisText>}
+                {nodes.slice(0, limit).map(item => <Pressable key={item.id} accessibilityRole='button' disabled={busy}
+                    onPress={() => void source(item.id)} style={{ paddingVertical: 8, borderBottomWidth: 1, borderColor: theme.surfaceBorderSoft }}>
+                    <Text numberOfLines={1} style={{ color: theme.text, fontWeight: '600' }}>{item.title}</Text>
+                    <Text numberOfLines={1} ellipsizeMode='middle' style={{ color: theme.textMuted }}>{reviewStatus(item)} · {item.file}</Text>
+                </Pressable>)}
 
             </View>}
-            {node && <GlassCard>
+            {!graph && !showList && node && <GlassCard>
                 <View style={{ gap: 10 }}>
 
                     <ThesisText heading>{node.title}</ThesisText>
 
                     <ThesisText>{node.file}{node.line ? `:${node.line}` : ''}</ThesisText>
 
-                    <ThesisText muted>Content SHA256 {node.sha256}{'\n'}Review hash {node.reviewHash}</ThesisText>
+                    {hashes && <ThesisText muted>Content SHA256 {node.sha256}{'\n'}Review hash {node.reviewHash}</ThesisText>}
 
-                    {stale && <InlineNotice message='This source changed. Reload it before reviewing.' tone='info' />}
+                    {stale && <InlineNotice message='This source changed. Pull down to review the latest version.' tone='info' />}
 
                     <ScrollView horizontal>
-                        <Text selectable style={{ color: theme.text, fontFamily: 'Courier', fontSize: 12 }}>{node.content?.split('\n').slice(0, sourceLines).join('\n')}</Text>
+                        <Text selectable style={{ color: theme.text, fontFamily: 'Courier', fontSize: 12 }}>{node.content}</Text>
                     </ScrollView>
 
-                    {(node.content?.split('\n').length || 0) > sourceLines && <PillButton label='Show 300 more source lines' onPress={() => setSourceLines(v => v + 300)} />}
-                    <ThesisText heading>Dependencies</ThesisText>
+                    {!!node.dependencies.length && <ThesisText heading>Dependencies</ThesisText>}
 
-                    <Actions>{node.dependencies.map(id => <PillButton
-                        key={id}
-                        label={inventory?.nodes.find(item => item.id === id)?.title || id}
-                        onPress={() => void source(id)}
-                        disabled={busy}
-                    />)}</Actions>
+                    {node.dependencies.map(id => <Pressable key={id} accessibilityRole='button' disabled={busy} onPress={() => void source(id)}
+                        style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: theme.surfaceBorderSoft, minHeight: 44 }}>
+                        <Text style={{ flex: 1, color: theme.text }}>{inventory?.nodes.find(item => item.id === id)?.title || id}</Text>
+                        <ChevronRight size={16} color={theme.textMuted} />
+                    </Pressable>)}
 
                     {node.unresolved.length > 0 && <ThesisText muted>Inspect manually: {node.unresolved.join(' · ')}</ThesisText>}
 
                     <Actions key={`${host}:${reviewHost}:${node.id}:${node.reviewHash}`}>
 
-                        <PillButton
-                            label='Approve source'
-                            disabled={busy || !canReview || !!pending || !!stale || denied}
-                            onPress={() => review(true)}
-                        />
-
-                        <PillButton
-                            label='Revoke approval'
-                            disabled={busy || !canReview || !!pending || !!stale || denied}
-                            onPress={() => review(false)}
-                        />
+                        {!pending && canReview && <PillButton
+                            label={reviewStatus(node) === 'approved' ? 'Revoke approval' : 'Approve source'}
+                            disabled={busy || !!stale || denied}
+                            onPress={() => review(reviewStatus(node) !== 'approved')}
+                        />}
 
                         {pending && <PillButton
                             label='Retry same review'
@@ -224,15 +219,14 @@ export function CodeInventory({ api, canReview, guard, readGuard, host }: { api:
                         />}
                     </Actions>
 
-                    <ThesisText heading>Review history</ThesisText>
+                    {!!detail.history.length && <ThesisText heading>Review history</ThesisText>}
 
-                    {detail.history.map(event => <ThesisText key={event.event_id}>{event.approved ? 'Approved' : 'Revoked'} · {event.reviewer} · {event.reviewed_at}{event.review_hash === node.reviewHash ? ' · current source' : ' · earlier source'}</ThesisText>)}
+                    {detail.history.map(event => <ThesisText key={event.event_id}>{event.approved ? 'Approved' : 'Revoked'} · {event.reviewer} · {new Date(event.reviewed_at).toLocaleString()}{event.review_hash === node.reviewHash ? ' · current source' : ' · earlier source'}</ThesisText>)}
 
-                    {moreHistory && <PillButton label='Older reviews' disabled={busy} onPress={() => void source(node.id, true)} />}
                 </View>
             </GlassCard>}
 
-            {inventory && <DependencyGraph nodes={inventory.nodes} selected={selected} onSelect={id => void source(id)} />}
+            {graph && inventory && <DependencyGraph nodes={inventory.nodes} selected={selected} onSelect={id => void source(id)} />}
         </View>
     )
 }

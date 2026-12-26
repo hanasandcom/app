@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
-import { Search } from 'lucide-react-native'
+import { Search, X, Check, ChevronRight, Users, ArrowUpDown } from 'lucide-react-native'
 import type { AppSettings } from '../types'
-import { GlassCard, InlineNotice, LabeledInput, PillButton, Screen } from '../components/ui'
+import { GlassCard, InlineNotice, LabeledInput, DropdownMenu, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import {
     canSwitchDirectoryOrganization, directoryRows, directoryScope, directorySorts, DirectoryRequests,
@@ -108,51 +108,46 @@ function Directory({ settings, onSelectOrganization }: {
             accessibilityLabel={searchOpen ? 'Close organization search' : 'Search organizations'}
             accessibilityState={{ expanded: searchOpen }}
             onPress={() => { setSearchOpen(value => !value); if (searchOpen) { setQuery(''); setShown(50) } }}
-            style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}>
-            <Search color={theme.text} size={18} />
-        </Pressable>} refreshing={refreshing} onRefresh={() => void refresh(true)}>
+            style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder }}>
+            {searchOpen ? <X color={theme.text} size={18} /> : <Search color={theme.text} size={18} />}
+        </Pressable>} onScroll={({ nativeEvent: e }) => {
+            if (shown < rows.length && e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 300) setShown(shown + 50)
+        }} refreshing={refreshing} onRefresh={() => void refresh(true)}>
             <InlineNotice message={error} />
             <InlineNotice message={notice} tone='info' />
             {searchOpen && <GlassCard style={{ gap: 12 }}>
                 {impersonating && <InlineNotice tone='info' message='Workspace switching is disabled while impersonating. Return to your own account first.' />}
                 <LabeledInput label='Search organizations' value={query} onChangeText={(value) => { setQuery(value); setShown(50) }} />
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                    {directorySorts.map((item) => (
-                        <PillButton key={item.key} small label={item.label} tone={sort === item.key ? 'accent' : 'default'}
-                            onPress={() => { setSort(item.key); setShown(50) }} />
-                    ))}
-                    <PillButton small label={direction === 'asc' ? '↑ Asc' : '↓ Desc'}
-                        onPress={() => { setDirection(direction === 'asc' ? 'desc' : 'asc'); setShown(50) }} />
+                    <View style={{ flex: 1 }}>
+                        <DropdownMenu label={directorySorts.find(item => item.key === sort)?.label || 'Sort'} title='Sort by'
+                            items={directorySorts.map(item => ({ label: item.label, selected: sort === item.key, onPress: () => { setSort(item.key); setShown(50) } }))} />
+                    </View>
+                    <Pressable accessibilityRole='button' accessibilityLabel={direction === 'asc' ? 'Sort descending' : 'Sort ascending'}
+                        onPress={() => { setDirection(direction === 'asc' ? 'desc' : 'asc'); setShown(50) }} style={{ padding: 10 }}>
+                        <ArrowUpDown size={18} color={theme.text} />
+                    </Pressable>
                 </View>
-                {!snapshot && busy && <Text style={{ color: theme.textMuted }}>Loading organization directory…</Text>}
-                {snapshot && !rows.length && <Text style={{ color: theme.textMuted }}>
-                    {organizations.length ? 'No organizations match your search.' : 'No organizations found.'}
-                </Text>}
             </GlassCard>}
-            {displayed.map((organization) => {
+            {snapshot && !rows.length && <Text style={{ color: theme.textMuted }}>No organizations found</Text>}
+            {displayed.map(organization => {
                 const current = settings.selectedOrganizationId === organization.id
-                const accessible = snapshot && canSwitchDirectoryOrganization(settings, organization, snapshot.memberships)
-                return (
-                    <GlassCard key={organization.id} style={{ gap: 8 }}>
-                        <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>{organization.name}</Text>
-                        <Text selectable style={{ color: theme.textMuted }}>{organization.slug || 'No slug'} · {organization.status}</Text>
-                        <Text style={{ color: theme.textMuted }}>Members: {organization.memberCount ?? 'Unavailable'}</Text>
-                        <Text style={{ color: theme.textMuted }}>Created: {formatDate(organization.createdAt)}</Text>
-                        <Text style={{ color: theme.textMuted }}>Last active: {formatDate(organization.lastActiveAt)}</Text>
-                        {current ? <Text style={{ color: theme.text }}>Current workspace</Text>
-                            : accessible ? <PillButton label={`Open ${organization.name}`} disabled={busy || !fresh || switchRequested}
-                                onPress={() => void select(organization)} />
-                                : <Text style={{ color: theme.textMuted }}>
-                                    {organization.status !== 'active' ? 'This organization is not active.' : 'No verified active membership for switching.'}
-                                </Text>}
-                    </GlassCard>
-                )
+                const accessible = !current && snapshot && canSwitchDirectoryOrganization(settings, organization, snapshot.memberships)
+                const created = sort === 'created' || !organization.lastActiveAt
+                const date = created ? organization.createdAt : organization.lastActiveAt
+                return <Pressable key={organization.id} accessibilityRole={accessible ? 'button' : undefined}
+                    accessibilityLabel={accessible ? `Open ${organization.name}` : undefined}
+                    disabled={!accessible || busy || !fresh || switchRequested} onPress={() => void select(organization)}
+                    style={({ pressed }) => ({ paddingVertical: 12, borderBottomWidth: 1, borderColor: theme.surfaceBorderSoft, gap: 5, opacity: pressed ? 0.7 : 1 })}>
+                    <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                        <Text style={{ flex: 1, color: theme.text, fontSize: 16, fontWeight: '600' }}>{organization.name}</Text>
+                        {organization.memberCount != null && <><Users size={15} color={theme.textMuted} /><Text style={{ color: theme.textMuted }}>{organization.memberCount}</Text></>}
+                        {current ? <Check accessibilityLabel='Current workspace' size={18} color={theme.text} /> : accessible && <ChevronRight size={17} color={theme.textMuted} />}
+                    </View>
+                    <Text style={{ color: theme.textMuted, fontSize: 13 }}>{[organization.slug, organization.status, date && (created ? 'Created ' : 'Last active ') + new Date(date).toLocaleDateString()].filter(Boolean).join(' · ')}</Text>
+                </Pressable>
             })}
-            {displayed.length < rows.length && <PillButton label='Show 50 more loaded organizations' onPress={() => setShown((value) => value + 50)} />}
         </Screen>
     )
-}
-function formatDate(value: string | null) {
-    return value ? `${new Date(value).toLocaleString(undefined, { timeZone: 'UTC' })} UTC` : 'Not recorded'
 }
 function message(cause: unknown) { return cause instanceof Error ? cause.message : 'The directory is unavailable. Pull down to try again.' }

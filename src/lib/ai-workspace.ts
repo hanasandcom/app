@@ -340,8 +340,8 @@ export function sanitizeAiArtifacts(value: unknown): AiStructuredArtifact[] {
             }
         } else if (kind === 'app_navigation') {
             const destination = safeArtifactText(data.destination, 40)
-            if (['chat', 'control', 'dashboard', 'workspace', 'ide', 'mail', 'documents', 'images', 'infrastructure', 'updates', 'settings'].includes(destination)) {
-                safe.push({ type: kind, data: { destination, label: safeArtifactText(data.label, 100) || destination } })
+            if (['chat', 'control', 'dashboard', 'workspace', 'ide', 'studio', 'projects', 'mail', 'documents', 'images', 'infrastructure', 'updates', 'settings'].includes(destination)) {
+                safe.push({ type: kind, data: { destination, label: destination === 'dashboard' ? 'Menu' : safeArtifactText(data.label, 100) || destination } })
             }
         } else if (kind === 'host_power_preview') {
             const host = data.host as Record<string, unknown> | undefined

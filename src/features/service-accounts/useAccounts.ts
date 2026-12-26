@@ -14,7 +14,7 @@ export function useAccounts(settings: AppSettings, services: Services) {
     const [, render] = useState(0), focused = useRef(false), foreground = useRef(AppState.currentState === 'active'), mounted = useRef(true)
     const publish = () => { if (mounted.current) render(n => n + 1) }
     const clearPrivate = () => setSecret('')
-    const hide = () => { controller.hide(); setVisible(false); setSecret(''); setAccess(null); setDirectory(null); publish() }
+    const hide = () => { controller.hide(); setVisible(false); setSecret(''); setAccess(null); publish() }
     const refresh = useCallback(async (generation: number, manual: boolean) => {
         const ticket = controller.beginRead(generation, manual)
         if (!ticket) return

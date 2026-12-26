@@ -1,7 +1,8 @@
+import { IconAction } from '../components/CompactControls'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, AppState, Keyboard, Pressable, View, type ScrollView } from 'react-native'
 import { Text } from '../components/LocalizedText'
-import { Eye, Plus, Search, SearchX, X } from 'lucide-react-native'
+import { Archive, Pause, Pencil, Play, RotateCcw, RefreshCw, Square, SquareCheck, Eye, Plus, Search, SearchX, X } from 'lucide-react-native'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
@@ -153,7 +154,7 @@ function WorkspaceWatchlists({ settings }: { settings: AppSettings }) {
             {page && !page.canWrite && <InlineNotice tone='info' message='Your organization access is read-only for watch terms.' />}
             {mustRefresh && <InlineNotice tone='info' message='Refresh to review the saved state before another change. No action will be retried automatically.' />}
             {editing !== null && <GlassCard style={{ gap: 12 }}>
-                <SectionTitle eyebrow='Watch term' title={editing ? 'Edit watch term' : 'Create watch term'} />
+                <SectionTitle title={editing ? 'Edit watch term' : 'Create watch term'} />
                 <View style={row}>{watchlistKinds.map(kind => <PillButton small key={kind} label={kind} disabled={busy} tone={draft.kind === kind ? 'accent' : 'default'} onPress={() => setDraft(value => ({ ...value, kind }))} />)}</View>
                 <LabeledInput label='Term' value={draft.value} onChangeText={value => { if (!saving.current) setDraft(current => ({ ...current, value })) }} autoCapitalize='none' autoCorrect={false} />
                 <LabeledInput label='Notes' value={draft.notes} onChangeText={notes => { if (!saving.current) setDraft(current => ({ ...current, notes })) }} multiline />
@@ -164,20 +165,23 @@ function WorkspaceWatchlists({ settings }: { settings: AppSettings }) {
                 filtered={page.items.length > 0} writable={mayChangeWatchlists(settings, page, 'create')}
                 clear={() => { Keyboard.dismiss(); setQuery(''); setStatus('') }} />}
             {items.map(item => <GlassCard key={item.id} style={{ gap: 10 }}>
-                <SectionTitle eyebrow={`${item.kind} · ${item.status}`} title={item.value} body={item.notes || undefined} />
-                <PillButton small label={selected === item.id ? 'Close details' : 'View details'} onPress={() => setSelected(value => value === item.id ? '' : item.id)} />
+                <Pressable accessibilityRole='button' accessibilityState={{ expanded: selected === item.id }}
+                    onPress={() => setSelected(value => value === item.id ? '' : item.id)}>
+                    <SectionTitle title={item.value} body={item.kind + ' · ' + item.status} />
+                    {!!item.notes && <Text numberOfLines={selected === item.id ? undefined : 2} style={text}>{item.notes}</Text>}
+                </Pressable>
                 {selected === item.id && <>
-                    <Text selectable style={text}>Item: {item.id}</Text><Text style={text}>Updated: {item.updatedAt || 'Not reported'}</Text>
+                    {!!item.updatedAt && <Text style={text}>{new Date(item.updatedAt).toLocaleString()}</Text>}
                     <View style={row}>
-                        {page?.canReconcile && <PillButton small label='Sync monitoring' disabled={disabled || !maySyncWatchlists(settings, page)} onPress={() => void sync(item.id)} />}
-                        {item.status !== 'archived' && <PillButton small label='Edit' disabled={!allowed('edit')} onPress={() => openEditor(item.id, { kind: item.kind, value: item.value, notes: item.notes })} />}
-                        {item.status === 'active' && <PillButton small label='Pause' disabled={!allowed('pause')} onPress={() => confirm({ type: 'pause', itemId: item.id }, 'Pause watch term?', item.value)} />}
-                        {item.status === 'paused' && <PillButton small label='Resume' disabled={!allowed('resume')} onPress={() => void save({ type: 'resume', itemId: item.id })} />}
-                        {item.status === 'archived' && <PillButton small label='Restore' disabled={!allowed('restore')} onPress={() => void save({ type: 'restore', itemId: item.id })} />}
-                        {item.status !== 'archived' && <PillButton small label='Archive' tone='danger' disabled={!allowed('archive')} onPress={() => confirm({ type: 'archive', itemId: item.id }, 'Archive watch term?', `${item.value} will be archived. It can be restored later.`)} />}
+                        {page?.canReconcile && <IconAction icon={RefreshCw} label='Sync monitoring' disabled={disabled || !maySyncWatchlists(settings, page)} onPress={() => void sync(item.id)} />}
+                        {item.status !== 'archived' && <IconAction icon={Pencil} label='Edit' disabled={!allowed('edit')} onPress={() => openEditor(item.id, { kind: item.kind, value: item.value, notes: item.notes })} />}
+                        {item.status === 'active' && <IconAction icon={Pause} label='Pause' disabled={!allowed('pause')} onPress={() => confirm({ type: 'pause', itemId: item.id }, 'Pause watch term?', item.value)} />}
+                        {item.status === 'paused' && <IconAction icon={Play} label='Resume' disabled={!allowed('resume')} onPress={() => void save({ type: 'resume', itemId: item.id })} />}
+                        {item.status === 'archived' && <IconAction icon={RotateCcw} label='Restore' disabled={!allowed('restore')} onPress={() => void save({ type: 'restore', itemId: item.id })} />}
+                        {item.status !== 'archived' && <IconAction icon={Archive} label='Archive' danger disabled={!allowed('archive')} onPress={() => confirm({ type: 'archive', itemId: item.id }, 'Archive watch term?', `${item.value} will be archived. It can be restored later.`)} />}
+                        {item.status !== 'archived' && page?.canCleanup && <IconAction icon={cleanupIds.includes(item.id) ? SquareCheck : Square} label={cleanupIds.includes(item.id) ? 'Remove from cleanup selection' : 'Select for cleanup'} disabled={!allowed('cleanup')} onPress={() => setCleanupIds(ids => ids.includes(item.id) ? ids.filter(id => id !== item.id) : ids.length < 50 ? [...ids, item.id] : ids)} />}
                     </View>
                 </>}
-                {item.status !== 'archived' && page?.canCleanup && <PillButton small label={cleanupIds.includes(item.id) ? 'Remove from cleanup selection' : 'Select for cleanup'} disabled={!allowed('cleanup')} onPress={() => setCleanupIds(ids => ids.includes(item.id) ? ids.filter(id => id !== item.id) : ids.length < 50 ? [...ids, item.id] : ids)} />}
             </GlassCard>)}
             {!!cleanupIds.length && <PillButton label={`Archive ${cleanupIds.length} selected terms`} tone='danger' disabled={!allowed('cleanup')} onPress={() => confirm({ type: 'cleanup', itemIds: cleanupIds }, 'Archive selected watch terms?', `Archive ${cleanupIds.length} selected terms. No permanent deletion is performed.`)} />}
         </>}
@@ -191,7 +195,7 @@ function WatchlistEmpty({ filtered, writable, clear }: { filtered: boolean; writ
     return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 28, gap: 10 }}>
         <Icon size={36} strokeWidth={1.5} color={theme.textMuted} />
         <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 17, fontWeight: '600', textAlign: 'center' }}>
-            {filtered ? 'No matching terms' : 'No watch terms yet'}
+            {filtered ? 'No matching terms' : 'Not watching anything yet'}
         </Text>
         {filtered ? <PillButton small label='Clear filters' onPress={clear} /> : writable &&
             <Text style={{ color: theme.textMuted, fontSize: 15, lineHeight: 22, maxWidth: 280, textAlign: 'center' }}>

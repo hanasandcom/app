@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
-import { PanResponder, View } from 'react-native'
-import { Text } from './LocalizedText'
+import { PanResponder, Pressable, ScrollView, View } from 'react-native'
+import { Minus, Plus, Maximize } from 'lucide-react-native'
 import Svg, { Circle, G, Path } from 'react-native-svg'
 import { PillButton } from './ui'
 import { useAppTheme } from '../theme/context'
@@ -23,7 +23,6 @@ export function TrafficMap({ countries, selected, onSelect, pings, now }: { coun
     function zoom(factor: number) { setBox(value => { const nextWidth = Math.max(200, Math.min(1000, value.width * factor)); return clamp({ x: value.x + (value.width - nextWidth) / 2, y: value.y + (value.height - nextWidth / 2) / 2, width: nextWidth, height: nextWidth / 2 }) }) }
     function choose(iso: string) { onSelect(iso); const coords = countryCentroids[iso]; if (coords) { const [x, y] = projectTrafficPoint(coords); setBox(clamp({ x: x - 180, y: y - 90, width: 360, height: 180 })) } }
     return <View style={{ gap: 10 }}>
-        <Text style={{ color: theme.textMuted, fontSize: 12 }}>Country dots show located requests in the latest snapshot. Rings mark incoming live batches. Zoom, then drag to pan.</Text>
         <View onLayout={event => setWidth(event.nativeEvent.layout.width)} {...pan.panHandlers} style={{ aspectRatio: 2, overflow: 'hidden', borderRadius: 12, backgroundColor: theme.background }}>
             <Svg width='100%' height='100%' viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`} accessibilityLabel='World traffic map; use the country buttons below for accessible details'>
                 {trafficWorldPaths.map((d, index) => <Path key={index} d={d} fill={theme.ambientNeutral} stroke={theme.surfaceBorderSoft} strokeWidth={0.8} />)}
@@ -31,7 +30,15 @@ export function TrafficMap({ countries, selected, onSelect, pings, now }: { coun
                 {pings.filter(ping => now - ping.at < 2200 && countryCentroids[ping.iso]).map(ping => { const [x, y] = projectTrafficPoint(countryCentroids[ping.iso]); const progress = Math.max(0, Math.min(1, (now - ping.at) / 2200)); return <Circle key={ping.id} cx={x} cy={y} r={8 + progress * 22} fill='none' stroke={theme.text} opacity={1 - progress} strokeWidth={1.5} /> })}
             </Svg>
         </View>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}><PillButton small label='Zoom in' onPress={() => zoom(0.8)} /><PillButton small label='Zoom out' onPress={() => zoom(1.25)} /><PillButton small label='Reset map' onPress={() => setBox(initial)} /></View>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{countries.map(country => <PillButton small key={country.iso} label={`${country.iso}: ${country.count}`} tone={selected === country.iso ? 'accent' : 'default'} onPress={() => choose(country.iso)} />)}</View>
+        <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'center' }}>
+            {([['Zoom out', Minus, () => zoom(1.25)], ['Reset map', Maximize, () => setBox(initial)], ['Zoom in', Plus, () => zoom(0.8)]] as const).map(([label, Icon, action]) =>
+                <Pressable key={label} accessibilityRole='button' accessibilityLabel={label} onPress={action}
+                    style={{ width: 42, height: 42, borderRadius: 21, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon size={18} color={theme.text} />
+                </Pressable>)}
+        </View>
+        {!!countries.length && <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
+            {countries.map(country => <PillButton small key={country.iso} label={`${country.iso} · ${country.count}`} tone={selected === country.iso ? 'accent' : 'default'} onPress={() => choose(country.iso)} />)}
+        </ScrollView>}
     </View>
 }

@@ -207,3 +207,27 @@ it('offers stored previews only for valid field conditions, including unsaved de
     for (const value of [null, {}, { conditions: [] }, { conditions: [{ path: 'event_type', operator: 'equals', value: '' }] }]) expect(api.canPreviewOrganizationRule(value)).toBe(false)
     expect(api.canPreviewOrganizationRule({ ...builtin.definition, conditions: custom.definition.conditions })).toBe(true)
 })
+
+it('appends older history once and stops at the last offset', async () => {
+    const { scope, current } = await detail()
+    const event = { id: 'a', event_type: 'created', created_at: '2026-01-01' }
+    const first = { ...current, audit: [event], nextOffset: 50 }
+    response = url => {
+        expect(url.searchParams.get('offset')).toBe('50')
+        return Response.json({ ...current, rule: custom, audit: [event, { ...event, id: 'b' }], nextOffset: null })
+    }
+    calls.length = 0
+    const next = await api.olderRuleHistory(settings, scope, first, signal())
+    expect(next.audit.map(row => row.id)).toEqual(['a', 'b'])
+    expect(await api.olderRuleHistory(settings, scope, next, signal())).toBe(next)
+    expect(calls).toHaveLength(1)
+})
+
+it('rejects stalled history offsets and version changes', async () => {
+    const { scope, current } = await detail()
+    const first = { ...current, nextOffset: 50 }
+    response = () => Response.json({ ...current, rule: custom, nextOffset: 50 })
+    await expect(api.olderRuleHistory(settings, scope, first, signal())).rejects.toThrow()
+    response = () => Response.json({ ...current, rule: { ...custom, version: '10' } })
+    await expect(api.olderRuleHistory(settings, scope, first, signal())).rejects.toThrow('Rule changed')
+})

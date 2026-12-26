@@ -182,6 +182,7 @@ test('the website menu route opens the native workflow and does not offer broken
     ])
     expect(navigation).toContain('\'/management/service-accounts\': \'service-accounts\'')
     expect(native).toContain('case \'service-accounts\': return <ServiceAccountsScreen settings={settings} />')
-    expect(screen).toContain('New account creation is paused until API storage defaults are repaired.')
+    expect(screen).not.toContain('New account creation is paused')
+    expect(screen).toContain('!!selected && <AccountEditor')
     expect(screen).not.toContain('navigate(\'\', true)')
 })

@@ -23,23 +23,65 @@ export function sandboxTarget(input: string) {
 function count(value: unknown) {
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
 }
-export async function sandboxOverview(settings: AppSettings, signal: AbortSignal) {
-    async function get(path: 'runs' | 'stats') {
-        const response = await apiFetch(settings, origin + '/browser/' + path, { signal, redirect: 'error', cache: 'no-store' })
-        if ([401, 403].includes(response.status)) throw new SandboxAccessError('Sign in again to use Sandbox.')
-        if (!response.ok) throw new Error('Sandbox history is unavailable.')
-        return response.json()
-    }
-    const [history, stats] = await Promise.all([get('runs'), get('stats').catch(() => null)])
-    if (history?.quota?.identityKind !== 'user') throw new SandboxAccessError('Sign in again to use Sandbox.')
-    if (!Array.isArray(history.runs)) throw new Error('Invalid Sandbox history.')
-    const runs = (history.runs as Record<string, unknown>[]).slice(0, 12).flatMap(item => {
+async function getSandbox(settings: AppSettings, path: string, signal: AbortSignal) {
+    const response = await apiFetch(settings, origin + '/browser/' + path, { signal, redirect: 'error', cache: 'no-store' })
+    if ([401, 403].includes(response.status)) throw new SandboxAccessError('Sign in again to use Sandbox.')
+    if (!response.ok) throw new Error('Sandbox history is unavailable.')
+    return response.json()
+}
+
+function parseRuns(rows: unknown) {
+    if (!Array.isArray(rows)) throw new Error('Invalid Sandbox history.')
+    return rows.flatMap(item => {
         const target = typeof item?.target === 'string' && sandboxTarget(item.target)
-        if (!target || typeof item.id !== 'string') return []
-        return [{ id: item.id, target: target.target, status: String(item.status || '').slice(0, 40),
+        if (!target || typeof item.id !== 'string' || !item.id) return []
+        return [{ id: String(item.id), target: target.target, status: String(item.status || '').slice(0, 40),
             title: String(item.title || '').slice(0, 180), started: String(item.startedAt || '').slice(0, 40) }]
     })
-    return { runs, active: count(history.quota.active), duration: count(history.quota.sessionSeconds),
+}
+
+export async function sandboxHistory(settings: AppSettings, offset: number, signal: AbortSignal) {
+    if (count(offset) === null) throw new Error('Invalid history offset.')
+    const page = await getSandbox(settings, 'runs?history=all&offset=' + offset, signal)
+    if (page?.quota && page.quota.identityKind !== 'user') throw new SandboxAccessError('Sign in again to use Sandbox.')
+    const nextOffset = count(page?.nextOffset)
+    if (page?.nextOffset !== null && (nextOffset === null || nextOffset <= offset)) throw new Error('Invalid history offset.')
+    return { runs: parseRuns(page.runs), nextOffset }
+}
+
+type HistoryPage = Awaited<ReturnType<typeof sandboxHistory>>
+
+export function appendSandboxHistory(current: HistoryPage, page: HistoryPage) {
+    const seen = new Set(current.runs.map(run => run.id))
+    const runs = [...current.runs]
+    for (const run of page.runs) {
+        if (seen.has(run.id)) continue
+        seen.add(run.id)
+        runs.push(run)
+    }
+    return { runs, nextOffset: page.nextOffset }
+}
+
+// A new run shifts every subsequent offset. Align the cached tail with
+// the last shared run so periodic refreshes don't discard older pages.
+export function refreshSandboxHistory(current: HistoryPage, first: HistoryPage): HistoryPage {
+    if (first.nextOffset === null || current.runs.length <= first.runs.length) return first
+    const last = first.runs.at(-1)
+    const anchor = current.runs.findIndex(run => run.id === last?.id)
+    if (anchor < 0) return first
+    const tail = current.runs.slice(anchor + 1)
+    return appendSandboxHistory(first, { runs: tail, nextOffset: current.nextOffset === null ? null : first.nextOffset + tail.length })
+}
+
+export async function sandboxOverview(settings: AppSettings, signal: AbortSignal) {
+    const [history, stats, page] = await Promise.all([
+        getSandbox(settings, 'runs', signal), getSandbox(settings, 'stats', signal).catch(() => null),
+        sandboxHistory(settings, 0, signal),
+    ])
+    if (history?.quota?.identityKind !== 'user') throw new SandboxAccessError('Sign in again to use Sandbox.')
+    const titles = new Map(parseRuns(history.runs).map(run => [run.id, run.title]))
+    const runs = page.runs.map(run => ({ ...run, title: run.title || titles.get(run.id) || '' }))
+    return { runs, nextOffset: page.nextOffset, active: count(history.quota.active), duration: count(history.quota.sessionSeconds),
         total: count(stats?.runs24h), dark: count(stats?.darkweb_runs24h) }
 }
 

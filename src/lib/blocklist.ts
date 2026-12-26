@@ -71,15 +71,19 @@ async function request(settings: AppSettings, path: string, method: string, body
         if (response.status === 429) throw new Error('Too many blocklist requests. Wait, then refresh.')
         throw new Error(`The traffic blocklist request failed (${response.status}). Refresh before trying again.`)
     }
-    return payload
+    return { payload, editable: response.headers.get('x-blocklist-editable') === 'true' }
 }
 
-export async function listBlocklist(settings: AppSettings, signal?: AbortSignal): Promise<BlocklistEntry[]> {
-    const payload = await request(settings, '/overview', 'GET', undefined, signal)
+export async function listBlocklist(settings: AppSettings, signal?: AbortSignal) {
+    return (await blocklistOverview(settings, signal)).entries
+}
+
+export async function blocklistOverview(settings: AppSettings, signal?: AbortSignal) {
+    const { payload, editable } = await request(settings, '/overview', 'GET', undefined, signal)
     if (!Array.isArray(payload) || payload.length > 100) throw new Error('The blocklist service returned an invalid list.')
     const entries = payload.map(parseEntry)
     if (new Set(entries.map(entry => entry.id)).size !== entries.length) throw new Error('The blocklist service returned duplicate entries.')
-    return entries
+    return { entries, editable }
 }
 
 function validateDraft(draft: BlocklistDraft) {
@@ -93,21 +97,21 @@ export async function saveBlocklistEntry(settings: AppSettings, draft: Blocklist
     const value = validateDraft(draft)
     const body = { metric: draft.type, value, ...(entry ? { is_vpn: draft.is_vpn, is_proxy: draft.is_proxy, is_tor: draft.is_tor } : {}) }
     if (!entry) {
-        const payload = await request(settings, '', 'POST', body)
+        const { payload } = await request(settings, '', 'POST', body)
         const result = object(payload)
         if (typeof result.message === 'string' && result.message.toLowerCase().includes('already exists')) return { kind: 'duplicate' }
         parseEntry(result)
         return { kind: 'saved' }
     }
     if (!Number.isSafeInteger(entry.id) || entry.id < 1) throw new Error('Choose a valid blocklist entry.')
-    const payload = await request(settings, `/${entry.id}`, 'PUT', body)
+    const { payload } = await request(settings, `/${entry.id}`, 'PUT', body)
     if (parseEntry(payload).id !== entry.id) throw new Error('The blocklist service returned a different entry.')
     return { kind: 'saved' }
 }
 
 export async function deleteBlocklistEntry(settings: AppSettings, id: number) {
     if (!Number.isSafeInteger(id) || id < 1) throw new Error('Choose a valid blocklist entry.')
-    const payload = object(await request(settings, `/${id}`, 'DELETE'))
+    const payload = object((await request(settings, `/${id}`, 'DELETE')).payload)
     const deleted = parseEntry(payload.deleted)
     if (deleted.id !== id) throw new Error('The blocklist service returned a different entry.')
 }

@@ -1,15 +1,17 @@
+import { ReadRetry } from '../components/ReadRetry'
+import { ScrollMore } from '../components/ScrollMore'
 import { useCallback, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, Image, Keyboard, Pressable, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { randomUUID } from 'expo-crypto'
-import { Globe, History, Play, Square } from 'lucide-react-native'
+import { Activity, Globe, History, Play, Square, VenetianMask } from 'lucide-react-native'
 import { Text } from '../components/LocalizedText'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { LiveBrowser, type BrowserView } from '../components/LiveBrowser'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
 import { useAppTheme } from '../theme/context'
-import { SandboxAccessError, sandboxBroker, sandboxCommands, sandboxFrame, sandboxOverview, sandboxTarget, triageTools } from '../lib/native-sandbox'
+import { appendSandboxHistory, refreshSandboxHistory, sandboxHistory, SandboxAccessError, sandboxBroker, sandboxCommands, sandboxFrame, sandboxOverview, sandboxTarget, triageTools } from '../lib/native-sandbox'
 
 type Overview = Awaited<ReturnType<typeof sandboxOverview>>
 type Capture = { name: string; title: string; image?: string }
@@ -25,6 +27,9 @@ export function SandboxScreen({ settings }: { settings: AppSettings }) {
 function SandboxViewport({ settings }: { settings: AppSettings }) {
     const theme = useAppTheme()
     const [data, setData] = useState<Overview | null>(null)
+    const [loading, setLoading] = useState(false)
+    const [paging, setPaging] = useState(false)
+    const [pageError, setPageError] = useState(false)
     const [pulling, setPulling] = useState(false), [error, setError] = useState('')
     const [target, setTarget] = useState(''), [triage, setTriage] = useState(false)
     const [running, setRunning] = useState(false), [problem, setProblem] = useState('')
@@ -33,7 +38,9 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
     const socket = useRef<WebSocket | null>(null), read = useRef<AbortController | null>(null)
     const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const heartbeat = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
+    const attempt = useRef(0)
     const stop = useCallback(() => {
+        attempt.current++
         const current = socket.current
         socket.current = null
         clearInterval(heartbeat.current); clearTimeout(timeout.current)
@@ -41,23 +48,36 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
         current?.close()
         setRunning(false); setPreview(null)
     }, [])
-    const refresh = useCallback(async (manual = false) => {
+    const refresh = useCallback(async (manual = false, offset?: number) => {
         if (read.current && !manual) return
         read.current?.abort()
         const controller = new AbortController()
         read.current = controller
         setPulling(manual)
+        setLoading(true)
+        setPaging(offset !== undefined)
         const timer = setTimeout(() => controller.abort(), 15000)
         try {
-            const overview = await sandboxOverview(settings, controller.signal)
-            if (read.current === controller) { setData(overview); setError('') }
+            if (offset !== undefined) {
+                const page = await sandboxHistory(settings, offset, controller.signal)
+                if (read.current !== controller) return
+                setData(current => current?.nextOffset === offset ? { ...current, ...appendSandboxHistory(current, page) } : current)
+                setPageError(false)
+            } else {
+                const overview = await sandboxOverview(settings, controller.signal)
+                if (read.current !== controller) return
+                setData(current => current && !manual ? { ...overview, ...refreshSandboxHistory(current, overview) } : overview)
+                if (manual) setPageError(false)
+                setError('')
+            }
         } catch (cause) {
             if (read.current !== controller) return
-            if (cause instanceof SandboxAccessError) { stop(); setData(null); setCaptures({}) }
+            if (cause instanceof SandboxAccessError) { stop(); setData(null); setCaptures({}); setPageError(false) }
+            else if (offset !== undefined) { setPageError(true); return }
             setError(cause instanceof SandboxAccessError ? cause.message : 'Could not refresh Sandbox. Pull down to retry.')
         } finally {
             clearTimeout(timer)
-            if (read.current === controller) { read.current = null; setPulling(false) }
+            if (read.current === controller) { read.current = null; setPulling(false); setLoading(false); setPaging(false) }
         }
     }, [settings, stop])
 
@@ -70,15 +90,26 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
     }, [refresh]))
     useFocusEffect(useCallback(() => () => { stop(); setCaptures({}) }, [stop]))
 
-    function start() {
+    async function start() {
         if (socket.current) return
         Keyboard.dismiss()
         const address = sandboxTarget(target)
         if (!address) { setProblem('Enter a valid domain or HTTP(S) URL.'); return }
         const id = 'regular-' + randomUUID()
-        const channel = new NativeSocket(sandboxBroker + id, undefined, {
-            headers: { Authorization: 'Bearer ' + settings.authToken, id: settings.userId, origin: 'https://hanasand.com' },
-        })
+        const current = ++attempt.current
+        const url = sandboxBroker + id
+        let channel: WebSocket
+        try {
+            const { createDeviceProof } = await import('../lib/device-proof')
+            const { proof } = await createDeviceProof(settings.authToken, 'GET', url.replace('wss:', 'https:'))
+            if (current !== attempt.current || AppState.currentState !== 'active') return
+            channel = new NativeSocket(url, undefined, {
+                headers: { Authorization: 'Bearer ' + settings.authToken, id: settings.userId, origin: 'https://hanasand.com', dpop: proof },
+            })
+        } catch {
+            if (current === attempt.current) setProblem('Could not connect to Sandbox. Try again.')
+            return
+        }
         socket.current = channel
         setRunning(true); setProblem(''); setCaptures({})
         function finish(reason = '') {
@@ -167,23 +198,31 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
         </GlassCard>)}
         {!!error && <InlineNotice message={error} />}
         {data && <>
-            <View style={row}>
-                {[['Active', data.active], ['Runs · 24h', data.total], ['Onion · 24h', data.dark]].map(([label, value]) =>
-                    <GlassCard key={label} style={{ flex: 1, padding: 10, gap: 5 }}>
-                        <Text style={muted} adjustsFontSizeToFit numberOfLines={1}>{label}</Text>
-                        <Text style={{ color: theme.text, fontSize: 19, fontWeight: '700' }}>{value ?? '—'}</Text>
-                    </GlassCard>)}
+            <View style={{ ...row, flexWrap: 'wrap' }}>
+                <Text style={{ flexGrow: 1, fontSize: 17, fontWeight: '700', color: theme.text }}>History</Text>
+                {[
+                    { icon: Activity, label: 'Active runs', value: data.active },
+                    { icon: History, label: 'Runs in the last 24 hours', value: data.total },
+                    { icon: VenetianMask, label: 'Onion runs in the last 24 hours', value: data.dark },
+                ].map(({ icon: Icon, label, value }) => <View key={label} accessible accessibilityLabel={`${label}: ${value ?? 'Unavailable'}`}
+                    style={{ ...row, gap: 4 }}>
+                    <Icon size={16} color={theme.textMuted} />
+                    <Text style={muted}>{value ?? '—'}</Text>
+                </View>)}
             </View>
-            <View style={row}><History size={18} color={theme.textMuted} /><Text style={{ fontSize: 17, fontWeight: '700', color: theme.text }}>Recent runs</Text></View>
-            {!data.runs.length && <Text style={muted}>Your recent investigations will appear here.</Text>}
+            {!data.runs.length && data.nextOffset === null && <Text style={muted}>No runs yet</Text>}
             {data.runs.map(run => <GlassCard key={run.id} style={{ gap: 6 }}>
                 <Text numberOfLines={2} style={{ color: theme.text, fontWeight: '600' }}>{run.title || new URL(run.target).hostname}</Text>
                 <Text numberOfLines={2} style={muted}>{run.target}</Text>
                 <View style={{ ...row, justifyContent: 'space-between' }}>
-                    <Text style={{ ...muted, flex: 1 }}>{run.status} · {new Date(run.started).toLocaleDateString()}</Text>
+                    <Text style={{ ...muted, flex: 1 }}>{[run.status, Number.isFinite(Date.parse(run.started)) && new Date(run.started).toLocaleDateString()].filter(Boolean).join(' · ')}</Text>
                     <PillButton small label='Use URL' disabled={running} onPress={() => setTarget(run.target)} />
                 </View>
             </GlassCard>)}
+            {data.nextOffset !== null && (pageError
+                ? <ReadRetry disabled={loading} read={() => void refresh(false, data.nextOffset!)} />
+                : <ScrollMore remote disabled={loading} load={() => void refresh(false, data.nextOffset!)} />)}
+            {paging && <ActivityIndicator accessibilityLabel='Loading older runs' color={theme.accent} />}
         </>}
     </Screen>
 }

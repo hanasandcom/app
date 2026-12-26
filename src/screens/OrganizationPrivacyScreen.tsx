@@ -1,11 +1,14 @@
+import { ScrollMore } from '../components/ScrollMore'
+import { CompactTabs, IconAction, Metric } from '../components/CompactControls'
+import { CircleAlert, Download, X, Info, RefreshCw, ShieldCheck, Trash2, Eraser } from 'lucide-react-native'
 import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { Alert, AppState, View } from 'react-native'
+import { Alert, AppState, Pressable, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import * as Crypto from 'expo-crypto'
 import type { AppSettings } from '../types'
-import { GlassCard, InlineNotice, PillButton, Screen, StatChip } from '../components/ui'
+import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import { loadPrivacy, performPrivacyAction, type PrivacyTransport } from '../features/privacy/api'
 import { PrivacyController } from '../features/privacy/controller'
@@ -28,7 +31,7 @@ function PrivacyWorkspace({ settings, transport, exportFile = sharePrivacyExport
     function publish() { if (mounted.current) render(value => value + 1) }
     function clearPassword() { draft.current.password = ''; draft.current.version++; setPassword('') }
     function hide() {
-        ops.hide(); clearPassword(); setExported(null); setSnapshot(null); setDetail(null); setError(''); setNotice(''); publish()
+        ops.hide(); clearPassword(); setExported(null); setDetail(null); setError(''); setNotice(''); publish()
     }
     async function refresh(generation: number, manual: boolean, offset = 0) {
         if (!settings.selectedOrganizationId || settings.selectedOrganizationId === 'personal') return
@@ -39,13 +42,13 @@ function PrivacyWorkspace({ settings, transport, exportFile = sharePrivacyExport
             const state = await loadPrivacy(settings, read.controller.signal, offset, { transport })
             const previousUnknown = ops.unknown
             if (!ops.finishRead(read.ticket, state)) return
-            setSnapshot(state)
+            setSnapshot(previous => offset && previous?.scope === state.scope && previous.page.nextOffset === offset ? { ...state, items: [...previous.items, ...state.items] } : state)
             if (ops.unknown) setNotice('The earlier outcome is still unconfirmed. It may be outside the latest 20 records. Do not submit it again.')
             else if (previousUnknown) setNotice(previousUnknown.action === 'export'
                 ? 'The earlier export request is recorded. Its archive cannot be recovered from history; review the request status before explicitly creating another export.'
                 : 'The earlier request is recorded. Review its current status in the history; processing or automatic retries may continue.')
         } catch (cause) {
-            if (ops.failRead(read.ticket)) setError(message(cause))
+            if (ops.failRead(read.ticket)) { if (cause instanceof PrivacyError && [401, 403].includes(cause.status)) setSnapshot(null); setError(message(cause)) }
         } finally { publish() }
     }
     useFocusEffect(useCallback(() => {
@@ -118,53 +121,68 @@ function PrivacyWorkspace({ settings, transport, exportFile = sharePrivacyExport
     }
     function navigate(next: typeof tab, item: PrivacyRow | null = null) {
         if (!ops.navigate(captured)) return
+        setDeleting(false)
         panel.current = next
         clearPassword(); draft.current.confirmation = ''; setConfirmation('')
         setTab(next); setDetail(item); publish()
     }
-    const pullRefresh = useScreenRefresh(ops.reading, disabled || !ownOrganization, () => void refresh(captured, true), ops.locked || detail || confirmation || password || exported ? undefined : () => void refresh(captured, false, snapshot?.page.offset))
-    return <Screen title='Privacy & retention' subtitle={snapshot?.organization.name || 'Organization data and protection'} refreshKey={`refresh-${captured}`} {...pullRefresh}>
+    const [deleting, setDeleting] = useState(false)
+    const tabs = ['summary', 'runs', 'requests', 'items'] as const
+    const pullRefresh = useScreenRefresh(ops.reading, disabled || !ownOrganization, () => void refresh(captured, true), ops.locked || detail || confirmation || password || exported || (tab === 'items' && snapshot?.page.offset) ? undefined : () => void refresh(captured, false))
+    return <Screen title='Privacy & retention' refreshKey={`refresh-${captured}`} {...pullRefresh}>
         {!ownOrganization && <InlineNotice tone='info' message='Select an organization to view its privacy and retention.' />}
         {!!error && <InlineNotice message={error} />}
         {!!notice && <InlineNotice tone='info' message={notice} />}
         {ops.locked && <InlineNotice tone='info' message={ops.unknown ? 'The previous request may have been saved. Use Refresh to check its exact history before another action. Missing history or lost access does not confirm success.' : 'Refresh and review current permissions before another action.'} />}
         <View key={`privacy-hosts-${captured}`} style={{ gap: 14 }}>
             {snapshot && <>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                    {(['summary', 'runs', 'requests', 'items'] as const).map(value => <PillButton key={value} label={{ summary: 'Summary', runs: 'Runs', requests: 'Requests', items: 'Records' }[value]} disabled={disabled} onPress={() => navigate(value)} />)}
-                </View>
+                <CompactTabs labels={['Summary', 'Runs', 'Requests', 'Records']} selected={tabs.indexOf(tab)} onSelect={i => { if (!disabled) navigate(tabs[i]) }} />
                 {detail ? <PrivacyRecordDetail item={detail} onBack={() => navigate(tab)} /> : tab === 'summary' ? <>
-                    <GlassCard>
-                        <PrivacyText title>{snapshot.organization.retentionDays} day retention policy</PrivacyText>
-                        <PrivacyText>Organization status: {snapshot.organization.status}</PrivacyText>
-                        <PrivacyText>{text(snapshot.protection.explanation) || 'Protection details are unavailable.'}</PrivacyText>
-                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                            {['deleted', 'redacted', 'protected', 'failed', 'retried'].map(value => <StatChip key={value} label={value} value={countLabel(snapshot.runs[0]?.[`${value}_count`])} />)}
+                    <GlassCard style={{ gap: 12 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                            <PrivacyText title>{snapshot.organization.retentionDays} days</PrivacyText>
+                            <PrivacyText>{snapshot.organization.status}</PrivacyText>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Retention policy' hitSlop={10}
+                                onPress={() => Alert.alert('Retention policy', text(snapshot.protection.explanation) || 'Protection details are unavailable.')}>
+                                <Info size={19} color={theme.textMuted} />
+                            </Pressable>
                         </View>
+                        {!!snapshot.runs.length && <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                            {Object.entries({ deleted: Trash2, redacted: Eraser, protected: ShieldCheck, failed: CircleAlert, retried: RefreshCw }).map(([key, icon]) => {
+                                const count = countLabel(snapshot.runs[0][`${key}_count`])
+                                return count !== 'Unavailable' && <Metric key={key} icon={icon} label={key} value={count} />
+                            })}
+                        </View>}
                     </GlassCard>
-                    <GlassCard>
+                    <GlassCard style={{ gap: 8 }}>
                         <PrivacyText title>Protected evidence</PrivacyText>
-                        {Object.entries({ protected_events: 'Protected records', access_recovery_holds: 'Access recovery holds', immutable_system_events: 'Immutable system events', immutable_webhook_audit_events: 'Immutable webhook audit events', immutable_log_events: 'Immutable log events' }).map(([key, label]) => <PrivacyText key={key}>{label}: {countLabel(snapshot.protection[key])}</PrivacyText>)}
+                        {Object.entries({ protected_events: 'Records', access_recovery_holds: 'Recovery holds', immutable_system_events: 'System events', immutable_webhook_audit_events: 'Webhook audits', immutable_log_events: 'Log events' }).map(([key, label]) => {
+                            const count = countLabel(snapshot.protection[key])
+                            return count !== 'Unavailable' && <View key={key} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                                <PrivacyText>{label}</PrivacyText><PrivacyText>{count}</PrivacyText>
+                            </View>
+                        })}
                     </GlassCard>
-                    <GlassCard>
-                        <PrivacyText title>Organization privacy actions</PrivacyText>
-                        <PrivacyText>Retention removes eligible data under the current policy. Export includes sensitive organization data. Deletion requires an owner and your current password.</PrivacyText>
-                        <PillButton label='Export data' disabled={!canAct('export')} onPress={() => confirmAction('export')} />
-                        <PillButton label='Run purge now' disabled={!canAct('run_retention')} onPress={() => confirmAction('run_retention')} />
+                    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12 }}>
+                        <IconAction icon={Download} label='Export data' disabled={!canAct('export')} onPress={() => confirmAction('export')} />
+                        <IconAction icon={Eraser} label='Run purge' disabled={!canAct('run_retention')} onPress={() => confirmAction('run_retention')} />
+                        <IconAction icon={deleting ? X : Trash2} label={deleting ? 'Cancel' : 'Delete data'} danger={!deleting} disabled={!canAct('delete')} onPress={() => {
+                            if (deleting) { clearPassword(); draft.current.confirmation = ''; setConfirmation('') }
+                            setDeleting(!deleting)
+                        }} />
+                    </View>
+                    {deleting && <GlassCard>
                         <PrivacyText>Type {snapshot.organization.name} to confirm deletion</PrivacyText>
                         <VoiceTextInput accessibilityLabel='Organization name confirmation' value={confirmation} onChangeText={value => updateInput('confirmation', value)} editable={canAct('delete')} autoCorrect={false} autoCapitalize='none' style={{ color: theme.text, borderColor: theme.surfaceBorder, borderWidth: 1, borderRadius: 12, padding: 14, minHeight: 48 }} />
                         <PrivacyText>Current password</PrivacyText>
                         <VoiceTextInput accessibilityLabel='Current password' value={password} onChangeText={value => updateInput('password', value)} editable={canAct('delete')} secureTextEntry textContentType='password' autoCorrect={false} autoCapitalize='none' autoComplete='current-password' style={{ color: theme.text, borderColor: theme.surfaceBorder, borderWidth: 1, borderRadius: 12, padding: 14, minHeight: 48 }} />
                         <PillButton label={ops.pending ? 'Submitting…' : 'Request deletion'} tone='danger' disabled={!canAct('delete') || confirmation !== snapshot.organization.name || !password} onPress={() => confirmAction('delete')} />
-                    </GlassCard>
+                    </GlassCard>}
                 </> : <>
                     <PrivacyHistory rows={snapshot[tab]} kind={tab} onOpen={item => navigate(tab, item)} />
-                    {tab === 'items' && <View style={{ gap: 8 }}>
-                        <PrivacyText>Records {snapshot.page.offset + (snapshot.items.length ? 1 : 0)}–{snapshot.page.offset + snapshot.items.length}</PrivacyText>
-                        <PillButton label='Previous records' disabled={disabled || snapshot.page.offset === 0} onPress={() => void refresh(captured, false, Math.max(0, snapshot.page.offset - 50))} />
-                        <PillButton label='Next records' disabled={disabled || snapshot.page.nextOffset === null || snapshot.page.nextOffset > 100000} onPress={() => void refresh(captured, false, snapshot.page.nextOffset!)} />
-                        {snapshot.page.nextOffset !== null && snapshot.page.nextOffset > 100000 && <PrivacyText>Later records are outside the available history window.</PrivacyText>}
-                    </View>}
+                    {tab === 'items' && snapshot.page.nextOffset !== null && (snapshot.page.nextOffset > 100000
+                        ? <PrivacyText>End of available records</PrivacyText>
+                        : <ScrollMore remote disabled={disabled || !!error} load={() => void refresh(captured, false, snapshot.page.nextOffset!)} />)}
                 </>}
             </>}
             {exported && <GlassCard><PrivacyText title>Export ready</PrivacyText><PrivacyText>SHA256 {exported.checksum}</PrivacyText><PillButton label='Share or save export' disabled={disabled} onPress={() => void share()} /></GlassCard>}

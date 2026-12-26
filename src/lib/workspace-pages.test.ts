@@ -6,14 +6,15 @@ const originalFetch = globalThis.fetch
 const publicRequests: Array<{ url: string; init?: RequestInit }> = []
 const requests: Array<{ settings: AppSettings; url: string; init: RequestInit }> = []
 let response = () => Response.json({ checks: [] })
+mock.module('lucide-react-native', () => ({ Plus: () => null, ExternalLink: () => null, File: () => null, User: () => null, HardDrive: () => null, Search: () => null, X: () => null, ChevronLeft: () => null }))
 mock.module('./api', () => ({ apiFetch: async (settings: AppSettings, url: string, init: RequestInit) => { requests.push({ settings, url, init }); return response() } }))
 mock.module('@react-navigation/native', () => ({ useIsFocused: () => true }))
-mock.module('react-native', () => ({ Animated: {}, AppState: {}, BackHandler: {}, Pressable: () => null, Text: () => null, TextInput: () => null, View: () => null }))
+mock.module('react-native', () => ({ ActivityIndicator: () => null, useWindowDimensions: () => ({ height: 800 }), Animated: {}, AppState: {}, BackHandler: {}, Pressable: () => null, Text: () => null, TextInput: () => null, View: () => null }))
 mock.module('../components/VoiceTextInput', () => ({ VoiceTextInput: () => null }))
 mock.module('../screens/PublicStatusScreen', () => ({ PublicStatusScreen: () => null }))
 mock.module('../components/ui', () => ({ GlassCard: () => null, InlineNotice: () => null, PillButton: () => null, Screen: () => null, SectionTitle: () => null }))
 mock.module('../theme/context', () => ({ useAppTheme: () => ({}) }))
-const { repositoryResultCount, workspaceRequestUrl, fetchWorkspaceSection, workspaceRows, workspaceChecksNeedingAttention, workspaceSectionNotice, workspaceFieldValue, workspaceDetailRow } = await import('../screens/WorkspacePageScreen')
+const { workspaceFiles, repositoryResultCount, workspaceRequestUrl, fetchWorkspaceSection, workspaceRows, workspaceChecksNeedingAttention, workspaceSectionNotice, workspaceFieldValue, workspaceDetailRow } = await import('../screens/WorkspacePageScreen')
 const settings = { apiBaseUrl: 'https://api.example.test/api', siteBaseUrl: 'https://site.example.test', userId: 'synthetic-user', authToken: 'synthetic-token', selectedOrganizationId: 'synthetic-org', impersonationToken: '' } as AppSettings
 beforeEach(() => { globalThis.fetch = originalFetch; publicRequests.length = 0; requests.length = 0; response = () => Response.json({ checks: [] }) })
 
@@ -107,15 +108,19 @@ describe('maintained workspace API contracts', () => {
         expect(workspaceFieldValue({ updates: [{ at: '2026-10-22', status: 'resolved', message: 'Recovered', token: 'do-not-render' }] }, ['Updates', 'updates', 'updates'])).toBe('2026-10-22 · resolved · Recovered')
     })
 
-    it('uses website log routing and actual rows/cursor/query contracts for all log views', () => {
+    it('uses signed direct API requests and rows/cursor/query contracts for all log views', async () => {
         for (const path of ['/logs', '/logs/realtime', '/logs/search']) {
             const definition = workspacePageDefinition(path)!.sections.find(section => section.listPath === 'rows')!
             const url = new URL(workspaceRequestUrl(settings, definition, undefined, 'synthetic search', 'cursor/next'))
-            expect(url.origin).toBe('https://site.example.test')
-            expect(url.pathname).toBe('/api/backend/logs/search')
+            expect(url.origin).toBe('https://api.example.test')
+            expect(url.pathname).toBe('/api/logs/search')
+            expect(url.searchParams.get('organizationId')).toBe(settings.selectedOrganizationId!)
+            await fetchWorkspaceSection(settings, definition, new AbortController().signal, undefined, 'synthetic search', 'cursor/next')
+            expect(requests.at(-1)?.url).toBe(url.toString())
+            expect(requests.at(-1)?.init.headers).toMatchObject({ Authorization: 'Bearer synthetic-token', id: 'synthetic-user' })
             expect(url.searchParams.get('search')).toBe('synthetic search')
-            expect(url.searchParams.get('cursor')).toBe(path === '/logs' ? null : 'cursor/next')
-            expect(url.searchParams.get('paginate')).toBe(path === '/logs' ? null : '1')
+            expect(url.searchParams.get('cursor')).toBe('cursor/next')
+            expect(url.searchParams.get('paginate')).toBe('1')
             expect(definition.listPath).toBe('rows')
             expect(workspaceRows({ rows: [{ id: 'log' }], next_cursor: 'next' }, definition)).toEqual([{ id: 'log' }])
             if (path === '/logs/realtime') expect(url.searchParams.get('severity')).toBe('high,critical')
@@ -132,8 +137,9 @@ describe('maintained workspace API contracts', () => {
             secret: 'never-render',
         }
         expect(sections.map(section => section.label)).toEqual(['Overview', 'Severity counts', 'Most active services', 'Recent events'])
-        expect(new Set(sections.map(section => workspaceRequestUrl(settings, section, undefined, 'synthetic search'))).size).toBe(1)
-        for (const section of sections) {
+        expect(new Set(sections.map(section => workspaceRequestUrl(settings, section, undefined, 'synthetic search'))).size).toBe(2)
+        expect(sections[3].endpoint).not.toContain('stats=1')
+        for (const section of sections.slice(0, 3)) {
             const params = new URL(workspaceRequestUrl(settings, section, undefined, undefined, 'unused')).searchParams
             expect(params.get('stats')).toBe('1')
             expect(params.has('paginate')).toBe(false)
@@ -167,7 +173,7 @@ describe('maintained workspace API contracts', () => {
     })
 
     it('preserves tenant scope and intelligence pagination in organization case views', () => {
-        for (const path of ['/organizations/events', '/organizations/activity']) {
+        for (const path of ['/organizations/events']) {
             const sections = workspacePageDefinition(path)!.sections.filter(section => section.endpoint.startsWith('api/cases'))
             for (const section of sections) {
                 const url = new URL(workspaceRequestUrl(settings, section, undefined, undefined, 'next'))
@@ -204,10 +210,31 @@ describe('maintained workspace API contracts', () => {
 })
 
 it('uses the same repository tabs and concise counts for both entry paths', () => {
-    for (const path of ['/repositories', '/shares']) {
+    for (const path of ['/projects', '/repositories', '/shares']) {
         const page = workspacePageDefinition(path)
         expect(page?.path).toBe('/repositories')
         expect(page?.sections.map(section => section.label)).toEqual(['Repositories', 'Files'])
     }
     expect([0, 1, 20].map(repositoryResultCount)).toEqual(['0 results', '1 result', '20 results'])
+})
+
+it('loads Errors from the signed API with the selected organization', async () => {
+    const section = workspacePageDefinition('/logs/errors')!.sections[0]
+    response = () => Response.json({ errors: [{ message: 'Synthetic' }] }) as ReturnType<typeof response>
+    const data = await fetchWorkspaceSection(settings, section, new AbortController().signal)
+    expect(requests[0].settings).toBe(settings)
+    expect(requests[0].url).toBe('https://api.example.test/api/logs/errors?limit=150&organizationId=synthetic-org')
+    expect(workspaceRows(data, section)).toEqual([{ message: 'Synthetic' }])
+})
+
+it('loads project trees and files using scoped API requests', async () => {
+    const [projects, files] = workspacePageDefinition('/projects')!.sections
+    const signal = new AbortController().signal
+    const file = { id: 'file1', name: 'main.ts', type: 'file' }
+    response = () => Response.json({ share: { id: 'root' }, tree: [{ id: 'dir', type: 'folder', children: [file] }] })
+    const data = await fetchWorkspaceSection(settings, projects, signal, 'my project') as { tree: unknown }
+    expect(workspaceFiles(data.tree)).toEqual([file])
+    expect(requests[0].url).toBe('https://api.example.test/api/project/my%20project?organizationId=synthetic-org')
+    await fetchWorkspaceSection(settings, files, signal, file.id)
+    expect(requests[1].url).toBe('https://api.example.test/api/share/file1?organizationId=synthetic-org')
 })

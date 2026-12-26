@@ -15,8 +15,8 @@ type FeedSnapshot = { items: Story[]; nextPage: number | null; access: PublicThr
 // or refreshes. The key is memory-only and never contains persisted credentials.
 const feedSnapshots = new Map<string, FeedSnapshot>()
 
-export const IntelFeed = forwardRef<IntelFeedControl, { settings: AppSettings; revision: number; onSearch: (query: string) => void; onLogin?: () => void }>(
-    function IntelFeed({ settings, revision, onSearch, onLogin }, ref) {
+export const IntelFeed = forwardRef<IntelFeedControl, { settings: AppSettings; active?: boolean; revision: number; onSearch: (query: string) => void; onLogin?: () => void }>(
+    function IntelFeed({ settings, active = true, revision, onSearch, onLogin }, ref) {
         const theme = useAppTheme()
         const [now, setNow] = useState(() => new Date())
         useEffect(() => {
@@ -31,7 +31,7 @@ export const IntelFeed = forwardRef<IntelFeedControl, { settings: AppSettings; r
         const request = useRef<AbortController | null>(null)
         const inFlight = useRef(false)
         const loadPage = useCallback(async (page: number) => {
-            if (inFlight.current) return
+            if (!active || inFlight.current) return
             const controller = new AbortController()
             request.current?.abort()
             request.current = controller
@@ -55,7 +55,7 @@ export const IntelFeed = forwardRef<IntelFeedControl, { settings: AppSettings; r
             } finally {
                 if (request.current === controller) { inFlight.current = false; setLoading(false) }
             }
-        }, [settings, cacheKey])
+        }, [settings, cacheKey, active])
         const loadMore = useCallback(() => {
             if (nextPage) void loadPage(nextPage)
         }, [loadPage, nextPage])
@@ -64,6 +64,7 @@ export const IntelFeed = forwardRef<IntelFeedControl, { settings: AppSettings; r
             request.current?.abort()
             request.current = null
             inFlight.current = false
+            if (!active) { setLoading(false); return }
             const cached = feedSnapshots.get(cacheKey)
             const initial = cached || { items: [], nextPage: 1, access: null }
             setSnapshot(initial)
@@ -71,7 +72,7 @@ export const IntelFeed = forwardRef<IntelFeedControl, { settings: AppSettings; r
             // Refresh page one in place. Existing cards stay rendered while the
             // response arrives, then new incidents merge into the same snapshot.
             void loadPage(1)
-        }, [cacheKey, revision, loadPage])
+        }, [cacheKey, revision, loadPage, active])
         useEffect(() => () => request.current?.abort(), [])
         return <>
             {!!error && <InlineNotice message={error} />}

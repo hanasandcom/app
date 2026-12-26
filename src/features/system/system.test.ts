@@ -112,9 +112,17 @@ class Socket {
     sent: string[] = []; closed = false
     send(v: string) { this.sent.push(v) } close() { this.closed = true }
 }
+test('Hanasand readers can view telemetry without acquiring write access', async () => {
+    response({ allowed: true, canEdit: false })
+    const reader = await api.loadAccess(settings, signal())
+    expect(reader.canRead).toBe(true)
+    expect(reader.canWrite).toBe(false)
+    await expect(api.restartContainer(settings, reader, m.parseTelemetry(snapshot()), id, signal())).rejects.toThrow('editing access')
+    expect(calls).toHaveLength(1)
+})
 test('live proof signs HTTPS target; one auth frame and no credentials in WSS URL, abort drops late messages', async () => {
     const socket = new Socket(), urls: string[] = [], signed: string[] = [], events: unknown[] = [], c = new AbortController()
-    await watchSystem(settings, c.signal, { data: v => events.push(v), status: () => {}, error: () => {} }, url => { urls.push(url); return socket }, async (_token, method, url) => { signed.push(method, url); return { proof: 'synthetic-proof' } })
+    await watchSystem(settings, c.signal, { data: v => events.push(v), status: () => {}, error: () => {} }, (url, options) => { expect(options.headers.origin).toBe('https://hanasand.com'); urls.push(url); return socket }, async (_token, method, url) => { signed.push(method, url); return { proof: 'synthetic-proof' } })
     socket.onopen?.(); expect(signed).toEqual(['GET', 'https://api.hanasand.com/api/ws/system'])
     expect(urls).toEqual(['wss://api.hanasand.com/api/ws/system']); expect(urls[0]).not.toContain(settings.authToken)
     expect(JSON.parse(socket.sent[0])).toEqual({ type: 'auth', id: settings.userId, token: settings.authToken, dpop: 'synthetic-proof' })
@@ -220,7 +228,7 @@ test('denied internal visibility cannot acknowledge an existing uncertain action
     }
     const source = readFileSync(fileURLToPath(import.meta.url).replace(/features\/system\/system.test.ts$/, 'screens/SystemScreen.tsx'), 'utf8')
     expect(source).toContain('canRead = permission.canRead && permission.scope === systemScope(settings)')
-    expect(source).toContain('if (!canRead) { setSnapshot(null); setStorage(null); return }')
+    expect(source).toContain('if (!canRead) { setSnapshot(null); setStorage(null); setLogs(null); return }')
     expect(source).toContain('ops.finishRead(read.ticket, complete, canRead)')
 })
 test('failed storage observations retain figures but block queued cleanup and an already-open confirmation', async () => {
@@ -259,4 +267,29 @@ test('a new failed observation also invalidates an earlier manual uncertainty re
     ops.forgetReview(); expect(ops.canAcknowledge).toBe(false)
     expect(ops.acknowledge(ops.generation, intent.token)).toBe(false)
     expect(ops.unknown).toEqual(intent)
+})
+
+test('successful automatic reads recover after failed loads and confirmed writes', () => {
+    const ops = new SystemController('automatic', new SystemIntents())
+    ops.visible = true
+    const read = (success: boolean) => {
+        const request = ops.beginRead(ops.generation, false)!
+        ops.finishRead(request.ticket, success, success)
+    }
+    read(false)
+    expect(ops.locked).toBe(true)
+    read(true)
+    expect(ops.locked).toBe(false)
+    const intent = { token: 'confirmed', kind: 'cleanup' as const, target: 'docker-storage' }
+    const write = ops.beginWrite(ops.generation, intent)!
+    ops.finishWrite(write.generation, intent, true)
+    read(true)
+    expect(ops.locked).toBe(false)
+})
+
+test('system cards distinguish missing capacity, small sizes and over-budget storage', () => {
+    expect(m.usage(100, 0)).toBeNull()
+    expect(m.usage(110, 100)).toBe(110)
+    expect(m.bytes(1024 * 1024)).toBe('1.0 MiB')
+    expect(m.systemTime('')).toBe('—')
 })

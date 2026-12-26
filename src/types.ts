@@ -20,8 +20,8 @@ export type RootTabParamList = {
     Explore: undefined
     Organizations: { section?: OrganizationSection } | undefined
     Watchlists: undefined
-    WorkspacePage: { path: string; title: string }
-    Tools: { query?: string; caseId?: string; handoffId?: number; tool: 'virtual-machines' | 'monitoring-cases' | 'system-overview' | 'system-containers' | 'articles' | 'thoughts' | 'organization-privacy' | 'thesis' | 'load-tests' | 'user-management' | 'findings' | 'actors' | 'latest-activity' | 'ti-runs' | 'ti-sources' | 'rule-tuning' | 'api-reference' | 'openapi-json' | 'support-desk' | 'organization-directory' | 'delivery-history' | 'integrations' | 'ai-metrics' | 'traffic-map' | 'traffic-blocklist' | 'traffic-overview' | 'traffic-recent' | 'rate-limits' | 'database' | 'backups' | 'threat-search' | 'password-check' | 'subscription' | 'host-updates' | 'hosts' | 'intel-profiles' | 'delivery-health' | 'api-keys' | 'service-accounts' | 'rules-match' | 'rules-analysis' | 'rules-detection' | 'sandbox' | 'security-scanner' }
+    WorkspacePage: { path: string; title: string; service?: string; handoff?: number }
+    Tools: { query?: string; caseId?: string; handoffId?: number; tool: 'monitoring-cases' | 'system-overview' | 'system-containers' | 'articles' | 'thoughts' | 'organization-privacy' | 'thesis' | 'load-tests' | 'user-management' | 'findings' | 'actors' | 'latest-activity' | 'ti-runs' | 'ti-sources' | 'rule-tuning' | 'api-reference' | 'openapi-json' | 'support-desk' | 'organization-directory' | 'delivery-history' | 'integrations' | 'ai-metrics' | 'traffic-map' | 'traffic-blocklist' | 'traffic-overview' | 'traffic-recent' | 'rate-limits' | 'database' | 'backups' | 'threat-search' | 'password-check' | 'subscription' | 'host-updates' | 'studio' | 'delivery-health' | 'api-keys' | 'service-accounts' | 'rules-match' | 'rules-analysis' | 'rules-detection' | 'sandbox' | 'security-scanner' }
 }
 
 export type AppSettings = {
@@ -110,17 +110,6 @@ export type ScannerPage = {
     id: string
     uri: string
     createdAt: number
-}
-
-export type SwipeDecision = 'keep' | 'discard'
-
-export type ImageReviewAsset = {
-    id: string
-    uri: string
-    filename?: string
-    width: number
-    height: number
-    creationTime?: number
 }
 
 export type SavedMailboxConnection = {

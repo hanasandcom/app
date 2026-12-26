@@ -5,26 +5,24 @@ import { organizationSectionForPath } from './organization-navigation'
 
 export type MenuGroup = { title: string, pages: MenuPage[] }
 const layout = [
-    ['Everyday', '/ti', '/images', '/mail'],
+    ['Everyday', '/ti', '/images', '/mail', '/vms'],
     ['Investigations', '/cases', '/findings', '/watchlists'],
-    ['Logs', '/logs', '/logs/realtime', '/logs/search'],
-    ['Infrastructure', '/vms', '/system', '/system/containers'],
-    ['Intelligence', '/ti/activity', '/findings/actors', '/ti/profiles'],
+    ['Logs', '/logs', '/logs/realtime', '/logs/errors'],
+    ['Infrastructure', '/system', '/system/containers', '/traffic/blocklist'],
+    ['Intelligence', '/ti/activity', '/findings/actors', '/ti/sources'],
     ['Traffic', '/traffic', '/traffic/recent', '/traffic/map'],
     ['Rules', '/rules/match', '/rules/analysis', '/rules/detection'],
     ['Security tools', '/sandbox', '/scanner', '/pwned'],
-    ['Collection', '/ti/sources', '/ti/runs', '/ti/timeliness'],
+    ['Collection', '/ti/runs', '/ti/timeliness', '/rules/tuning'],
     ['Delivery', '/findings/actions', '/findings/delivery', '/organizations/events'],
-    ['Operations', '/logs/errors', '/rules/tuning', '/traffic/blocklist'],
-    ['Automation', '/automation/health', '/automation/cron', '/status'],
-    ['Performance', '/system/ai', '/system/rates', '/load-testing'],
+    ['Automation', '/automation/health', '/automation/cron'],
+    ['Performance', '/system/ai', '/system/rates', '/test'],
     ['Maintenance', '/db', '/db/backups', '/system/updates'],
-    ['Workspace', '/scan', '/repositories', '/test'],
+    ['Workspace', '/scan', '/projects', '/studio'],
     ['Content', '/notes', '/content/articles', '/content/thoughts'],
-    ['Organization', '/organizations', '/organizations/settings', '/organizations/activity'],
+    ['Organization', '/organizations', '/subscription'],
     ['Access', '/organizations/team', '/organizations/api-keys', '/management/service-accounts'],
     ['Administration', '/management/organizations', '/management/users', '/organizations/privacy'],
-    ['Plans & projects', '/subscription', '/thesis'],
 ]
 
 export function menuGroups(source: SiteNavigationItem[]): MenuGroup[] {
@@ -40,7 +38,7 @@ export function menuGroups(source: SiteNavigationItem[]): MenuGroup[] {
             remaining.delete(path)
             return page ? [page] : []
         })
-        if (entries.length === 3) groups.push({ title, pages: entries })
+        if (entries.length >= 3 || entries.length === 2 && (title === 'Organization' || title === 'Automation')) groups.push({ title, pages: entries })
         else extras.push(...entries)
     }
     extras.push(...remaining.values())
@@ -59,7 +57,7 @@ export function matchesRoute({ item }: MenuPage, name: string, params?: object) 
     if (!item.tab) return name === 'WorkspacePage' && route?.path === item.path
     if (item.tab !== name) return false
     if (name === 'Tools') return route?.tool === nativeToolForPath(item.path)
-    if (name === 'Organizations') return route?.section === organizationSectionForPath(item.path)
+    if (name === 'Organizations') return (route?.section === 'Team' ? 'Team' : 'Overview') === organizationSectionForPath(item.path)
     if (name === 'Automations') return route?.section === (item.path === '/automation/health' ? 'health' : 'cron')
     return true
 }

@@ -1,18 +1,21 @@
+import { ReadRetry } from '../components/ReadRetry'
+import { nearEnd } from '../lib/near-end'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, Pressable, useWindowDimensions, type ScrollView, View } from 'react-native'
 import { Braces, Search, X } from 'lucide-react-native'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { Text } from '../components/LocalizedText'
+import { CompactTabs } from '../components/CompactControls'
 import { useFocusEffect } from '@react-navigation/native'
 import type { AppSettings } from '../types'
-import { InlineNotice, PillButton, Screen } from '../components/ui'
+import { InlineNotice, Screen } from '../components/ui'
 import { ApiDisclosure, ApiReferenceJson, ApiReferenceOperation } from '../components/ApiReferenceOperation'
 import { useAppTheme } from '../theme/context'
 import { applicationEndpoints } from '../data/api-reference-data'
 import { loadOpenApi, object, operations, operationMatches, referenceScope, ReferenceRequests, type ApiDocument } from '../lib/api-reference'
 
-type Props = { settings: AppSettings; mode: 'reference' | 'json'; onOpenJson: () => void; onOpenGuide: () => void; transport?: typeof fetch }
-type Section = 'Public API' | 'Application API' | 'Schemas'
+type Props = { settings: AppSettings; mode: 'reference' | 'json'; onOpenJson: () => void; transport?: typeof fetch }
+const sections = ['Public API', 'Application API', 'Schemas'] as const
+type Section = typeof sections[number]
 export function ApiReferenceScreen(props: Props) {
     return <Reference key={referenceScope(props.settings, props.mode)} {...props} />
 }
@@ -67,7 +70,6 @@ function Reference({ settings, mode, onOpenJson, transport }: Props) {
     const needle = query.trim().toLowerCase()
     const rows = (section === 'Application API' ? appOperations : publicOperations).filter((row) => operationMatches(row, query))
     const schemaRows = Object.entries(schemas).filter(([name, value]) => `${name} ${JSON.stringify(value)}`.toLowerCase().includes(needle)).sort(([a], [b]) => a.localeCompare(b))
-    const label = { color: theme.textMuted }
     function search(next: string) {
         setQuery(next)
         setShown(30)
@@ -91,22 +93,21 @@ function Reference({ settings, mode, onOpenJson, transport }: Props) {
             style={{ paddingHorizontal: 16, paddingVertical: 14, color: theme.text, borderRadius: 16, borderWidth: 1,
                 borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }} />
     </View>
-    return <Screen compactHeader={width < 380} scrollViewRef={scroll} title={mode === 'json' ? 'OpenAPI JSON' : 'API Documentation'} right={actions} belowHeader={field}>
+    return <Screen refreshing={busy && !!document} onRefresh={() => void refresh()} onScroll={event => {
+        if (mode !== 'json' && shown < (section === 'Schemas' ? schemaRows.length : rows.length) && nearEnd(event)) setShown(shown + 30)
+    }} compactHeader={width < 380} scrollViewRef={scroll} title={mode === 'json' ? 'OpenAPI JSON' : 'API Documentation'} right={actions} belowHeader={field}>
         <InlineNotice message={error} />
+        {!!error && <ReadRetry disabled={busy} read={() => void refresh()} />}
         {document && <>
             {mode === 'json' ? <ApiReferenceJson value={document} /> : <>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                    {(['Public API', 'Application API', 'Schemas'] as Section[]).map((item) => <PillButton key={item} small label={item} tone={section === item ? 'accent' : 'default'} onPress={() => { setSection(item); setShown(30); setSchema('') }} />)}
-                </View>
-                {section === 'Application API' && <InlineNotice tone='info' message='Examples use fictional data.' />}
-                <Text style={label}>{section === 'Schemas' ? schemaRows.length : rows.length} matching {section === 'Schemas' ? 'schemas' : 'operations'}</Text>
+                <CompactTabs labels={['Public', 'Application', 'Schemas']} selected={sections.indexOf(section)}
+                    onSelect={index => { setSection(sections[index]); setShown(30); setSchema('') }} />
                 {section !== 'Schemas' && rows.slice(0, shown).map((row) => <ApiReferenceOperation key={`${section}:${row.method}:${row.path}`} document={document} row={row} application={section === 'Application API'} />)}
                 {section === 'Schemas' && schemaRows.slice(0, shown).map(([name, value]) => <ApiDisclosure key={name} title={name}
                     expanded={schema === name} toggle={() => setSchema(schema === name ? '' : name)}>
                     {schema === name && <ApiReferenceJson value={value} />}
                 </ApiDisclosure>)}
                 {(section === 'Schemas' ? schemaRows.length : rows.length) === 0 && <InlineNotice tone='info' message='No matching documentation entries.' />}
-                {(section === 'Schemas' ? schemaRows.length : rows.length) > shown && <PillButton label='Show 30 more entries' onPress={() => setShown(shown + 30)} />}
             </>}
         </>}
         {!document && !busy && !error && <InlineNotice tone='info' message='API documentation is temporarily unavailable. Reopen this page to try again.' />}

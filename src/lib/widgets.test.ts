@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { widgetDiagnostics, layoutPrompt, parseLayout, widgetRequest, type Snapshot } from './widgets'
+import { siteNavigation } from '../data/site-navigation'
+import { widgetPage, widgetDiagnostics, layoutPrompt, parseLayout, widgetRequest, type Snapshot } from './widgets'
 
 const data: Snapshot = {
     scope: 'a', updated: 10,
@@ -62,4 +63,22 @@ test('auto selection follows server priority and cannot introduce unauthorized t
     expect(widgetDiagnostics(report, machines.slice(1))).toMatchObject({ worst: null, partial: true })
     expect(widgetDiagnostics({ ...report, worst: null }, machines)?.worst).toBeNull()
     expect(widgetDiagnostics({ ...report, checkedAt: 'invalid' }, machines)).toBeUndefined()
+})
+
+test('old widget labels resolve only to available native pages', () => {
+    const pages = siteNavigation('test')
+    for (const [label, path] of Object.entries({
+        Repositories: '/projects', 'Actor Profiles': '/findings/actors', Activity: '/organizations/events',
+        'Organization Settings': '/organizations', 'Load Testing': '/test', Search: '/logs', Hosts: '/vms',
+    })) {
+        expect(widgetPage(pages, label)?.path).toBe(path)
+        expect(widgetPage(routes, label)).toBeUndefined()
+    }
+})
+
+test('legacy Overview tiles and Organizations tiles have separate targets', () => {
+    const pages = siteNavigation('test')
+    expect(widgetPage(pages, 'Overview')?.path).toBe('/organizations')
+    expect(widgetPage(pages, 'Organizations')?.path).toBe('/management/organizations')
+    expect(widgetPage(siteNavigation('test', {}), 'Organizations')).toBeUndefined()
 })

@@ -115,3 +115,16 @@ export async function requestHostPowerAction(settings: AppSettings, host: HostId
     if (payload.status !== 'requested' || payload.host !== host || payload.action !== action || !Number.isFinite(Date.parse(text(payload.requestedAt)))) throw new Error('The host power request could not be confirmed. Refresh its status before trying again.')
     return { requestedAt: text(payload.requestedAt), runningVmCount: count(payload.runningVmCount) ?? impact.runningVmCount, unverifiedVmCount: count(payload.unverifiedVmCount) ?? impact.unverifiedVmCount }
 }
+
+export function periodCountdown(value: string, now: Date, language: AppSettings['language'] = 'en') {
+    const remaining = Date.parse(value) - now.getTime()
+    if (!Number.isFinite(remaining) || remaining <= 0) return ''
+    const minutes = Math.ceil(remaining / 60000)
+    const hours = Math.floor(minutes / 60)
+    const days = Math.floor(hours / 24)
+    const h = language === 'nb' ? 't' : 'h'
+    const duration = days ? [days + 'd', hours % 24 && hours % 24 + h]
+        : hours ? [hours + h, minutes % 60 && minutes % 60 + 'm']
+        : [minutes + (language === 'en' && minutes !== 1 ? ' mins' : ' min')]
+    return { en: 'in ', nb: 'om ', es: 'en ' }[language] + duration.filter(Boolean).join(' ')
+}

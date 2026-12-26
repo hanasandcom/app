@@ -15,6 +15,7 @@ export function useThesis(settings: AppSettings, services?: ThesisServices) {
     const [version, render] = useState(0)
     const [error, setError] = useState('')
     const [liveState, setLive] = useState('Connecting')
+    const [deniedAccess, setDeniedAccess] = useState(false)
     const [canEdit, setCanEdit] = useState(false)
     const [loading, setLoading] = useState(true)
     const [host, setHost] = useState(0)
@@ -56,7 +57,7 @@ export function useThesis(settings: AppSettings, services?: ThesisServices) {
             if (!alive.current || controller.signal.aborted || epoch.current !== currentEpoch) return
             if (!access.member) throw new ThesisError('Hanasand organization membership is required.', 403)
             const validTicket = canApplyThesisRead({ operation: currentOperation, authorization }, { operation: state.current?.operation ?? 0, authorization: authorizationVersion.current, pending: state.current?.pending ?? false })
-            if (validTicket) setCanEdit(access.canEdit)
+            if (validTicket) { setDeniedAccess(false); setCanEdit(access.canEdit) }
             if (!state.current) state.current = new ThesisState(value)
             else state.current.receive(value, validTicket)
             renew(); notify(); setError('')
@@ -76,7 +77,7 @@ export function useThesis(settings: AppSettings, services?: ThesisServices) {
         } catch (cause) {
             if (!controller.signal.aborted && alive.current && currentEpoch === epoch.current) {
                 setError(cause instanceof Error ? cause.message : 'The thesis could not be loaded.')
-                if (cause instanceof ThesisError && [401, 403].includes(cause.status)) { authorizationVersion.current++; setCanEdit(false); renew() }
+                if (cause instanceof ThesisError && [401, 403].includes(cause.status)) { authorizationVersion.current++; setDeniedAccess(true); setCanEdit(false); renew() }
             }
         } finally {
             if (readController.current === controller) { readController.current = null; pendingRead.current = false; if (alive.current) setLoading(false) }
@@ -100,7 +101,7 @@ export function useThesis(settings: AppSettings, services?: ThesisServices) {
                 const beforeSubmission = cause instanceof ThesisError && cause.submitted === false
                 model.failed(cause instanceof ThesisError ? cause.current : undefined, !beforeSubmission)
                 setError(beforeSubmission ? 'The save was cancelled before submission. Your draft is kept.' : cause instanceof ThesisError && cause.status === 409 ? cause.message : 'The save outcome is uncertain. Your draft is kept. Refresh and review before another save.')
-                if (cause instanceof ThesisError && [401, 403].includes(cause.status)) { authorizationVersion.current++; setCanEdit(false) }
+                if (cause instanceof ThesisError && [401, 403].includes(cause.status)) { authorizationVersion.current++; setDeniedAccess(true); setCanEdit(false) }
             }
             return false
         } finally {
@@ -120,8 +121,8 @@ export function useThesis(settings: AppSettings, services?: ThesisServices) {
             readController.current?.abort(); saveController.current?.abort()
             if (state.current?.pending) state.current.failed()
             void persist()
-            state.current = null; recovery.current = null; pendingRead.current = false
-            setRecovered(null)
+            pendingRead.current = false
+            setCanEdit(false); reconnect(0)
         }
     }, [visible, scope, api])
 
@@ -141,7 +142,7 @@ export function useThesis(settings: AppSettings, services?: ThesisServices) {
         }, (message, denied) => {
             if (!alive.current || epoch.current !== currentEpoch) return
             setLive(message)
-            if (denied) { authorizationVersion.current++; setCanEdit(false); renew() }
+            if (denied) { authorizationVersion.current++; setDeniedAccess(true); setCanEdit(false); renew() }
         }).then(close => { if (controller.signal.aborted) close(); else stop = close }).catch(() => { if (alive.current && epoch.current === currentEpoch) setLive('Live unavailable. Refresh to reconnect.') })
         return () => { controller.abort(); stop?.() }
     }, [visible, scope, api, connection])
@@ -171,5 +172,5 @@ export function useThesis(settings: AppSettings, services?: ThesisServices) {
         recovery.current?.decide()
         setRecovered(null); renew(); notify(); void persist()
     }
-    return { state: state.current, api, visible, epoch, generation, host, loading, canEdit: canEdit && !loading && !recovered, error, liveState, recovered, refresh, save, edit, resolve, recover, notify, persist, renew }
+    return { state: deniedAccess ? null : state.current, api, visible, epoch, generation, host, loading, canEdit: !deniedAccess && visible && canEdit && !loading && !recovered, error, liveState, recovered: deniedAccess ? null : recovered, refresh, save, edit, resolve, recover, notify, persist, renew }
 }

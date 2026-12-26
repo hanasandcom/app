@@ -27,10 +27,19 @@ export function toggleFavorite(paths: string[], path: string) {
     return paths.includes(path) ? paths.filter(value => value !== path) : [...paths, path]
 }
 
+const favoriteAliases = new Map([
+    ['/repositories', '/projects'],
+    ['/ti/profiles', '/findings/actors'],
+    ['/load-testing', '/test'],
+    ['/organizations/settings', '/organizations'],
+    ['/organizations/activity', '/organizations/events'],
+])
+
 export function parseFavorites(raw: string | null): string[] {
     try {
         const value: unknown = JSON.parse(raw || '[]')
-        if (Array.isArray(value)) return [...new Set(value.filter((path): path is string => typeof path === 'string'))]
+        if (Array.isArray(value)) return [...new Set(value.filter((path): path is string => typeof path === 'string')
+            .map(path => favoriteAliases.get(path) ?? path))]
     } catch { /* Ignore damaged preferences. */ }
     return []
 }

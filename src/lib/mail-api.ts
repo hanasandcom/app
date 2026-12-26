@@ -125,7 +125,10 @@ async function request(settings: AppSettings, path: string, init: RequestInit = 
     if (!settings.authToken || !settings.userId) throw new Error('Sign in to load your mail.')
     if (new URL(mailBaseUrl).protocol !== 'https:') throw new Error('Mail requires a secure HTTPS connection.')
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 20_000)
+    const abort = () => controller.abort()
+    if (init.signal?.aborted) abort()
+    else init.signal?.addEventListener('abort', abort, { once: true })
+    const timeout = setTimeout(abort, 20_000)
     let response: Response
     try {
         response = await apiFetch(settings, `${mailBaseUrl}/${path}`, {
@@ -138,9 +141,11 @@ async function request(settings: AppSettings, path: string, init: RequestInit = 
             },
         })
     } catch (cause) {
+        if (init.signal?.aborted) throw cause
         if (controller.signal.aborted) throw new Error('Mail request timed out. Please try again.', { cause })
         throw cause
     } finally {
+        init.signal?.removeEventListener('abort', abort)
         clearTimeout(timeout)
     }
     if (!response.ok) {
@@ -157,8 +162,8 @@ function query(scope: MailScope, extra: Record<string, string | undefined> = {})
     for (const [key, value] of Object.entries(extra)) if (value) params.set(key, value)
     return params.toString()
 }
-export async function loadMail(settings: AppSettings, scope: MailScope, messageId?: string): Promise<MailOverview> {
-    const body = record(await (await request(settings, `mail/overview?${query(scope, { messageId })}`)).json())
+export async function loadMail(settings: AppSettings, scope: MailScope, messageId?: string, signal?: AbortSignal): Promise<MailOverview> {
+    const body = record(await (await request(settings, `mail/overview?${query(scope, { messageId })}`, { signal })).json())
     if (!string(body.mailboxUser)) throw new Error('Mail returned an unexpected account response.')
     return {
         mailboxUser: string(body.mailboxUser), mailboxAddress: string(body.mailboxAddress),
@@ -181,8 +186,8 @@ export async function loadMailPage(settings: AppSettings, scope: MailScope, afte
     const body = record(await (await request(settings, `mail/overview?${query(scope, { after })}`)).json())
     return { messages: array(body.messages).map(message).filter((item): item is MailMessage => item !== null), nextCursor: string(body.nextCursor) || null }
 }
-export async function searchMail(settings: AppSettings, scope: MailScope, search: string, after?: string) {
-    const body = record(await (await request(settings, `mail/search?${query(scope, { query: search, after })}`)).json())
+export async function searchMail(settings: AppSettings, scope: MailScope, search: string, after?: string, signal?: AbortSignal) {
+    const body = record(await (await request(settings, `mail/search?${query(scope, { query: search, after })}`, { signal })).json())
     return { messages: array(body.messages).map(message).filter((item): item is MailMessage => item !== null), nextCursor: string(body.nextCursor) || null }
 }
 export async function updateMail(settings: AppSettings, mailboxUser: string, messageId: string, action: MailAction, targetMailboxId?: string, options: { labelName?: string; snoozedUntil?: string } = {}) {

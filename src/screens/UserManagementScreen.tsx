@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, AppState, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
-import { Search } from 'lucide-react-native'
+import { Search, X, Building2 } from 'lucide-react-native'
 import type { AppSettings } from '../types'
-import { InlineNotice, LabeledInput, PillButton, Screen } from '../components/ui'
+import { InlineNotice, LabeledInput, Screen } from '../components/ui'
 import { UserManagementDetail } from '../components/UserManagementDetail'
 import { useAppTheme } from '../theme/context'
 import { changeManagedUser, isReservedUser, loadManagedProfile, loadUserManagement, mayOpenUserOrganization, UserManagementError, UserManagementOperations, userManagementScope, visibleManagedUsers, type ManagedProfile, type ManagedUser, type UserAction, type UserOrganization, type UserSnapshot } from '../lib/user-management'
@@ -124,14 +124,14 @@ function Users({ settings, onSelectOrganization }: Props) {
     }
     const user = snapshot?.users.find(user => user.id === selected)
     const rows = visibleManagedUsers(snapshot?.users || [], query, showReserved)
-    return <Screen title='Users' right={<Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search users'} onPress={() => {
+    return <Screen title='Users' onScroll={({ nativeEvent: e }) => { if (!user && shown < rows.length && e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 300) setShown(shown + 30) }} right={!user && <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search users'} onPress={() => {
         if (searchOpen) { setQuery(''); setShown(30) }
         setSearchOpen(value => !value)
-    }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface }}><Search color={theme.text} size={18} /></Pressable>} refreshing={refreshing} onRefresh={() => { if (usable()) void refresh(true, true) }}>
+    }} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder }}>{searchOpen ? <X color={theme.text} size={18} /> : <Search color={theme.text} size={18} />}</Pressable>} refreshing={refreshing} onRefresh={() => { if (usable()) void refresh(true, true) }}>
         <InlineNotice message={error} /><InlineNotice tone='success' message={notice} />
         {operations.current.locked && <InlineNotice message='Changes are locked. Pull down to review users before another action.' />}
         {busy && !snapshot && <Text style={{ color: theme.textMuted }}>Loading…</Text>}
-        {snapshot && <View style={{ flexDirection: 'row', padding: 4, gap: 4, borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }}>
+        {snapshot && !user && <View style={{ flexDirection: 'row', padding: 4, gap: 4, borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }}>
             {([
                 { label: 'Users', count: snapshot.users.filter(user => !isReservedUser(user)).length, selected: !showReserved, value: false },
                 { label: 'Reserved', count: snapshot.users.filter(isReservedUser).length, selected: showReserved, value: true },
@@ -146,13 +146,15 @@ function Users({ settings, onSelectOrganization }: Props) {
             <View key={`directory:${boundary}`} style={{ gap: 10 }}>
                 {searchOpen && <LabeledInput label='Search' value={query} onChangeText={value => { if (usable()) { setQuery(value); setShown(30) } }} autoCapitalize='none' autoCorrect={false} placeholder='Name, username, account ID or email' />}
             </View>
-            {snapshot && <Text style={{ color: theme.textMuted }}>{rows.length} matches</Text>}
             {rows.slice(0, shown).map(user => <Pressable key={user.id} accessibilityRole='button' accessibilityLabel={`Open ${user.username}`} disabled={busy} onPress={() => void select(user)} style={({ pressed }) => ({ gap: 4, paddingVertical: 11, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: theme.surfaceBorderSoft, backgroundColor: pressed ? theme.accentSoft : 'transparent' })}>
-                <Text style={{ color: theme.text, fontWeight: '600' }}>{user.name} · @{user.username}</Text>
-                <Text style={{ color: theme.textMuted, fontSize: 13 }}>{user.email || 'Email not available'} · {user.active ? 'Active' : 'Inactive'} · {user.organizations.length} organizations</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text style={{ flex: 1, color: theme.text, fontWeight: '600' }}>{user.name || '@' + user.username}</Text>
+                    {!user.active && <Text style={{ color: theme.textMuted }}>Inactive</Text>}
+                    <Building2 size={15} color={theme.textMuted} /><Text accessibilityLabel={user.organizations.length + ' organizations'} style={{ color: theme.textMuted }}>{user.organizations.length}</Text>
+                </View>
+                <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 13 }}>{[user.name && '@' + user.username, user.email].filter(Boolean).join(' · ')}</Text>
             </Pressable>)}
-            {snapshot && !rows.length && <Text style={{ color: theme.textMuted }}>No loaded accounts match these filters.</Text>}
-            {rows.length > shown && <PillButton label='Show 30 more users' disabled={busy} onPress={() => { if (usable()) setShown(shown + 30) }} />}
+            {snapshot && !rows.length && <Text style={{ color: theme.textMuted }}>No matching users</Text>}
         </>}
     </Screen>
 }

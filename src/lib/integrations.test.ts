@@ -4,7 +4,7 @@ import { siteNavigation, type SiteNavigationItem } from '../data/site-navigation
 const calls: Array<{ url: URL; init: RequestInit; settings: AppSettings }> = []
 let handle: (url: URL, init: RequestInit) => Response | Promise<Response>
 mock.module('./api', () => ({ apiFetch: async (settings: AppSettings, input: string, init: RequestInit) => { const url = new URL(input); calls.push({ url, init, settings }); return handle(url, init) } }))
-const { IntegrationError, loadIntegrations, integrationOrganization, integrationsScope, filterIntegrations, saveIntegration, removeIntegration, testIntegration, validateIntegrationDraft } = await import('./integrations')
+const { refreshedIntegrationDraft, IntegrationError, loadIntegrations, integrationOrganization, integrationsScope, filterIntegrations, saveIntegration, removeIntegration, testIntegration, validateIntegrationDraft } = await import('./integrations')
 const settings = { apiBaseUrl: 'https://api.synthetic.invalid/api', userId: 'synthetic-user', authToken: 'synthetic-session', selectedOrganizationId: 'synthetic-org', impersonationToken: '', impersonatingUserId: '' } as AppSettings
 const id = 'synthetic-destination'
 const destination = (scope = settings.selectedOrganizationId) => ({ id, orgId: scope, name: 'Alerts', kind: 'webhook', status: 'active', endpointHint: 'hooks.example/…', lastTestStatus: null })
@@ -191,4 +191,16 @@ test('successful destinations remain read-only for org missing/mismatched/malfor
 test('destination network rejection stays fatal even if organization lifecycle succeeded', async () => {
     handle = url => { if (!url.pathname.includes('/organizations/')) throw new Error('synthetic destination network failure'); return Response.json(org()) }
     await expect(page()).rejects.toThrow('could not be confirmed')
+})
+
+test('a focus refresh preserves drafts unless the destination or management access is gone', async () => {
+    const current = await page()
+    const edit = { ...draft, id }
+    expect(refreshedIntegrationDraft(draft, current)).toBe(draft)
+    expect(refreshedIntegrationDraft(edit, current)).toBe(edit)
+    expect(refreshedIntegrationDraft(edit, { ...current, canManage: false, lifecycleUnavailable: true })).toBe(edit)
+    expect(refreshedIntegrationDraft(edit, { ...current, items: [] })).toBeNull()
+    expect(refreshedIntegrationDraft(draft, { ...current, canManage: false })).toBeNull()
+    const screen = await Bun.file(import.meta.dir + '/../screens/IntegrationsScreen.tsx').text()
+    expect(screen.slice(screen.indexOf('AppState.addEventListener'), screen.indexOf('void loadIntegrations'))).not.toContain('setDraft(null)')
 })

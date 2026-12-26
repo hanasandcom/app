@@ -753,3 +753,31 @@ describe('Identity impersonation contracts', () => {
         expect(app).toContain('!!(settings.impersonatingUserId || settings.impersonationToken)')
     })
 })
+
+it('profile stats forward cancellation and distinguish denied access from an incomplete refresh', async () => {
+    const { fetchProfileStats } = await import('./api')
+    const { signal } = new AbortController()
+    const data = { counts: { organizations: 1, containers: 2, vms: 3, shares: 0, articles: 4 }, loginDays: [{ day: '2026-01-01', logins: 2 }] }
+    mockFetch(async (_, init) => {
+        expect(init?.signal).toBe(signal)
+        return Response.json(data)
+    })
+    expect(await fetchProfileStats(settings, signal)).toEqual(data)
+    mockFetch(async () => Response.json({ counts: {}, loginDays: [] }))
+    await expect(fetchProfileStats(settings)).rejects.toThrow('Profile statistics unavailable.')
+    for (const status of [401, 403]) {
+        mockFetch(async () => Response.json({}, { status }))
+        await expect(fetchProfileStats(settings)).rejects.toBeInstanceOf(AuthenticationError)
+    }
+})
+
+it('allows Notes to cancel its pending network read when hidden', async () => {
+    const controller = new AbortController()
+    mockFetch(async (_, init) => {
+        expect(init?.signal).toBe(controller.signal)
+        return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('cancelled'))))
+    })
+    const pending = fetchNotes(settings, controller.signal)
+    controller.abort()
+    await expect(pending).rejects.toThrow('cancelled')
+})

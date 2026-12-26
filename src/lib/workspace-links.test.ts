@@ -27,7 +27,7 @@ test('handoffs encode untrusted values and reject absent or malformed identities
 })
 
 test('TI administration handoffs use the owning website routes instead of dynamic search aliases', () => {
-    for (const [path, target] of Object.entries({ activity: 'activity', sources: 'sources', runs: 'runs', profiles: 'enrichment', enrichment: 'enrichment', timeliness: 'timeliness' })) {
+    for (const [path, target] of Object.entries({ activity: 'activity', sources: 'sources', runs: 'runs', enrichment: 'enrichment', timeliness: 'timeliness' })) {
         const url = new URL(websitePageUrl('https://hanasand.com', `/ti/${path}?page=2&q=actor%20name#evidence`, ''))
         expect(url.origin).toBe('https://ti.hanasand.com')
         expect(url.pathname).toBe(`/dashboard/ti/${target}`)
@@ -40,7 +40,6 @@ test('TI administration handoffs use the owning website routes instead of dynami
 
 test('website handoffs retain configured origins, base paths and record identity', () => {
     expect(websitePageUrl('https://website.synthetic.invalid/prefix/', '/ti/activity?page=2', '')).toBe('https://website.synthetic.invalid/prefix/ti/activity?page=2')
-    expect(websitePageUrl('https://website.synthetic.invalid', '/ti/profiles', 'https://intelligence.synthetic.invalid')).toBe('https://intelligence.synthetic.invalid/dashboard/ti/enrichment')
     expect(websitePageUrl('https://website.synthetic.invalid', '/ti/activity?page=2', 'https://intelligence.synthetic.invalid/prefix/')).toBe('https://intelligence.synthetic.invalid/prefix/dashboard/ti/activity?page=2')
     const path = caseWebsitePath({ caseId: 'HA-42', alertId: 'alert', organizationId: 'org' })
     expect(websitePageUrl('https://hanasand.com', path, '')).toBe(`https://hanasand.com${path}`)

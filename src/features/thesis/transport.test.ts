@@ -153,3 +153,18 @@ describe('Thesis transport and encrypted recovery', () => {
         await expect(api.review(node, true, eventId, new AbortController().signal)).rejects.toThrow('did not match')
     })
 })
+
+test('older thesis versions use an exclusive revision boundary and descend without overlap', async () => {
+    const signal = new AbortController().signal
+    let revisions = [49, 47, 45]
+    const api = createThesisApi(settings, async (_, url) => {
+        expect(url).toBe('https://thesis.invalid/api/thesis/history?before=50')
+        return Response.json(revisions.map(revision => ({ revision, title: 'Draft', saved_at: '2026-01-01', immediate: false })))
+    })
+    expect((await api.history(signal, 50)).map(item => item.revision)).toEqual(revisions)
+    for (revisions of [[50, 49], [49, 49], [47, 48]]) {
+        await expect(api.history(signal, 50)).rejects.toBeInstanceOf(ThesisError)
+    }
+    revisions = []
+    expect(await api.history(signal, 50)).toEqual([])
+})

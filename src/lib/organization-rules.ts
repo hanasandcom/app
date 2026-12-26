@@ -83,9 +83,11 @@ export async function loadOrganizationRules(settings: AppSettings, category: Rul
     if (!organization || body.organizationId !== id || !Array.isArray(body.rules)) throw new Error('The selected organization could not be verified. Reload your workspace.')
     return { scope: rulesAccountScope(settings), organization, canManage: ['owner', 'admin', 'editor'].includes(organization.role), canManageRetention: body.canManageRetention === true, rules: body.rules.map(value => rule(value)) }
 }
-export async function loadOrganizationRule(settings: AppSettings, context: RulesContext, id: string, signal: AbortSignal): Promise<RuleDetail> {
+export async function loadOrganizationRule(settings: AppSettings, context: RulesContext, id: string, signal: AbortSignal, offset = 0): Promise<RuleDetail> {
     assertScope(settings, context)
-    const body = await request(settings, `rules/${slug(id)}`, { signal })
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) throw new Error('Invalid history offset.')
+    const body = await request(settings, `rules/${slug(id)}${offset ? '?offset=' + offset : ''}`, { signal })
+    if (body.nextOffset != null && (!Number.isSafeInteger(body.nextOffset) || Number(body.nextOffset) <= offset)) throw new Error('Invalid history continuation.')
     if (body.organizationId !== context.organization.id || typeof body.canEdit !== 'boolean' || typeof body.isHistorical !== 'boolean') throw new Error('Rule access could not be verified. Reload this rule.')
     const current = rule(body.rule, true) as RuleDetail['rule']
     if (current.id.replace(/\.v\d+$/, '') !== id.replace(/\.v\d+$/, '')) throw new Error('The server returned a different rule.')
@@ -166,4 +168,13 @@ export async function previewOrganizationRule(settings: AppSettings, context: Ru
     const next = body.cursor === null ? null : object(body.cursor)
     if (!Number.isInteger(body.count) || !Number.isInteger(body.scanned) || !Array.isArray(body.events) || (next !== null && (!text(next.id) || !text(next.time)))) throw new Error('The preview returned an unexpected response.')
     return { count: Number(body.count), scanned: Number(body.scanned), events: body.events.slice(0, 100).map(item => { const row = object(item); return { id: text(row.id), timestamp: text(row.timestamp), normalized: object(row.normalized) } }), cursor: next ? { time: text(next.time), id: text(next.id) } : null }
+}
+
+export async function olderRuleHistory(settings: AppSettings, context: RulesContext, detail: RuleDetail, signal: AbortSignal) {
+    if (detail.scope !== context.scope || detail.organizationId !== context.organization.id) throw new Error('The workspace changed.')
+    if (detail.nextOffset === null) return detail
+    const page = await loadOrganizationRule(settings, context, detail.rule.id, signal, detail.nextOffset)
+    if (page.rule.version !== detail.rule.version || page.isHistorical !== detail.isHistorical) throw new Error('Rule changed. Reopen it to refresh history.')
+    const seen = new Set(detail.audit.map(event => event.id))
+    return { ...detail, audit: [...detail.audit, ...page.audit.filter(event => !seen.has(event.id))], nextOffset: page.nextOffset }
 }

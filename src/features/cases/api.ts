@@ -44,6 +44,11 @@ export function caseServices(s: AppSettings, options: Options = {}) {
         // Merged case aliases may resolve to a different canonical HA number; preserve that response identity.
         return item
     }
+    async function verifiedDetail(id: string, signal: AbortSignal) {
+        const item = await detail(id, signal)
+        if (item.incomplete.length) throw new CaseError('Refresh the complete case before making changes.', 409)
+        return item
+    }
     const repositories = async (signal: AbortSignal) => rows((await request(s, `cases/repositories?${query(s)}`, signal, options)).body.items).map(v => parseRepository(v, s))
     const development = async (id: string, offset: number, signal: AbortSignal) => {
         if (!Number.isSafeInteger(offset) || offset < 0 || offset > 9999999) throw new CaseError('Invalid development history page.')
@@ -70,7 +75,7 @@ export function caseServices(s: AppSettings, options: Options = {}) {
             return r.id === org && r.lifecycleStatus === 'active' && ['owner', 'admin'].includes(text(r.role))
         },
         async update(id: string, change: CaseChange, signal: AbortSignal, current: Guard) {
-            writer(s, current, signal); const body = changeBody(change), fresh = await detail(id, signal)
+            writer(s, current, signal); const body = changeBody(change), fresh = await verifiedDetail(id, signal)
             writer(s, current, signal)
             if (!fresh.canManage || fresh.id !== caseId(id)) throw new CaseError('Refresh the current manageable case.', 403)
             if (body.confirmResolutionId && (!needsHumanReview(fresh) || fresh.resolution?.id !== body.confirmResolutionId)) throw new CaseError('Resolution changed. Refresh before confirming.', 409)
@@ -78,7 +83,7 @@ export function caseServices(s: AppSettings, options: Options = {}) {
         },
         async merge(target: string, sources: string[], signal: AbortSignal, current: Guard) {
             writer(s, current, signal); const body = mergeIds(target, sources)
-            const all = await Promise.all([body.targetId, ...body.sourceIds].map(id => detail(id, signal)))
+            const all = await Promise.all([body.targetId, ...body.sourceIds].map(id => verifiedDetail(id, signal)))
             writer(s, current, signal)
             if (all.some((c, i) => !c.canManage || c.id !== [body.targetId, ...body.sourceIds][i] || c.automationId !== all[0].automationId)) throw new CaseError('Select current manageable cases for the same health check.', 409)
             const r = await request(s, `cases/monitoring/merge?${query(s)}`, signal, options, 'POST', body)
@@ -96,7 +101,7 @@ export function caseServices(s: AppSettings, options: Options = {}) {
         async link(id: string, repository: string, commit: string, signal: AbortSignal, current: Guard) {
             writer(s, current, signal)
             if (!/^[a-f0-9]{40,64}$/i.test(commit)) throw new CaseError('Choose a commit from current history.')
-            const fresh = await detail(id, signal)
+            const fresh = await verifiedDetail(id, signal)
             writer(s, current, signal)
             if (fresh.id !== caseId(id)) throw new CaseError('Case identity changed. Refresh before linking.', 409)
             await repositoryAuthority(repository, signal, current)

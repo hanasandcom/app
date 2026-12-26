@@ -215,3 +215,14 @@ describe('existing Identity session contracts', () => {
         await expect(fetchAccountSessions(settings)).rejects.toThrow('invalid list')
     })
 })
+
+it('cancels all pending account reads together when Profile goes inactive', async () => {
+    const { fetchAccountIdentity, fetchAccountPasskeys, fetchAccountSshKeys } = await import('./profile-api')
+    const controller = new AbortController()
+    response = () => Response.json({ sessions: [], passkeys: [], keys: [] })
+    const reads = [fetchAccountIdentity, fetchAccountPasskeys, fetchAccountSessions, fetchAccountSshKeys].map(load => load(settings, controller.signal))
+    controller.abort()
+    expect(calls).toHaveLength(4)
+    expect(calls.every(call => call.init.signal?.aborted)).toBe(true)
+    await Promise.all(reads)
+})

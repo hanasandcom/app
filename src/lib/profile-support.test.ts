@@ -3,7 +3,7 @@ import type { AppSettings } from '../types'
 import type { SupportTicket } from './profile-api'
 let calls: Array<{ url: string; init: RequestInit }> = []
 let respond = () => Response.json({ tickets: [] })
-mock.module('react-native', () => ({ Platform: { OS: 'ios' }, Alert: {}, Image: 'Image', Text: 'Text', TextInput: 'TextInput', View: 'View' }))
+mock.module('react-native', () => ({ Platform: { OS: 'ios' }, Alert: {}, Pressable: 'Pressable', Image: 'Image', Text: 'Text', TextInput: 'TextInput', View: 'View' }))
 mock.module('react-native-passkeys', () => ({ create: async () => null, isSupported: () => false }))
 mock.module('./api', () => ({
     identityApiUrl: () => { throw new Error('Support must not use Identity routes.') },
@@ -156,6 +156,7 @@ test('ticket paths accept UUID versions1–8 instead of artificially rejecting v
 
 // The navigation transition is the same state used by the panel's conditional
 // list/conversation/composer rendering. GUI coverage uses the100-ticket fixture.
+mock.module('lucide-react-native', () => ({ ChevronLeft: 'ChevronLeft', RotateCw: 'RotateCw', Plus: 'Plus', Search: 'Search', X: 'X' }))
 mock.module('expo-crypto', () => ({ randomUUID: () => id }))
 mock.module('../components/VoiceTextInput', () => ({ VoiceTextInput: () => null }))
 mock.module('../components/ui', () => ({ GlassCard: 'GlassCard', InlineNotice: 'InlineNotice', PillButton: 'PillButton', SectionTitle: 'SectionTitle' }))

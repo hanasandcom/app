@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, type ReactNode, useMemo, 
 import { Alert, Modal, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
-import { Clock3, Filter, X } from 'lucide-react-native'
+import { CalendarDays, Clock3, Filter, X } from 'lucide-react-native'
 import { Screen, PillButton } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import { spacing } from '../theme/tokens'
@@ -48,11 +48,15 @@ export function PublicStatusScreen() {
         request.current?.abort()
         const controller = new AbortController()
         request.current = controller
+        const timer = setTimeout(() => {
+            if (request.current === controller && !controller.signal.aborted) { controller.abort(); setError(true) }
+        }, 15000)
         try {
             const response = await fetch(`https://status.hanasand.com/api/status?${includeHistory ? 'history=true' : 'summary=true'}`, { signal: controller.signal, cache: 'no-store', credentials: 'omit', headers: { Accept: 'application/json' } })
             if (!response.ok) throw new Error(`Status request failed (${response.status}).`)
             const raw = await response.json() as Partial<Feed>
             if (!Array.isArray(raw.checks)) throw new Error('Invalid status response.')
+            if (controller.signal.aborted) return
             const previous = feedRef.current
             const next = normalizeFeed(includeHistory ? raw : { ...raw, history: previous?.history || [], incidents: previous?.incidents || [] }, previous)
             feedRef.current = next
@@ -60,12 +64,12 @@ export function PublicStatusScreen() {
             setError(false)
         } catch {
             if (!controller.signal.aborted) setError(true)
-        }
+        } finally { clearTimeout(timer) }
     }, [])
 
     useFocusEffect(useCallback(() => {
         void refresh(!feedRef.current)
-        const interval = setInterval(() => void refresh(false), 30_000)
+        const interval = setInterval(() => void refresh(!feedRef.current), 30_000)
         return () => { clearInterval(interval); request.current?.abort() }
     }, [refresh]))
 
@@ -77,7 +81,7 @@ export function PublicStatusScreen() {
 
     return <StatusClock><Screen title='Status' right={!incidentsOpen && (
         <Pressable accessibilityRole='button' accessibilityLabel='Filter services by category' accessibilityState={{ expanded: filterOpen }} hitSlop={5} onPress={() => setFilterOpen(true)} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: border, borderRadius: 19 }}><Filter size={17} color={muted} /></Pressable>
-    )} refreshing={pulling} onRefresh={() => { setPulling(true); void refresh(incidentsOpen).finally(() => setPulling(false)) }} contentStyle={{ gap: spacing.lg, paddingBottom: 36 }}>
+    )} refreshing={pulling} onRefresh={() => { setPulling(true); void refresh(incidentsOpen || !feedRef.current).finally(() => setPulling(false)) }} contentStyle={{ gap: spacing.lg, paddingBottom: 36 }}>
         {incidentsOpen ? <>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <Text style={{ color: theme.text, fontSize: 20, fontWeight: '600' }}>Incident history</Text>
@@ -97,7 +101,10 @@ export function PublicStatusScreen() {
             </View>}
             <View style={{ gap: spacing.md }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 10 }}>
-                    <Text style={{ color: muted, fontSize: 13, lineHeight: 19 }}>Uptime over the past 90 days</Text>
+                    <View accessible accessibilityLabel='90-day uptime' style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                        <CalendarDays size={15} color={muted} />
+                        <Text style={{ color: muted, fontSize: 13 }}>90d</Text>
+                    </View>
                     <CheckedAt value={feed?.last_verified_at} size={13} />
                 </View>
                 {error && feed && <Text style={{ color: muted, fontSize: 12 }}>Showing saved results</Text>}
@@ -143,7 +150,7 @@ function StatusRow({ check, feed, theme, last }: { check: Check; feed: Feed; the
             {history.map(({ date, status: dayStatus, row }) => <Pressable key={date} accessibilityRole='button' accessibilityLabel={`${date}: ${historyLabel(dayStatus)}${row?.samples ? `, ${row.samples} checks` : ''}`} onPress={() => Alert.alert(`${date} · ${name}`, `${historyLabel(dayStatus)}${row?.samples ? ` · ${((Number(row.healthy_samples) / Number(row.samples)) * 100).toFixed(2)}% healthy across ${row.samples} checks` : ''}${row?.history_backfilled ? '\nOwner-provided historical reconstruction; original monitor samples are missing.' : ''}`)} style={{ flex: 1, borderRadius: 2, backgroundColor: colors[dayStatus] || colors.unknown }} />)}
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, columnGap: 14 }}>
-            <Text style={{ color: theme.textMuted, fontSize: 12 }}>90 days ago</Text><Text style={{ color: theme.textMuted, fontSize: 12 }}>{uptime} uptime</Text><Text style={{ color: theme.textMuted, fontSize: 12 }}>Today</Text>
+            <Text style={{ color: theme.textMuted, fontSize: 12 }}>−90d</Text><Text style={{ color: theme.textMuted, fontSize: 12 }}>{uptime} uptime</Text><Text style={{ color: theme.textMuted, fontSize: 12 }}>Today</Text>
             <CheckedAt value={check.checked_at} />
             {check.service !== 'docker' && status !== 'unknown' && check.latency_ms !== undefined && <Text style={{ color: theme.textMuted, fontSize: 12 }}>{Number(check.latency_ms) < 1 ? '<1ms' : `${Math.round(Number(check.latency_ms))}ms`}</Text>}
         </View>

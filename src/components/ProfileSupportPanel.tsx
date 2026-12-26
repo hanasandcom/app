@@ -1,6 +1,8 @@
+import { IconAction } from './CompactControls'
+import { ChevronLeft, Plus, RotateCw } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from './VoiceTextInput'
-import { Image, Alert, View, type TextInputProps } from 'react-native'
+import { Image, Alert, Pressable, View, type TextInputProps } from 'react-native'
 import { Text } from './LocalizedText'
 import { randomUUID } from 'expo-crypto'
 import type { AppSettings } from '../types'
@@ -127,11 +129,10 @@ export function ProfileSupportPanel({ settings, revision, active }: { settings: 
         } finally { submitting.current = false; if (mounted.current) { renewInputs(); setBusy(false) } }
     }
     return <GlassCard style={{ gap: spacing.md }}>
-        <SectionTitle eyebrow='Account' title={mode === 'list' ? 'Support conversations' : mode === 'new' ? 'New support ticket' : ticket?.subject || 'Conversation'} />
-        <View style={styles.row}>
-            {mode !== 'list' && <PillButton label='Back to conversations' disabled={busy} onPress={() => { if (!submitting.current) { renewInputs(); setNavigation(supportNavigation(navigation, 'back')) } }} />}
-            {(mode === 'list' || mode === 'conversation' && ticket?.status === 'closed' || uncertain === 'create') && <PillButton label={mode === 'list' && !ticketId && draft ? 'Continue new ticket' : uncertain === 'create' && mode === 'new' ? 'Start another ticket' : 'New support ticket'} disabled={busy} onPress={newTicket} />}
-            <PillButton key={`refresh:${inputKey}`} label={mode === 'conversation' ? 'Refresh conversation' : 'Refresh conversations'} disabled={loading || busy} onPress={refresh} />
+        <View style={[styles.row, { alignItems: 'center' }]}>
+            {mode !== 'list' && <IconAction icon={ChevronLeft} label='Back to conversations' disabled={busy} onPress={() => { if (!submitting.current) { renewInputs(); setNavigation(supportNavigation(navigation, 'back')) } }} />}
+            {(mode === 'list' || mode === 'conversation' && ticket?.status === 'closed' || uncertain === 'create') && <IconAction icon={Plus} label={mode === 'list' && !ticketId && draft ? 'Continue new ticket' : uncertain === 'create' && mode === 'new' ? 'Start another ticket' : 'New support ticket'} disabled={busy} onPress={newTicket} />}
+            {(!!uncertain || conflict || !!error || !!messagesError) && <IconAction icon={RotateCw} key={`refresh:${inputKey}`} label={mode === 'conversation' ? 'Refresh conversation' : 'Refresh conversations'} disabled={loading || busy} onPress={refresh} />}
         </View>
         <InlineNotice message={error || messagesError} />
         <InlineNotice message={notice} tone='success' />
@@ -140,13 +141,12 @@ export function ProfileSupportPanel({ settings, revision, active }: { settings: 
         {conflict && <Text style={styles.meta}>The conversation changed. Refresh and review it before submitting. Your draft is kept.</Text>}
         {loading && !tickets.length && <Text accessibilityRole='progressbar' style={styles.meta}>Loading conversations…</Text>}
         {mode === 'list' && !loading && !error && !tickets.length && <Text style={styles.meta}>No support tickets yet.</Text>}
-        {mode === 'list' && tickets.map(row => <View key={row.id} style={styles.item}>
+        {mode === 'list' && tickets.map(row => <Pressable accessibilityRole='button' disabled={busy} onPress={() => select(row)} key={row.id} style={styles.item}>
             <Text style={styles.title}>{row.subject}</Text><Text style={styles.meta}>{row.status} · {date(row.updated_at)}</Text>
-            <Text style={styles.meta}>{row.last_message || 'No messages yet'}</Text>
-            <PillButton small label={ticketId === row.id ? 'Selected conversation' : 'Read conversation'} disabled={busy} tone={ticketId === row.id ? 'accent' : 'default'} onPress={() => select(row)} />
-        </View>)}
+            {!!row.last_message && <Text numberOfLines={2} style={styles.meta}>{row.last_message}</Text>}
+        </Pressable>)}
         {mode !== 'list' && <View key={`support-form:${inputKey}:${ticketId}:${mode}`} style={styles.item}>
-            <SectionTitle eyebrow='Support' title={ticketId ? ticket?.subject || 'Conversation' : 'New ticket'} />
+            <SectionTitle title={ticketId ? ticket?.subject || 'Conversation' : 'New ticket'} />
             {messagesLoading && !messages.length && <Text accessibilityRole='progressbar' style={styles.meta}>Loading conversation…</Text>}
             {messages.map(row => <View key={row.id} style={styles.item}><Text style={styles.title}>{row.sender_name || (row.sender_id === settings.userId ? 'You' : 'Support')}</Text><Text selectable style={styles.meta}>{row.body}</Text>{!!row.screenshot_jpeg && <Image resizeMode='contain' source={{ uri: 'data:image/jpeg;base64,' + row.screenshot_jpeg }} style={{ width: '100%', height: 360 }} />}<Text style={styles.meta}>{date(row.created_at)}</Text></View>)}
             {ticket?.status === 'closed' ? <>

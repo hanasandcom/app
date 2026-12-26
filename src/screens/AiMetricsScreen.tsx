@@ -1,3 +1,5 @@
+import { Cpu, MemoryStick, Gpu, Zap, Gauge, Server, Layers, BatteryCharging } from 'lucide-react-native'
+import { Metric } from '../components/CompactControls'
 import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
 import { AppState, ScrollView, View } from 'react-native'
@@ -20,10 +22,10 @@ function MetricsWorkspace({ settings, live, onViewLogs }: { settings: AppSetting
     const focused = useIsFocused(), scroll = useRef<ScrollView>(null)
     const [revision, setRevision] = useState(0), [foreground, setForeground] = useState(AppState.currentState === 'active')
     const [clients, setClients] = useState<AiMetricsClient[]>([]), [economics, setEconomics] = useState<AiMetricsEconomics | null>(null), [containers, setContainers] = useState<AiContainers | null>(null)
-    const [errors, setErrors] = useState<string[]>([]), [connection, setConnection] = useState('disconnected'), [participants, setParticipants] = useState<number | null>(null)
+    const [errors, setErrors] = useState<string[]>([]), [connection, setConnection] = useState('disconnected'), [, setParticipants] = useState<number | null>(null)
     const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [needsReview, setNeedsReview] = useState(false)
     const [selected, setSelected] = useState(''), [messages, setMessages] = useState<AiTestMessage[]>([]), [partial, setPartial] = useState(''), [testStatus, setTestStatus] = useState('Ready for a reviewed test.')
-    const [displayEpoch, setDisplayEpoch] = useState(0), [lastRead, setLastRead] = useState('')
+    const [displayEpoch, setDisplayEpoch] = useState(0), [, setLastRead] = useState('')
     const epoch = useRef(0), active = useRef(false), authBlocked = useRef(false), uncertain = useRef(false), pending = useRef(false), reading = useRef(false), snapshot = useRef(false)
     const readController = useRef<AbortController | null>(null), sessionController = useRef<AbortController | null>(null), testController = useRef<AbortController | null>(null)
     const target = useRef(''), history = useRef<AiTestMessage[]>([]), conversation = useRef(''), latestClients = useRef<AiMetricsClient[]>([]), manual = useRef(false)
@@ -36,8 +38,8 @@ function MetricsWorkspace({ settings, live, onViewLogs }: { settings: AppSetting
         if (pending.current) { uncertain.current = true; setNeedsReview(true) }
         readController.current?.abort(); sessionController.current?.abort(); testController.current?.abort()
         snapshot.current = false; reading.current = false; pending.current = false
-        setBusy(false); setLoading(false); setClients([]); latestClients.current = []
-        setEconomics(null); setContainers(null); setParticipants(null); setConnection('disconnected'); clearTest()
+        setBusy(false); setLoading(false); latestClients.current = []
+        setParticipants(null); setConnection('disconnected'); clearTest()
     }
     useEffect(() => {
         const subscription = AppState.addEventListener('change', state => {
@@ -147,30 +149,34 @@ function MetricsWorkspace({ settings, live, onViewLogs }: { settings: AppSetting
     function closeTest() { stopTest(); pending.current = false; setBusy(false); clearTest(); setDisplayEpoch(++epoch.current); setRevision(value => value + 1) }
     const summary = aiSummary(clients), testDisabled = !active.current || busy || needsReview || authBlocked.current || connection !== 'connected' || !snapshot.current || Boolean(settings.impersonationToken || settings.impersonatingUserId)
     const pullRefresh = useScreenRefresh(loading, busy, manualRefresh)
-    return <Screen title='AI Metrics' subtitle='Model clients and AI operations' scrollViewRef={scroll}
+    return <Screen title='AI Metrics' scrollViewRef={scroll}
         {...pullRefresh}>
         {errors.map((error, index) => <InlineNotice key={`${error}:${index}`} message={error} />)}
         {needsReview && <InlineNotice message='Refresh and review before another test. A submitted prompt may still be running. No test is retried automatically.' />}
         {selected && <AiMetricsPrompt key={selected} clientName={selected} epoch={displayEpoch} disabled={testDisabled} busy={busy} status={testStatus} messages={messages} partial={partial} onSend={send} onStop={stopTest} onClose={closeTest} />}
         <GlassCard style={{ gap: 12 }}>
-            <SectionTitle title='Live model telemetry' eyebrow={connection} body={loading ? 'Refreshing telemetry…' : `Last HTTP refresh: ${lastRead || 'Unavailable'}`} />
-            <AiMetricsText>Viewers: {participants ?? 'Unavailable'} · {clients.length} reported clients</AiMetricsText>
-            <AiMetricsText>RAM {aiPercent(summary.ram)} · CPU {aiPercent(summary.cpu)} · GPU {aiPercent(summary.gpu)}</AiMetricsText>
-            <AiMetricsText>Average throughput {aiValue(summary.tps, ' TPS')}{'\n'}Lanes: {aiValue(summary.active, '', 0)} active · {aiValue(summary.available, '', 0)} available / {aiValue(summary.maximum, '', 0)}</AiMetricsText>
-            <AiMetricsText>GPU power {aiValue(summary.watts, ' W')} · Reported monthly GPU energy {aiValue(summary.monthlyKwh, ' kWh', 2)}</AiMetricsText>
-            {connection !== 'connected' && <AiMetricsText>Telemetry is disconnected. Refresh to reconnect; model health is not inferred from cached values.</AiMetricsText>}
+            <View style={{ flexDirection: 'row', gap: 16, flexWrap: 'wrap' }}>
+                <Metric icon={Server} label='Clients' value={clients.length + ' · ' + connection} />
+                {summary.tps != null && <Metric icon={Gauge} label='Average throughput' value={aiValue(summary.tps, ' TPS')} />}
+                {summary.maximum != null && summary.active != null && <Metric icon={Layers} label='Active lanes' value={summary.active + '/' + summary.maximum} />}
+                {summary.cpu != null && <Metric icon={Cpu} label='CPU' value={aiPercent(summary.cpu)} />}
+                {summary.ram != null && <Metric icon={MemoryStick} label='Memory' value={aiPercent(summary.ram)} />}
+                {summary.gpu != null && <Metric icon={Gpu} label='GPU' value={aiPercent(summary.gpu)} />}
+                {summary.watts != null && <Metric icon={Zap} label='GPU power' value={aiValue(summary.watts, ' W')} />}
+                {summary.monthlyKwh != null && <Metric icon={BatteryCharging} label='Monthly GPU energy' value={aiValue(summary.monthlyKwh, ' kWh/mo', 2)} />}
+            </View>
         </GlassCard>
-        {economics ? <AiMetricsQueue economics={economics} /> : <InlineNotice message='Response timing and work queue are unavailable.' />}
+        {economics && <AiMetricsQueue economics={economics} />}
         <AiMetricsClients clients={clients} selected={selected} disabled={busy || needsReview || authBlocked.current || Boolean(settings.impersonationToken || settings.impersonatingUserId)} onTest={choose} />
-        <GlassCard style={{ gap: 12 }}>
-            <SectionTitle title='AI container health' eyebrow={containers?.generatedAt || 'Sample time unavailable'} />
+        {containers && <GlassCard style={{ gap: 12 }}>
+            <SectionTitle title='Containers' />
             {!!containers?.unavailable && <InlineNotice message={containers.unavailable} />}
             {containers?.items.map(container => <View key={container.id || container.name} style={{ gap: 8 }}>
                 <AiMetricsText>{container.name} · {container.health}{'\n'}{container.image} · {container.status}</AiMetricsText>
-                {onViewLogs && <PillButton small label='View logs on website' onPress={() => onViewLogs(container.name)} />}
+                {onViewLogs && <PillButton small label='Logs' onPress={() => onViewLogs(container.name)} />}
             </View>)}
-            {!containers?.items.length && <AiMetricsText>No AI container telemetry is available.</AiMetricsText>}
-        </GlassCard>
+            {!containers?.items.length && <AiMetricsText>No container readings.</AiMetricsText>}
+        </GlassCard>}
     </Screen>
 }
 function safeError(cause: unknown) { return cause instanceof AiMetricsError ? cause.message : 'AI operations are unavailable. Refresh to try again.' }

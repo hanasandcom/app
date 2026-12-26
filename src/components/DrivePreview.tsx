@@ -1,3 +1,4 @@
+import { ReadRetry } from './ReadRetry'
 import { openBrowserAsync } from 'expo-web-browser'
 import { LockKeyhole } from 'lucide-react-native'
 import { useEffect, useMemo, useState } from 'react'
@@ -41,9 +42,7 @@ export function DrivePreview({ item, style, expanded = false, onStatus }: { onSt
             <Pressable accessibilityRole='button' onPress={() => void openBrowserAsync(item.viewUrl)}>
                 <Text style={{ color: theme.text }}>Open in Drive</Text>
             </Pressable>
-            {expanded && <Pressable accessibilityRole='button' onPress={() => { setRestricted(false); setLoaded(false); setAttempt(0) }}>
-                <Text style={{ color: theme.textMuted }}>Retry preview</Text>
-            </Pressable>}
+            {expanded && !restricted && sources.length > 0 && <ReadRetry read={() => setAttempt(0)} />}
         </View>}
     </View>
 }

@@ -1331,11 +1331,11 @@ export async function fetchDesktopScreenshot(settings: AppSettings) {
     }
 }
 
-export async function fetchNotes(settings: AppSettings) {
+export async function fetchNotes(settings: AppSettings, signal?: AbortSignal) {
     requireAppAuth(settings, 'load notes')
 
     const response = await apiFetch(settings, joinUrl(settings.apiBaseUrl, 'notes'), {
-        headers: headers(settings),
+        headers: headers(settings), signal,
     })
     const body = await response.json().catch(() => null)
     if (!response.ok) {
@@ -1351,13 +1351,17 @@ export type MobileProfileStats = {
     counts: { organizations: number; containers: number; vms: number; shares: number; articles: number }
 }
 
-export async function fetchProfileStats(settings: AppSettings): Promise<MobileProfileStats> {
+export async function fetchProfileStats(settings: AppSettings, signal?: AbortSignal): Promise<MobileProfileStats> {
     requireAppAuth(settings, 'load profile details')
-    const response = await apiFetch(settings, joinUrl(settings.apiBaseUrl, `user/${segment(settings.userId)}/profile-stats`), { headers: headers(settings) })
+    const response = await apiFetch(settings, joinUrl(settings.apiBaseUrl, `user/${segment(settings.userId)}/profile-stats`), { headers: headers(settings), signal })
     const body = await response.json().catch(() => ({}))
+    if (response.status === 401 || response.status === 403) throw new AuthenticationError('Profile statistics unavailable.')
     if (!response.ok) throw new Error(String((body as { error?: string }).error || 'Unable to load profile details.'))
     const value = asRecord(body)
     const counts = asRecord(value.counts)
+    if (!Array.isArray(value.loginDays) || ['organizations', 'containers', 'vms', 'shares', 'articles'].some(key => numberValue(counts[key]) == null)) {
+        throw new Error('Profile statistics unavailable.')
+    }
     return {
         loginDays: Array.isArray(value.loginDays) ? value.loginDays.map(item => {
             const day = asRecord(item)
@@ -1557,7 +1561,7 @@ export async function fetchAutomationOverview(settings: AppSettings, scope?: 'pe
     const timeout = setTimeout(() => controller.abort(), automationReadTimeoutMs)
     let response: Response
     try {
-        response = await apiFetch(settings, joinUrl(settings.apiBaseUrl, `automations${scope ? '?scope=personal' : ''}`), { headers: headers(settings), signal: controller.signal })
+        response = await apiFetch(settings, joinUrl(settings.apiBaseUrl, `automations?view=list${scope ? '&scope=personal' : ''}`), { headers: headers(settings), signal: controller.signal })
     } catch (error) {
         if (controller.signal.aborted) throw new Error('Loading automations timed out. Check your connection and try again.', { cause: error })
         throw error

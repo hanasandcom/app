@@ -117,9 +117,9 @@ function list<T>(payload: Record<string, unknown>, key: string): T[] {
     return payload[key] as T[]
 }
 
-export const fetchAccountIdentity = (settings: AppSettings) => accountRequest<AccountIdentity>(settings, `user/${encodeURIComponent(settings.userId)}`)
+export const fetchAccountIdentity = (settings: AppSettings, signal?: AbortSignal) => accountRequest<AccountIdentity>(settings, `user/${encodeURIComponent(settings.userId)}`, { signal })
 export const updateAccountIdentity = (settings: AppSettings, name: string, username: string) => accountRequest<AccountIdentity>(settings, 'user/self', { method: 'PUT', body: JSON.stringify({ name: name.trim(), username: username.trim() }) })
-export const fetchAccountSessions = async (settings: AppSettings) => list<AccountSession>(await accountRequest(settings, 'auth/sessions'), 'sessions')
+export const fetchAccountSessions = async (settings: AppSettings, signal?: AbortSignal) => list<AccountSession>(await accountRequest(settings, 'auth/sessions', { signal }), 'sessions')
 export async function revokeAccountSession(settings: AppSettings, tokenId: number) {
     const result = await accountRequest<{ revoked: boolean }>(settings, `auth/sessions/${tokenId}`, { method: 'DELETE' })
     if (result.revoked !== true) throw new Error('This session could not be revoked. Refresh sessions and try again.')
@@ -142,7 +142,7 @@ export async function logOutCurrentAccountSession(settings: AppSettings, clearLo
     return { serverRevoked }
 }
 export const revokeOtherAccountSessions = (settings: AppSettings) => accountRequest(settings, 'auth/sessions/revoke', { method: 'POST', body: JSON.stringify({ keep_current: true }) })
-export const fetchAccountPasskeys = async (settings: AppSettings) => list<AccountPasskey>(await accountRequest(settings, 'auth/passkeys'), 'passkeys')
+export const fetchAccountPasskeys = async (settings: AppSettings, signal?: AbortSignal) => list<AccountPasskey>(await accountRequest(settings, 'auth/passkeys', { signal }), 'passkeys')
 export const removeAccountPasskey = (settings: AppSettings, id: string) => accountRequest(settings, `auth/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' })
 export const renameAccountPasskey = (settings: AppSettings, id: string, label: string) => accountRequest(settings, `auth/passkeys/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ label: label.trim() }) })
 export const nativePasskeysSupported = () => (Platform.OS === 'ios' || Platform.OS === 'android') && isSupported()
@@ -156,7 +156,7 @@ export async function registerAccountPasskey(settings: AppSettings) {
         method: 'POST', body: JSON.stringify({ challengeId: options.challengeId, credential, label: Platform.OS === 'ios' ? 'Passkey iPhone' : 'Passkey Android' }),
     })
 }
-export const fetchAccountSshKeys = async (settings: AppSettings) => list<AccountSshKey>(await accountRequest(settings, 'user/self/ssh-keys'), 'keys')
+export const fetchAccountSshKeys = async (settings: AppSettings, signal?: AbortSignal) => list<AccountSshKey>(await accountRequest(settings, 'user/self/ssh-keys', { signal }), 'keys')
 export const addAccountSshKey = (settings: AppSettings, name: string, publicKey: string) => accountRequest(settings, 'user/self/ssh-keys', { method: 'POST', body: JSON.stringify({ name: name.trim(), publicKey: publicKey.trim() }) })
 export const removeAccountSshKey = (settings: AppSettings, id: number) => accountRequest(settings, `user/self/ssh-keys/${id}`, { method: 'DELETE' })
 // In-memory scope only. Never log or persist this credential-bearing key.
@@ -247,10 +247,10 @@ export async function fetchOrganizationsWithRetry(settings: AppSettings, signal?
     }
 }
 export const organizationPath = (id: string, suffix: string) => `organizations/${encodeURIComponent(id)}/${suffix}`
-export const fetchOrganizationMembers = async (settings: AppSettings, id: string) => list<OrganizationMember>(await accountRequest(settings, organizationPath(id, 'members')), 'members')
-export const fetchOrganizationInvites = async (settings: AppSettings, id: string) => list<OrganizationInvite>(await accountRequest(settings, organizationPath(id, 'invites')), 'invites')
-export async function fetchOrganizationSettings(settings: AppSettings, id: string): Promise<OrganizationSettings> {
-    const payload = await accountRequest<{ settings: OrganizationSettings; organization?: Organization }>(settings, organizationPath(id, 'settings'))
+export const fetchOrganizationMembers = async (settings: AppSettings, id: string, signal?: AbortSignal) => list<OrganizationMember>(await accountRequest(settings, organizationPath(id, 'members'), { signal }), 'members')
+export const fetchOrganizationInvites = async (settings: AppSettings, id: string, signal?: AbortSignal) => list<OrganizationInvite>(await accountRequest(settings, organizationPath(id, 'invites'), { signal }), 'invites')
+export async function fetchOrganizationSettings(settings: AppSettings, id: string, signal?: AbortSignal): Promise<OrganizationSettings> {
+    const payload = await accountRequest<{ settings: OrganizationSettings; organization?: Organization }>(settings, organizationPath(id, 'settings'), { signal })
     return { ...payload.settings, name: payload.organization?.name ?? payload.settings?.name, slug: payload.organization?.slug ?? payload.settings?.slug }
 }
 

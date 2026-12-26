@@ -1,20 +1,32 @@
+import { menuLabels } from './menu-labels'
 import type { SiteNavigationItem } from '../data/site-navigation'
 
 export function shortcutRoutes(items: SiteNavigationItem[], text: string) {
     const input = text.trim().toLowerCase()
     if (!input || /[\r\n]/.test(input)) return []
-    const query = input.replace(/^(?:(?:can|could|would) you |kan du )?(?:please )?(?:go to|open|take me to|gå til|åpne|ir a|abre) (?:the )?/, '')
+    const query = input.replace(/^(?:(?:can|could|would) you |kan du )?(?:please )?(?:go to|open|show(?: me)?|take me to|gå til|åpne|vis|ir a|abre) (?:the )?/, '')
     if (!query || (!query.startsWith('/') && query.includes('?'))) return []
+    // These permanent tabs may be absent from the server's page list.
+    if (query === 'feed') return [{ item: { label: 'Feed', path: '/ti', tab: 'Intelligence' as const }, score: 5 }]
+    if (query === 'images') return [{ item: { label: 'Images', path: '/images', tab: 'Images' as const }, score: 5 }]
+    if (query === 'infra') return [{ item: { label: 'Infra', path: '/vms', tab: 'VirtualMachines' as const }, score: 5 }]
     const matches = new Map<string, { item: SiteNavigationItem; score: number }>()
     function visit(item: SiteNavigationItem) {
+        item.shortcuts?.forEach(visit)
         if (item.items) return item.items.forEach(visit)
         if (!item.path || !item.path.startsWith('/') || item.path.startsWith('//') || item.path.includes('\\') || /^\/(?:logout|login\/identity-callback)(?:[/?#]|$)/i.test(item.path)) return
         const path = item.path.toLowerCase()
         const title = item.label.toLowerCase()
-        const score = item.path === text.trim() ? 6 : path === query ? 5 : path.slice(1) === query ? 4
-            : path === '/vms' && ['virtual machines', 'virtuelle maskiner', 'máquinas virtuales'].includes(query) ? 3
-                : title === query ? 2
-                    : title.includes(query) || path.includes(query) ? 1 : 0
+        const vmAlias = path === '/vms' && ['virtual machines', 'virtuelle maskiner', 'máquinas virtuales'].includes(query)
+        const sheet = path.startsWith('/thesis?sheet=')
+        let score = 0
+        if (item.path === text.trim()) score = 7
+        else if (path === query || vmAlias || (sheet && query === 'thesis ' + title)) score = 6
+        else if (!sheet && (title === query || menuLabels[path]?.toLowerCase() === query)) score = 5
+        else if (path.slice(1) === query && query !== 'organizations') score = 4
+        else if (query === 'overview' && path === '/organizations') score = 3
+        else if (sheet && title === query) score = 2
+        else if (title.includes(query) || path.includes(query)) score = 1
         if (score > (matches.get(item.path)?.score ?? 0)) matches.set(item.path, { item, score })
     }
     items.forEach(visit)
@@ -32,4 +44,17 @@ export function shortcutExpired(now: number, lastInteraction: number, messages: 
         if (row.role === 'user' && row.createdAt > latest && row.createdAt <= now) latest = row.createdAt
     }
     return !latest || now - latest >= 60 * 60 * 1000
+}
+
+// Only the floating shortcut treats a bare page name as a navigation command.
+export function chatChoices(items: SiteNavigationItem[], input: string, shortcut: boolean) {
+    const command = input.trim().replace(/^(?:(?:can|could|would) you |kan du )?(?:please )?/i, '')
+    const match = command.match(/^(?:go to|open|show(?: me)?|take me to|gå til|åpne|vis|ir a|abre)\s+(?:the |la |el )?(.+?)(?: tab| page| fanen|[- ]?siden|-fanen)?[.!?]*$/i)
+    if (!match && !shortcut) return []
+    const query = match?.[1] ?? command
+    const matches = shortcutRoutes(items, query)
+    const direct = shortcutDefault(matches)
+    if (direct) return [direct]
+    // Only offer exact, visible tab labels. Fuzzy text remains a normal chat prompt.
+    return matches.filter(({ item }) => item.path && menuLabels[item.path]?.toLowerCase() === query.toLowerCase()).map(({ item }) => item)
 }

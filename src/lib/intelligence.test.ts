@@ -133,10 +133,10 @@ describe('native intelligence routes and contracts', () => {
         ]
         expect(intel.sortActorActivity(rows).map(item => item.id)).toEqual(['newer', 'older', 'unknown', 'invalid'])
     })
-    it('shows the timezone on activity timestamps so the repeated DST hour remains readable', () => {
-        expect(intel.formatActorActivityTime('2026-10-25T01:24:13Z', 'en-GB', 'Europe/Oslo')).toContain('CET')
-        expect(intel.formatActorActivityTime('2026-10-25T00:31:56Z', 'en-GB', 'Europe/Oslo')).toContain('CEST')
-        expect(intel.formatActorActivityTime('', 'en-GB')).toBe('Not reported')
+    it('uses local time on both sides of the DST change', () => {
+        expect(intel.formatActorActivityTime('2026-10-25T01:24:13Z', 'en-GB', 'Europe/Oslo')).toBe('25.10.26 02:24')
+        expect(intel.formatActorActivityTime('2026-10-25T00:31:56Z', 'en-GB', 'Europe/Oslo')).toBe('25.10.26 02:31')
+        expect(intel.formatActorActivityTime('', 'en-GB')).toBe('')
     })
 })
 
@@ -154,4 +154,9 @@ describe('Delivery Health refresh', () => {
         expect((await intel.refreshDeliveryPages(settings, filter, 2, signal())).snapshot.items).toEqual([])
         for (status of [401, 403]) await expect(intel.refreshDeliveryPages(settings, filter, 1, signal())).rejects.toBeInstanceOf(intel.IntelligenceAccessError)
     })
+})
+
+it('labels delivery issues without guessing a time zone', () => {
+    expect(intel.deliveryIssueLabel('timezone_missing:publication')).toBe('Missing time zone for publication')
+    expect(intel.deliveryIssueLabel('invalid_time:first_report')).toBe('invalid time · first report')
 })

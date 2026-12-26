@@ -1,6 +1,7 @@
+import { ScrollMore } from './ScrollMore'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Platform, Pressable, View } from 'react-native'
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react-native'
+import { ChevronDown, ChevronRight } from 'lucide-react-native'
 import { Text } from './LocalizedText'
 import { GlassCard } from './ui'
 import { useAppTheme } from '../theme/context'
@@ -36,19 +37,10 @@ export function ApiDisclosure({ title, method, summary, expanded, toggle, childr
 export function ApiReferenceJson({ value }: { value: unknown }) {
     const theme = useAppTheme()
     const pages = useMemo(() => jsonChunks(value), [value])
-    const [page, setPage] = useState(0)
-    const current = Math.min(page, pages.length - 1)
-    return <View style={{ backgroundColor: theme.backgroundAlt, borderRadius: 12, padding: 12, gap: 8 }}>
-        {pages.length > 1 && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Pressable accessibilityRole='button' accessibilityLabel='Previous JSON page' disabled={!current} onPress={() => setPage(current - 1)} style={{ padding: 10 }}>
-                <ChevronLeft size={18} color={current ? theme.text : theme.textSoft} />
-            </Pressable>
-            <Text style={{ color: theme.textMuted }}>{current + 1} / {pages.length}</Text>
-            <Pressable accessibilityRole='button' accessibilityLabel='Next JSON page' disabled={current === pages.length - 1} onPress={() => setPage(current + 1)} style={{ padding: 10 }}>
-                <ChevronRight size={18} color={current === pages.length - 1 ? theme.textSoft : theme.text} />
-            </Pressable>
-        </View>}
-        <Text selectable selectionColor={theme.accent} style={{ color: theme.text, fontFamily: mono, fontSize: 12, lineHeight: 18 }}>{pages[current]}</Text>
+    const [limit, setLimit] = useState(1)
+    return <View style={{ backgroundColor: theme.backgroundAlt, borderRadius: 12, padding: 12 }}>
+        <Text selectable selectionColor={theme.accent} style={{ color: theme.text, fontFamily: mono, fontSize: 12, lineHeight: 18 }}>{pages.slice(0, limit).join('')}</Text>
+        {limit < pages.length && <ScrollMore load={() => setLimit(limit + 1)} />}
     </View>
 }
 

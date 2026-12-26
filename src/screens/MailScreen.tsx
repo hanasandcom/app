@@ -1,3 +1,5 @@
+import { ReadRetry } from '../components/ReadRetry'
+import { refreshPages } from '../lib/refresh-pages'
 import { MailAttachmentIcon } from '../components/MailAttachmentIcon'
 import { attachmentKind } from '../lib/mail-attachment-kind'
 import { openBrowserAsync } from 'expo-web-browser'
@@ -6,9 +8,10 @@ import { linkedDriveImages, pruneDriveContainers, removeDriveImageAnchors } from
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActionSheetIOS, Alert, BackHandler, Image, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { type NativeScrollEvent, type NativeSyntheticEvent, ActivityIndicator, ActionSheetIOS, Alert, BackHandler, Image, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
-import { Archive, ArrowDownToLine, ArrowLeft, ArrowRight, Bell, Check, ChevronDown, CircleHelp, Ellipsis, Flag, Forward, FolderInput, Languages, LockKeyhole, Mail, MailOpen, MoreHorizontal, Paperclip, Printer, Search, ShieldAlert, Smile, Star, Sun, Tag, Trash2, VolumeX, X } from 'lucide-react-native'
+import { IconAction } from '../components/CompactControls'
+import { Archive, ArrowDownToLine, ArrowLeft, ArrowRight, Bell, Check, ChevronDown, CircleHelp, Ellipsis, Flag, Forward, FolderInput, Languages, LockKeyhole, Mail, MailOpen, MoreHorizontal, Paperclip, Printer, Search, SquarePen, ShieldAlert, Smile, Star, Sun, Tag, Trash2, VolumeX, X } from 'lucide-react-native'
 import * as Sharing from 'expo-sharing'
 import * as MediaLibrary from 'expo-media-library'
 import * as Print from 'expo-print'
@@ -20,7 +23,7 @@ import { addMailFolder, addMailReminder, canSendMail, completeMailReminder, crea
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { spacing, type ThemePalette } from '../theme/tokens'
 import { useAppTheme } from '../theme/context'
-import { useRefreshOnReentry } from '../hooks/useRefreshOnReentry'
+import { useVisibleSignal } from '../hooks/useVisibleRequests'
 import { loadPersistedMailList, savePersistedMailList } from '../lib/storage'
 
 const recipients = (items: MailMessage['from']) => items.map(item => item.name ? `${item.name} <${item.email}>` : item.email).join(', ')
@@ -140,6 +143,10 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
     const { draft, idempotencyKey: draftKey } = composer
     const [preparingAttachments, setPreparingAttachments] = useState(false)
     const sequence = useRef(0)
+    const pagedList = useRef<string | null>(null)
+    const pendingList = useRef<number | null>(null)
+    const [paging, setPaging] = useState(false)
+    const [pageError, setPageError] = useState(false)
     const autoOpenedSearch = useRef('')
     const busyRef = useRef(false)
     const authenticated = Boolean(settings.authToken && settings.userId)
@@ -271,11 +278,12 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         return () => { active = false }
     }, [overview?.mailboxUser, selectedMessage?.id, settings.apiBaseUrl, settings.authToken, settings.userId, view])
 
+    const listSignal = useVisibleSignal(view === 'list')
     useEffect(() => {
-        if (!error || view !== 'list' || !authenticated || busy) return
-        const timer = setTimeout(() => { if (!busyRef.current) void refresh() }, 5000)
+        if (!listSignal || !error || view !== 'list' || !authenticated || busy) return
+        const timer = setTimeout(() => { if (!listSignal.aborted && !busyRef.current) void refresh(undefined, false, true, listSignal) }, 5000)
         return () => clearTimeout(timer)
-    }, [error, view, authenticated, busy, scope.mailboxUser, scope.mailboxId, activeQuery])
+    }, [listSignal, error, view, authenticated, busy, scope.mailboxUser, scope.mailboxId, activeQuery])
 
     useEffect(() => {
         const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -310,11 +318,19 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         finally { setLoading(false) }
     }
 
-    async function refresh(after?: string, pull = false) {
+    function loadOlderOnScroll({ nativeEvent: { contentOffset, layoutMeasurement, contentSize } }: NativeSyntheticEvent<NativeScrollEvent>) {
+        if (!cursor || pageError || error || busy || paging || contentOffset.y <= 0) return
+        if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 320) void refresh(cursor)
+    }
+    async function refresh(after?: string, pull = false, automatic = false, signal?: AbortSignal) {
         // A focus refresh must not supersede an in-flight exact-message request.
         if (autoOpenedMessage.current && route.params?.messageId) return
+        if ((after || automatic) && (pendingList.current === sequence.current || busyRef.current || loading || pullRefreshing)) return
         const requestId = ++sequence.current
-        if (!authenticated) { setLoading(false); return }
+        setPageError(false)
+        if (!authenticated) { setLoading(false); setPaging(false); return }
+        pendingList.current = requestId
+        setPaging(!!after)
         const cacheKey = mailListCacheKey(settings, scope, activeQuery)
         const environmentScope = `${settings.apiBaseUrl}/${settings.selectedOrganizationId || ''}`
         const persistDefaultInbox = !activeQuery && !scope.mailboxUser && !scope.mailboxId
@@ -322,7 +338,7 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
         if (!after && !cached && persistDefaultInbox) {
             try {
                 cached = await loadPersistedMailList<MailListSnapshot>(settings.userId, settings.impersonatingUserId || '', environmentScope) || undefined
-                if (cached && requestId === sequence.current) {
+                if (!signal?.aborted && cached && requestId === sequence.current) {
                     saveMailListCache(cacheKey, cached)
                     setOverview(cached.overview)
                     setMessages(cached.messages)
@@ -330,26 +346,35 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                 }
             } catch { /* The live request can still load if local cache storage is unavailable. */ }
         }
-        if (requestId !== sequence.current) return
-        setLoading(!cached)
+        if (signal?.aborted || requestId !== sequence.current) {
+            if (pendingList.current === requestId) pendingList.current = null
+            return
+        }
+        setLoading(!after && !cached)
         setPullRefreshing(pull)
         setError('')
         try {
             const page = activeQuery && scope.mailboxUser && scope.mailboxId
-                ? await searchMail(settings, scope, activeQuery, after)
-                : after ? await loadMailPage(settings, currentScope(), after) : await loadMail(settings, scope)
-            if (requestId !== sequence.current) return
+                ? await searchMail(settings, scope, activeQuery, after, signal)
+                : after ? await loadMailPage(settings, currentScope(), after) : await loadMail(settings, scope, undefined, signal)
+            if (signal?.aborted || requestId !== sequence.current) return
             const nextOverview = 'accessibleAccounts' in page ? page as MailOverview : overview
+            const preserve = automatic && pagedList.current === cacheKey && !!page.nextCursor &&
+                nextOverview?.mailboxUser === overview?.mailboxUser && nextOverview?.selectedMailboxId === overview?.selectedMailboxId
             const nextMessages = after
                 ? [...messages, ...page.messages.filter(item => !messages.some(existing => existing.id === item.id))]
-                : page.messages
+                : preserve ? refreshPages(messages, page.messages, true) : page.messages
+            pagedList.current = after || preserve ? cacheKey : null
             if ('accessibleAccounts' in page) setOverview(nextOverview)
             setMessages(nextMessages)
-            setCursor(page.nextCursor)
+            const nextCursor = preserve ? cursor : after && (after === page.nextCursor || page.messages.length === 0) ? null : page.nextCursor
+            setCursor(nextCursor)
+            // Keep a complete page boundary so cached lists resume at the right message.
+            if (after && nextMessages.length > MAIL_CACHE_SIZE) return
             const nextSnapshot = {
                 overview: nextOverview || cached?.overview || null,
-                messages: nextMessages.slice(0, MAIL_CACHE_SIZE),
-                cursor: page.nextCursor,
+                messages: preserve ? page.messages : nextMessages,
+                cursor: preserve ? page.nextCursor : nextCursor,
             }
             saveMailListCache(cacheKey, nextSnapshot)
             if (persistDefaultInbox && nextSnapshot.overview) {
@@ -365,15 +390,30 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                 void savePersistedMailList(settings.userId, settings.impersonatingUserId || '', environmentScope, persistentSnapshot).catch(() => {})
             }
         } catch (cause) {
-            if (requestId === sequence.current) setError(errorMessage(cause))
+            if (!signal?.aborted && requestId === sequence.current) {
+                if (after) setPageError(true)
+                else setError(errorMessage(cause))
+            }
         } finally {
+            if (pendingList.current === requestId) { pendingList.current = null; setPaging(false) }
             if (requestId === sequence.current) { setLoading(false); setPullRefreshing(false) }
         }
     }
 
-    useRefreshOnReentry(() => {
-        if (view === 'list' && !busyRef.current) void refresh()
-    }, view === 'list')
+    const refreshInbox = useRef(refresh)
+    refreshInbox.current = refresh
+    const firstVisit = useRef(true)
+    useEffect(() => {
+        if (!listSignal || view !== 'list') return
+        const poll = () => {
+            if (!listSignal.aborted && !busyRef.current) void refreshInbox.current(undefined, false, true, listSignal)
+        }
+        // The initial scope effect already loads the inbox.
+        if (!firstVisit.current) poll()
+        firstVisit.current = false
+        const timer = setInterval(poll, 30_000)
+        return () => clearInterval(timer)
+    }, [listSignal, view])
 
     function currentScope(): MailScope {
         return { mailboxUser: overview?.mailboxUser, mailboxId: overview?.selectedMailboxId }
@@ -728,18 +768,18 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
 
     return (
         <>
-            <Screen key={view} appearance='quiet' compactHeader={view === 'list' || view === 'reminders'} contentStyle={view === 'list' || view === 'reminders' ? { gap: spacing.sm } : view === 'message' ? { gap: spacing.sm, paddingBottom: selectedMessage && (selectedMessage.attachments.length > 0 || linkedImages.length > 0) ? 205 : 145 } : undefined} title={view === 'compose' ? 'New message' : view === 'message' ? '' : view === 'reminders' ? 'Reminders' : (selectedFolder?.name || 'Inbox')} subtitle={view === 'list' ? overview?.mailboxAddress : undefined} left={view === 'message' || view === 'reminders' ? <Pressable accessibilityRole='button' accessibilityLabel='Back' onPress={closeView} disabled={busy} style={styles.readerBack}><ArrowLeft color={theme.text} size={22} /></Pressable> : view === 'compose' ? <PillButton label='Back' small onPress={closeView} disabled={busy} /> : undefined} right={view === 'message' && selectedMessage ? <View style={styles.readerToolbar}>
+            <Screen key={view} onScroll={view === 'list' ? loadOlderOnScroll : undefined} appearance='quiet' compactHeader={view === 'list' || view === 'reminders'} contentStyle={view === 'list' || view === 'reminders' ? { gap: spacing.sm } : view === 'message' ? { gap: spacing.sm, paddingBottom: selectedMessage && (selectedMessage.attachments.length > 0 || linkedImages.length > 0) ? 205 : 145 } : undefined} title={view === 'compose' ? 'New message' : view === 'message' ? '' : view === 'reminders' ? 'Reminders' : 'Mail'} left={view === 'message' || view === 'reminders' ? <Pressable accessibilityRole='button' accessibilityLabel='Back' onPress={closeView} disabled={busy} style={styles.readerBack}><ArrowLeft color={theme.text} size={22} /></Pressable> : view === 'compose' ? <PillButton label='Back' small onPress={closeView} disabled={busy} /> : undefined} right={view === 'message' && selectedMessage ? <View style={styles.readerToolbar}>
                 <Pressable accessibilityRole='button' accessibilityLabel='Archive' onPress={() => void action('archive')} disabled={busy} style={styles.readerToolbarButton}><Archive color={theme.text} size={19} /></Pressable>
                 <Pressable accessibilityRole='button' accessibilityLabel='Delete' onPress={() => void action('trash')} disabled={busy} style={styles.readerToolbarButton}><Trash2 color={theme.text} size={19} /></Pressable>
                 <Pressable accessibilityRole='button' accessibilityLabel={selectedMessage.isRead ? 'Mark unread' : 'Mark read'} onPress={() => void action(selectedMessage.isRead ? 'unread' : 'read')} disabled={busy} style={styles.readerToolbarButton}>{selectedMessage.isRead ? <MailOpen color={theme.text} size={19} /> : <Mail color={theme.text} size={19} />}</Pressable>
                 <Pressable accessibilityRole='button' accessibilityLabel='More message actions' accessibilityState={{ expanded: moreOpen }} onPress={() => setMoreOpen(value => !value)} disabled={busy} style={styles.readerToolbarButton}><MoreHorizontal color={theme.text} size={21} /></Pressable>
             </View> : view === 'list' ? <View style={styles.headerActions}>
-                <Pressable accessibilityRole='button' accessibilityLabel='Open reminders' onPress={() => void openReminders()} disabled={!overview || busy} style={styles.headerIconButton}><Bell color={theme.text} size={18} /></Pressable>
-                <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close mail search' : 'Search mail'} onPress={() => {
+                <IconAction icon={Bell} label='Open reminders' onPress={() => void openReminders()} disabled={!overview || busy} />
+                <IconAction icon={searchOpen ? X : Search} label={searchOpen ? 'Close mail search' : 'Search mail'} onPress={() => {
                     if (searchOpen) { setQuery(''); applySearch('') }
                     setSearchOpen(value => !value)
-                }} style={styles.headerIconButton}><Search color={theme.text} size={18} /></Pressable>
-                <Pressable accessibilityRole='button' accessibilityLabel='Create message' onPress={() => compose('new')} disabled={!overview || loading || busy || !overview.canSend} style={({ pressed }) => [styles.createButton, pressed && { opacity: 0.82 }]}><Text style={styles.createLabel}>Create</Text></Pressable>
+                }} />
+                <IconAction icon={SquarePen} label='Create message' onPress={() => compose('new')} disabled={!overview || loading || busy || !overview.canSend} />
             </View> : undefined} showWorkspaceControls={view !== 'message'} overlay={view === 'message' && selectedMessage ? <View pointerEvents='box-none' style={styles.readerDockOverlay}>
                 {trayKind && !attachmentsCollapsed && <View style={styles.readerAttachmentDock}>
                     <View style={styles.attachmentControls}>
@@ -820,10 +860,10 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                             {!!query && <Pressable accessibilityRole='button' accessibilityLabel='Clear search' onPress={() => { setQuery(''); applySearch('') }} hitSlop={10}><Text style={styles.clearSearch}>×</Text></Pressable>}
                         </View>}
                         <View style={styles.mailToolbar}>
-                            <Pressable accessibilityRole='button' accessibilityLabel={`Choose mailbox, currently ${overview?.accessibleAccounts.find(account => account.id === overview.mailboxUser)?.name || overview?.mailboxAddress || 'mailbox'}`} accessibilityState={{ expanded: showAccounts }} style={styles.selectorButton} onPress={() => { setShowAccounts(value => !value); setShowFolders(false) }} disabled={!overview || busy}>
-                                <Text numberOfLines={1} style={styles.folderLabel}>{overview?.accessibleAccounts.find(account => account.id === overview.mailboxUser)?.name || overview?.mailboxAddress || 'Mailbox'}</Text><ChevronDown color={theme.textMuted} size={16} />
+                            <Pressable accessibilityRole='button' accessibilityLabel={`Choose mailbox, currently ${overview?.accessibleAccounts.find(account => account.id === overview.mailboxUser)?.name || overview?.mailboxAddress || 'mailbox'}`} accessibilityState={{ expanded: showAccounts }} style={[styles.selectorButton, { flex: 1 }]} onPress={() => { setShowAccounts(value => !value); setShowFolders(false) }} disabled={!overview || busy}>
+                                <Text numberOfLines={1} ellipsizeMode='middle' style={styles.accountLabel}>{overview?.mailboxAddress || overview?.accessibleAccounts.find(account => account.id === overview.mailboxUser)?.name || 'Mailbox'}</Text><ChevronDown color={theme.textMuted} size={16} />
                             </Pressable>
-                            <Pressable accessibilityRole='button' accessibilityLabel={`Choose mailbox folder, currently ${selectedFolder?.name || 'Inbox'}`} accessibilityState={{ expanded: showFolders }} style={styles.selectorButton} onPress={() => { setShowFolders(value => !value); setShowAccounts(false) }} disabled={!overview || busy}>
+                            <Pressable accessibilityRole='button' accessibilityLabel={`Choose mailbox folder, currently ${selectedFolder?.name || 'Inbox'}`} accessibilityState={{ expanded: showFolders }} style={[styles.selectorButton, { maxWidth: '45%' }]} onPress={() => { setShowFolders(value => !value); setShowAccounts(false) }} disabled={!overview || busy}>
                                 <Text numberOfLines={1} style={styles.folderLabel}>{selectedFolder?.name || 'Inbox'}</Text><ChevronDown color={theme.textMuted} size={16} />
                             </Pressable>
                         </View>
@@ -866,7 +906,8 @@ export function MailScreen({ settings }: { settings: AppSettings }) {
                                 {message.hasAttachment && <View style={styles.attachmentHint}><Paperclip color={theme.textSoft} size={12} /><Text style={styles.attachmentText}>Attachment</Text></View>}
                             </View>
                         </Pressable>)}
-                        {!!cursor && <View style={styles.loadMore}><PillButton label={loading ? 'Loading…' : 'Load more messages'} onPress={() => void refresh(cursor)} disabled={loading || busy} /></View>}
+                        {paging && <ActivityIndicator accessibilityLabel='Loading older messages' style={styles.loadMore} />}
+                        {pageError && !!cursor && <ReadRetry read={() => void refresh(cursor)} disabled={busy || loading || paging} />}
                     </View>
                 </>}
                 {view === 'message' && !selectedMessage && <GlassCard><Text style={styles.muted}>{loading ? 'Loading message…' : 'Message unavailable.'}</Text></GlassCard>}
@@ -990,7 +1031,7 @@ function createStyles(theme: ThemePalette) {
         row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md } as const,
         message: { gap: 5, paddingVertical: spacing.md, borderBottomWidth: 1, borderColor: theme.surfaceBorderSoft },
         mailControls: { gap: 7, marginBottom: 2 },
-        headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+        headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
         readerBack: { width: 42, height: 42, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.surfaceBorderSoft },
         readerToolbar: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 7, height: 42, borderRadius: 23, backgroundColor: theme.surfaceStrong, borderWidth: 1, borderColor: theme.surfaceBorderSoft },
         readerToolbarButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
@@ -1075,16 +1116,14 @@ function createStyles(theme: ThemePalette) {
         moveHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
         moveTitle: { color: theme.text, fontWeight: '700', fontSize: 15 },
         labelForm: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md },
-        headerIconButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface },
-        createButton: { height: 38, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.surface },
-        createLabel: { color: theme.text, fontSize: 13, fontWeight: '600' },
         searchField: { minHeight: 50, borderRadius: 25, backgroundColor: theme.surfaceStrong, borderWidth: 1, borderColor: theme.surfaceBorderSoft, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 11 },
         searchInput: { flex: 1, minHeight: 48, color: theme.text, fontSize: 15, paddingVertical: 0 },
         searchAction: { color: theme.accent, fontSize: 13, fontWeight: '700', paddingVertical: 8 },
         clearSearch: { color: theme.textMuted, fontSize: 26, lineHeight: 28, paddingHorizontal: 3 },
         mailToolbar: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 },
-        selectorButton: { minHeight: 34, maxWidth: '46%', borderRadius: 18, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: theme.surfaceStrong },
-        folderLabel: { color: theme.text, fontSize: 12, fontWeight: '600', flexShrink: 1 },
+        selectorButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 4 },
+        accountLabel: { color: theme.textMuted, fontSize: 14, flexShrink: 1 },
+        folderLabel: { color: theme.text, fontSize: 14, fontWeight: '600', flexShrink: 1 },
         folderPanel: { padding: 8, borderRadius: 16, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.surface },
         folderOption: { minHeight: 42, borderRadius: 11, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
         folderOptionSelected: { backgroundColor: theme.surfaceStrong },

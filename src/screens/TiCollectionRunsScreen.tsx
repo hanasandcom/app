@@ -1,3 +1,4 @@
+import { ReadRetry } from '../components/ReadRetry'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, FlatList, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
@@ -71,7 +72,7 @@ function TiCollectionRunsWorkspace({ settings }: { settings: AppSettings }) {
             ListHeaderComponent={<View style={{ gap: 12 }}>
                 {!!error && <InlineNotice message={error} />}
                 {data && <GlassCard style={{ gap: 12 }}>
-                    <SectionTitle title={`${data.total.toLocaleString()} total runs`} />
+                    <SectionTitle title={`${data.total.toLocaleString()} total ${data.total === 1 ? 'run' : 'runs'}`} />
                     <View style={{ flexDirection: 'row', gap: 5 }}>
                         {Object.entries(totals).map(([label, value]) => <View key={label}
                             style={{ flex: label === 'Completed' ? 1.32 : label === 'Captures' ? 1.12 : 1, minWidth: 0, gap: 5,
@@ -82,20 +83,19 @@ function TiCollectionRunsWorkspace({ settings }: { settings: AppSettings }) {
                         </View>)}
                     </View>
                 </GlassCard>}
-                {!!data?.runs.length && <Text style={meta}>{data.runs.length.toLocaleString()} runs loaded</Text>}
             </View>}
             ListEmptyComponent={pending === 'refresh' ? <ActivityIndicator accessibilityLabel='Loading runs' color={theme.accent} />
                 : data && !error ? <Text style={meta}>No collection runs recorded.</Text> : null}
             ListFooterComponent={pending === 'more' ? <ActivityIndicator accessibilityLabel='Loading more runs' color={theme.accent} />
                 : moreError ? <View style={{ gap: 8 }}><InlineNotice message={moreError} />
-                    <PillButton label='Retry loading more runs' onPress={() => void load('more')} /></View> : null}
+                    <ReadRetry disabled={!!pending} read={() => void load('more')} /></View> : null}
             renderItem={({ item: run }) => <GlassCard style={{ gap: 6 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                     <Text numberOfLines={2} style={{ flex: 1, color: theme.text, fontSize: 15, fontWeight: '700' }}>{run.sourceName}</Text>
                     <Text style={{ color: run.status === 'failed' ? theme.danger : run.status === 'completed' ? theme.success : theme.accent, fontSize: 12, fontWeight: '700', textTransform: 'uppercase' }}>{run.status}</Text>
                 </View>
                 <Text style={meta}>{run.sourceFamily} · {run.trigger} · {formatDate(run.startedAt)}</Text>
-                <Text style={meta}>{run.captures.toLocaleString()} captures · {run.screenshots.toLocaleString()} screenshots · {run.rows.toLocaleString()} rows</Text>
+                <Text style={meta}>{run.captures.toLocaleString()} captures · {run.screenshots.toLocaleString()} {run.screenshots === 1 ? 'screenshot' : 'screenshots'} · {run.rows.toLocaleString()} rows</Text>
                 {!!run.finishedAt && <Text style={meta}>Finished {formatDate(run.finishedAt)}</Text>}
             </GlassCard>} />
     </Screen>

@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { View } from 'react-native'
+import { ChevronDown, ChevronRight, FlaskConical } from 'lucide-react-native'
+import { IconAction } from './CompactControls'
+import { Pressable, View } from 'react-native'
 import { Text } from './LocalizedText'
-import { GlassCard, PillButton, SectionTitle } from './ui'
+import { GlassCard } from './ui'
 import { useAppTheme } from '../theme/context'
 import { aiPercent, aiValue, type AiMetricsClient, type AiSensor } from '../lib/ai-metrics'
 
@@ -24,22 +26,26 @@ function Sensors({ title, sensors }: { title: string; sensors: AiSensor[] | null
 export function AiMetricsClients({ clients, selected, disabled, onTest }: {
     clients: AiMetricsClient[]; selected: string; disabled: boolean; onTest: (name: string) => void
 }) {
+    const theme = useAppTheme()
     const [expanded, setExpanded] = useState('')
     return <View style={{ gap: 14 }}>
-        {!clients.length && <AiMetricsText>No connected model clients are reported. This does not establish inference health.</AiMetricsText>}
+        {!clients.length && <AiMetricsText>No connected clients.</AiMetricsText>}
         {clients.map(client => <GlassCard key={client.name} style={{ gap: 12 }}>
-            <SectionTitle eyebrow={client.model.status || 'Status unavailable'} title={client.displayName || client.name} body={[client.modelId, client.profile].filter(Boolean).join(' · ')} />
-            <AiMetricsText>
-                Throughput {aiValue(client.model.tps, ' TPS')} · Tokens {aiValue(client.model.currentTokens, '', 0)} / {aiValue(client.model.maximumTokens, '', 0)}
-                {'\n'}Context {aiValue(client.model.contextTokens, '', 0)} / {aiValue(client.model.contextMaximum, '', 0)}
-                {'\n'}Power {aiValue(client.watts, ' W')} · Monthly GPU energy {aiValue(client.monthlyKwh, ' kWh', 2)}
-            </AiMetricsText>
-            <AiMetricsText>Monthly energy is the model client's reported monthly GPU reading, not a whole-host bill or a forecast. Sample: {client.sampledAt || 'Unavailable'}</AiMetricsText>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <PillButton small label={expanded === client.name ? 'Hide client details' : 'View client details'} onPress={() => setExpanded(expanded === client.name ? '' : client.name)} />
-                <PillButton small label={`Test ${client.name}`} tone={selected === client.name ? 'accent' : 'default'} disabled={disabled} onPress={() => onTest(client.name)} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <Pressable accessibilityRole='button' accessibilityState={{ expanded: expanded === client.name }}
+                    style={{ flex: 1, gap: 5 }} onPress={() => setExpanded(expanded === client.name ? '' : client.name)}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={{ flexShrink: 1, color: selected === client.name ? theme.accent : theme.text, fontSize: 17, fontWeight: '600' }}>{client.displayName || client.name}</Text>
+                        {expanded === client.name ? <ChevronDown size={15} color={theme.textMuted} /> : <ChevronRight size={15} color={theme.textMuted} />}
+                    </View>
+                    <Text style={{ color: theme.textMuted, fontSize: 13 }}>{[client.model.status, client.model.tps != null && aiValue(client.model.tps, ' TPS'),
+                        client.model.currentTokens != null && client.model.maximumTokens != null && client.model.currentTokens + '/' + client.model.maximumTokens + ' tokens',
+                        client.watts != null && aiValue(client.watts, ' W')].filter(Boolean).join(' · ')}</Text>
+                </Pressable>
+                <IconAction icon={FlaskConical} label={'Test ' + (client.displayName || client.name)} disabled={disabled} onPress={() => onTest(client.name)} />
             </View>
             {expanded === client.name && <View style={{ gap: 14 }}>
+                <AiMetricsText>{[client.modelId, client.profile, client.monthlyKwh != null && aiValue(client.monthlyKwh, ' kWh/mo')].filter(Boolean).join(' · ')}</AiMetricsText>
                 <AiMetricsText>Client identifier: {client.name}{'\n'}Model sample: {client.model.lastUpdated || 'Unavailable'}{'\n'}Prompt tokens: {aiValue(client.model.promptTokens, '', 0)} · Generated: {aiValue(client.model.generatedTokens, '', 0)}</AiMetricsText>
                 {!!client.model.lastError && <AiMetricsText>Model reported: {client.model.lastError}</AiMetricsText>}
                 <Sensors title='RAM' sensors={client.ram} />

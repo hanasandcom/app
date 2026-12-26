@@ -1,3 +1,4 @@
+import { ScrollMore } from '../../components/ScrollMore'
 import { useState } from 'react'
 import { VoiceTextInput } from '../../components/VoiceTextInput'
 import { View } from 'react-native'
@@ -61,7 +62,7 @@ export function Evidence({ value, depth = 0 }: { value: Row; depth?: number }) {
             </View>) : <Evidence value={v as Row} depth={depth + 1} /> : <CaseText>{typeof v === 'boolean' ? v ? 'Yes' : 'No' : v == null ? 'Not recorded' : String(v)}</CaseText>}
 
         </View>)}
-        {(entries.length > limit || entries.some(([, v]) => Array.isArray(v) && v.length > limit)) && <PillButton label='Show more evidence fields' onPress={() => setLimit(n => n + 20)} />}
+        {(entries.length > limit || entries.some(([, v]) => Array.isArray(v) && v.length > limit)) && <ScrollMore load={() => setLimit(limit + 20)} />}
     </View>
 }
 export function CheckFields({ value }: { value: Row }) {

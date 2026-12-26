@@ -301,3 +301,23 @@ test('a fresh detail 404 clears earlier remote B without discarding dirty D or p
     expect(f.desk.review('delete', f.desk.state.host)).toBeNull()
     expect(f.posts()).toBe(0)
 })
+
+test('Thoughts retains its list and draft through blur while editing waits for renewed access', async () => {
+    const f = fixture()
+    const thought = { ...f.item, kind: 'thoughts' as const, title: 'Example', body: 'Example' }
+    f.api.list = async () => [thought]
+    const desk = new PublishingDesk(f.settings, 'thoughts', f.api, digest)
+    desk.activate()
+    await tick()
+    desk.startCreate(desk.state.host)
+    desk.edit(desk.state.host, { body: 'Draft' })
+    desk.hide()
+    expect(desk.state.items).toEqual([thought])
+    expect(desk.state.draft.body).toBe('Draft')
+    expect(desk.state.error).toBeFalsy()
+    expect(desk.canEdit(desk.state.host)).toBe(false)
+    desk.activate()
+    await tick()
+    expect(desk.state.draft.body).toBe('Draft')
+    expect(desk.canEdit(desk.state.host)).toBe(true)
+})

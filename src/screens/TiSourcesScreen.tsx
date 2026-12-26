@@ -1,3 +1,4 @@
+import { ReadRetry } from '../components/ReadRetry'
 import { useCallback, useMemo, useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { Search, X } from 'lucide-react-native'
@@ -7,7 +8,7 @@ import { useIsFocused } from '@react-navigation/native'
 import * as WebBrowser from 'expo-web-browser'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
-import { TiSourcesAccessError, mergeTiPages, nextTiPage, tiFeedCount, uniqueTiSources, loadTiSources, setTiSourceStatus, tiSourcesAccountKey, tiSourcesWebsiteUrl, type TiSourcesPage, type TiSource } from '../lib/ti-sources'
+import { TiSourcesAccessError, mergeTiPages, nextTiPage, uniqueTiSources, loadTiSources, setTiSourceStatus, tiSourcesAccountKey, tiSourcesWebsiteUrl, type TiSourcesPage, type TiSource } from '../lib/ti-sources'
 import { useAppTheme } from '../theme/context'
 
 type Mode = 'refresh' | 'pull' | 'more'
@@ -102,7 +103,7 @@ function TiSourcesWorkspace({ settings }: { settings: AppSettings }) {
         } finally { busy.current = false; setBusyId('') }
     }
 
-    async function openWebsite(path?: string) {
+    async function openWebsite(path: string) {
         try { await WebBrowser.openBrowserAsync(tiSourcesWebsiteUrl(settings, path)) }
         catch { setError('The TI website could not be opened. Try again shortly.') }
     }
@@ -129,17 +130,11 @@ function TiSourcesWorkspace({ settings }: { settings: AppSettings }) {
             keyboardShouldPersistTaps='handled' keyboardDismissMode='on-drag' showsVerticalScrollIndicator indicatorStyle={theme.isLight ? 'black' : 'white'}
             refreshing={pending === 'pull'} onRefresh={() => void load('pull')}
             onEndReachedThreshold={0.75} onEndReached={() => { if (!error && !moreFailed) void load('more') }}
-            ListHeaderComponent={<View style={{ gap: 8 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                    {pages.length > 0 && <Text style={{ color: theme.textMuted, fontSize: 14 }}>{tiFeedCount(pages[0].total)}</Text>}
-                    <PillButton small label='Open full feed controls' onPress={() => void openWebsite()} />
-                </View>
-                <InlineNotice message={error} />
-            </View>}
+            ListHeaderComponent={error ? <InlineNotice message={error} /> : null}
             ListEmptyComponent={pending === 'refresh' ? <ActivityIndicator accessibilityLabel='Loading TI sources' color={theme.accent} />
                 : pages.length && !error ? <Text style={{ color: theme.textMuted }}>No matching feeds.</Text> : null}
             ListFooterComponent={pending === 'more' ? <ActivityIndicator accessibilityLabel='Loading more feeds' color={theme.accent} />
-                : moreFailed && nextTiPage(pages) ? <PillButton label='Retry loading more feeds' onPress={() => void load('more')} /> : null}
+                : moreFailed && nextTiPage(pages) ? <ReadRetry disabled={!!pending || !!busyId} read={() => void load('more')} /> : null}
             renderItem={({ item }) => <GlassCard><SourceCard source={item} busy={busyId === item.id} onStatus={() => void changeStatus(item)}
                 onOpen={() => void openWebsite(`/dashboard/ti/sources/${encodeURIComponent(item.id)}?scope=global`)} /></GlassCard>} />
     </Screen>

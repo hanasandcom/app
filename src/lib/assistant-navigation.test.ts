@@ -16,3 +16,10 @@ test('mail, service and VM tasks stay in chat for tool execution', () => {
         expect(assistantNavigation(command)).toBeUndefined()
     }
 })
+
+test('real workspaces open directly and old dashboard requests lead to Menu', () => {
+    expect(assistantNavigation('Open Studio')).toEqual({ page: 'studio' })
+    expect(assistantNavigation('Open projects')).toEqual({ page: 'projects' })
+    expect(assistantNavigation('Open repositories')).toEqual({ page: 'projects' })
+    expect(assistantNavigation('Open dashboard')).toEqual({ page: 'Explore' })
+})

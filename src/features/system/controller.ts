@@ -38,10 +38,8 @@ export class SystemController {
         if (!this.current(ticket.generation)) return false
         this.reading = false
         if (!success || !canRead) this.needsReview = true
-        else if (ticket.manual) {
-            if (!this.unknown) this.needsReview = false
-            else if (ticket.intent === this.unknown.token) this.reviewed = ticket.intent
-        }
+        else if (!this.unknown) this.needsReview = false
+        else if (ticket.manual && ticket.intent === this.unknown.token) this.reviewed = ticket.intent
         this.generation++; return true
     }
     beginWrite(g: number, value: SystemIntent) {

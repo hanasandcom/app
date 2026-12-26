@@ -1,5 +1,8 @@
+import { Save, Undo2, Redo2 } from 'lucide-react-native'
+import { useAppTheme } from '../theme/context'
+import { CompactTabs } from '../components/CompactControls'
 import { useRef, useState } from 'react'
-import { View } from 'react-native'
+import { Pressable, View } from 'react-native'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import type { AppSettings } from '../types'
 import { useThesis, type ThesisServices } from '../features/thesis/useThesis'
@@ -11,8 +14,15 @@ import { Actions, ThesisText } from '../features/thesis/ui'
 import type { ThesisDocument } from '../features/thesis/document'
 import { canRestoreThesisAfterFlush } from '../features/thesis/policy'
 
-export default function ThesisScreen({ settings, services }: { settings: AppSettings; services?: ThesisServices }) {
+export default function ThesisScreen({ settings, services, initialSheet }: { settings: AppSettings; services?: ThesisServices; initialSheet?: string }) {
+    const scope = JSON.stringify([settings.userId, settings.authToken, settings.apiBaseUrl, settings.siteBaseUrl, settings.impersonationToken, settings.impersonatingUserId])
+    return <ThesisWorkspace initialSheet={initialSheet} key={scope} settings={settings} services={services} />
+}
+
+function ThesisWorkspace({ settings, services, initialSheet }: { settings: AppSettings; services?: ThesisServices; initialSheet?: string }) {
     const thesis = useThesis(settings, services)
+    const nextSource = useRef<null | (() => void)>(null)
+    const refreshSource = useRef<null | (() => void)>(null)
     const [panel, setPanel] = useState<'workspace' | 'history' | 'code'>('workspace')
     const current = useRef({ thesis, panel }); current.current = { thesis, panel }
     const generation = thesis.generation.current
@@ -38,44 +48,26 @@ export default function ThesisScreen({ settings, services }: { settings: AppSett
         return latest.save()
     }
     const model = thesis.state
+    const theme = useAppTheme()
+    const panels = ['workspace', 'history', 'code'] as const
+    const toolbar = (label: string, Icon: typeof Save, disabled: boolean, run: () => void) =>
+        <Pressable accessibilityRole='button' accessibilityLabel={label} disabled={disabled} onPress={run}
+            style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderRadius: 19, borderColor: theme.surfaceBorder, opacity: disabled ? 0.4 : 1 }}>
+            <Icon size={18} color={theme.text} />
+        </Pressable>
     return (
-        <Screen title='Thesis' subtitle='Shared Hanasand workspace'>
-            {!thesis.visible ? <InlineNotice tone='info' message='Thesis is paused while this screen is hidden.' /> : <>
-
+        <Screen title='Thesis' onScroll={({ nativeEvent: { contentOffset, layoutMeasurement, contentSize } }) => {
+            if (panel === 'code' && contentOffset.y > 0 && contentOffset.y + layoutMeasurement.height >= contentSize.height - 360) nextSource.current?.()
+        }} refreshing={thesis.loading} onRefresh={() => { if (panel === 'code' && refreshSource.current) return refreshSource.current(); if (thesis.visible && !thesis.loading && !model?.pending) void thesis.refresh(generation) }}
+        right={panel === 'workspace' && model && <View key={`toolbar:${thesis.host}`} style={{ flexDirection: 'row', gap: 8 }}>
+            {toolbar('Undo', Undo2, !guard() || !model.canUndo || model.pending, () => { if (!guard()) return; model.undo(); thesis.renew(); thesis.notify(); void thesis.persist() })}
+            {toolbar('Redo', Redo2, !guard() || !model.canRedo || model.pending, () => { if (!guard()) return; model.undo(true); thesis.renew(); thesis.notify(); void thesis.persist() })}
+            {toolbar('Save now', Save, !guard() || !model.dirty || model.pending, () => { if (guard()) void thesis.save() })}
+        </View>}>
+            <View pointerEvents={thesis.visible ? 'auto' : 'none'} style={{ gap: 12 }}>
                 <InlineNotice message={thesis.error} />
-
-                <ThesisText muted>{thesis.liveState}</ThesisText>
-
-                <Actions key={`toolbar:${thesis.host}`}>
-
-                    <PillButton
-                        label={thesis.loading ? 'Loading…' : 'Refresh and reconcile'}
-                        disabled={thesis.loading || !!model?.pending}
-                        onPress={() => void thesis.refresh(generation)}
-                    />
-
-                    <PillButton
-                        label={model?.pending ? 'Saving…' : 'Save now'}
-                        disabled={!thesis.canEdit || !model?.dirty || model.pending || model.unknown || !!model.conflict}
-                        onPress={() => void thesis.save()}
-                        tone='accent'
-                    />
-
-                    <PillButton
-                        label='Undo'
-                        disabled={!thesis.canEdit || !model?.canUndo || model.pending || model.unknown}
-                        onPress={() => { if (!guard()) return; model?.undo(); thesis.renew(); thesis.notify(); void thesis.persist() }}
-                    />
-
-                    <PillButton
-                        label='Redo'
-                        disabled={!thesis.canEdit || !model?.canRedo || model.pending || model.unknown}
-                        onPress={() => { if (!guard()) return; model?.undo(true); thesis.renew(); thesis.notify(); void thesis.persist() }}
-                    />
-                </Actions>
-
-                {!!model && <ThesisText muted>Revision {model.base.revision} · {model.unknown ? 'Save outcome uncertain' : model.conflict ? 'Resolve shared changes' : model.pending ? 'Saving current revision' : model.dirty ? 'Draft · autosaves after 5 seconds' : 'Saved'} · {thesis.canEdit ? 'Editing enabled' : 'Read only'}</ThesisText>}
-
+                {model && (model.unknown || model.conflict || model.pending || model.dirty || !thesis.canEdit) &&
+                    <ThesisText muted>{model.unknown ? 'Pull down to verify save' : model.conflict ? 'Resolve changes' : model.pending ? 'Saving…' : model.dirty ? 'Draft' : 'Read only'}</ThesisText>}
                 {thesis.recovered?.draft && <GlassCard>
                     <View style={{ gap: 10 }}>
 
@@ -101,15 +93,12 @@ export default function ThesisScreen({ settings, services }: { settings: AppSett
                 />}
                 {model && <>
 
-                    <Actions key={`panels:${thesis.host}`}>
-                        <PillButton label='Workspace' onPress={() => navigate('workspace')} />
-                        <PillButton label='Version history' onPress={() => navigate('history')} disabled={!thesis.canEdit} />
-                        <PillButton label='Source and dependencies' onPress={() => navigate('code')} />
-                    </Actions>
+                    <CompactTabs key={`panels:${thesis.host}`} labels={['Workspace', 'History', 'Source']} selected={panels.indexOf(panel)}
+                        onSelect={i => { if (i !== 1 || thesis.canEdit) navigate(panels[i]) }} />
 
                     <View style={{ display: panel === 'workspace' ? 'flex' : 'none' }}>
 
-                        <WorkspaceEditor
+                        <WorkspaceEditor initialSheet={initialSheet}
                             value={model.draft}
                             host={thesis.host}
                             enabled={thesis.canEdit && !model.unknown && !model.conflict && !thesis.recovered}
@@ -117,8 +106,6 @@ export default function ThesisScreen({ settings, services }: { settings: AppSett
                             readGuard={() => current.current.thesis.visible && current.current.panel === 'workspace' && current.current.thesis.generation.current === generation}
                             onContext={thesis.renew}
                             onChange={(value, group, structural) => thesis.edit(value, generation, group, structural)}
-                            onHistory={() => navigate('history')}
-                            onCode={() => navigate('code')}
                         />
                     </View>
 
@@ -130,7 +117,7 @@ export default function ThesisScreen({ settings, services }: { settings: AppSett
                         onRestore={restore}
                     />}
 
-                    {panel === 'code' && <CodeInventory
+                    {panel === 'code' && <CodeInventory nextSource={nextSource} refreshSource={refreshSource}
                         api={thesis.api}
                         canReview={thesis.canEdit && !model.pending && !model.unknown && !model.conflict}
                         guard={() => guard('code')}
@@ -138,7 +125,7 @@ export default function ThesisScreen({ settings, services }: { settings: AppSett
                         host={thesis.host}
                     />}
                 </>}
-            </>}
+            </View>
         </Screen>
     )
 }

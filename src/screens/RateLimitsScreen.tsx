@@ -1,5 +1,8 @@
+import { useScreenRefresh } from '../components/useScreenRefresh'
+import { ListActions, CompactTabs } from '../components/CompactControls'
+import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, AppState, View } from 'react-native'
+import { Alert, AppState, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
 import type { AppSettings } from '../types'
@@ -13,7 +16,7 @@ import {
 } from '../lib/rate-limits'
 import { ApiKeyEditor } from './rate-limits/ApiKeyEditor'
 import { PolicyEditor } from './rate-limits/PolicyEditor'
-import { RateField, RateText } from './rate-limits/RateLimitFields'
+import { RateText } from './rate-limits/RateLimitFields'
 
 export function RateLimitsScreen({ settings }: { settings: AppSettings }) {
     return <AccountRates key={rateAccountScope(settings)} settings={settings} />
@@ -156,14 +159,18 @@ function AccountRates({ settings }: { settings: AppSettings }) {
     }
     function changeTab(value: 'keys' | 'policy') { epoch.current++; setSecret(null); setTab(value) }
     const matching = keys.filter((item) => `${item.name} ${item.ownerId} ${item.keyPrefix} ${item.tier} ${item.description}`.toLowerCase().includes(search.toLowerCase()))
-    return <Screen title='Rate Limits' subtitle='Global API policy and client keys'>
-        <GlassCard style={{ gap: 12 }}>
-            <RateText>This administration area applies to Hanasand globally.</RateText>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-                <PillButton label='Keys' tone={tab === 'keys' ? 'accent' : 'default'} onPress={() => changeTab('keys')} />
-                <PillButton label='Policy' tone={tab === 'policy' ? 'accent' : 'default'} onPress={() => changeTab('policy')} />
-                <PillButton label={busy ? 'Working…' : 'Refresh'} disabled={busy} onPress={() => void load(true)} />
-            </View>
+    const [searchOpen, setSearchOpen] = useState(false)
+    const listing = tab === 'keys' && selected === null
+    const pull = useScreenRefresh(busy, false, () => void load(true), listing && !locked && !secret ? () => void load(false) : undefined)
+    return <Screen title='Rate Limits' {...pull}
+        right={listing && <ListActions search='Search client keys' open={searchOpen} toggle={() => { setSearch(''); setSearchOpen(!searchOpen) }}
+            create='Create client key' add={!busy && writable ? () => { epoch.current++; setSelected(''); setSecret(null) } : undefined} />}
+        belowHeader={listing && searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12 }}>
+            <VoiceTextInput autoFocus accessibilityLabel='Search client keys' placeholder='Search keys…' placeholderTextColor={theme.textMuted}
+                value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize='none' style={{ color: theme.text, backgroundColor: theme.surfaceStrong, padding: 12, borderRadius: 15 }} />
+        </View>}>
+        <CompactTabs labels={['Keys', 'Policy']} selected={tab === 'keys' ? 0 : 1} onSelect={i => changeTab(i ? 'policy' : 'keys')} />
+        <View>
             <InlineNotice message={error} />
             <InlineNotice message={notice} tone='info' />
             {!busy && !writable && <RateText>{locked ? 'Writes are locked until a successful refresh.' : 'Read-only. Changes require an active Hanasand owner, admin or editor account without impersonation.'}</RateText>}
@@ -173,7 +180,7 @@ function AccountRates({ settings }: { settings: AppSettings }) {
                 <RateText>This secret disappears when you leave this screen or background the app.</RateText>
                 <PillButton label='Hide secret' onPress={() => setSecret(null)} />
             </View>}
-        </GlassCard>
+        </View>
         {configuration && <View style={{ display: tab === 'policy' ? 'flex' : 'none', gap: 16 }}><PolicyEditor key={policyVersion} policy={configuration.settings} routes={configuration.routes}
             disabled={busy || !writable} onSave={savePolicy} onDraftChange={() => { epoch.current++ }} /></View>}
         {configuration && <View style={{ display: tab === 'keys' ? 'flex' : 'none', gap: 16 }}>{(selected !== null && selected !== '' && !keys.some((item) => item.id === selected) ? <GlassCard style={{ gap: 12 }}>
@@ -182,11 +189,14 @@ function AccountRates({ settings }: { settings: AppSettings }) {
         </GlassCard> : selected !== null ? <ApiKeyEditor key={`${selected}:${keyVersion}`}
             apiKey={keys.find((item) => item.id === selected) || null} routes={configuration.routes} tiers={configuration.tierPresets}
             owners={owners} disabled={busy || !writable} onDraftChange={() => { epoch.current++ }} onSave={saveKey} onDelete={removeKey} onClose={() => { epoch.current++; setSelected(null); setSecret(null) }} /> : <GlassCard style={{ gap: 12 }}>
-            <RateField label='Search client keys' value={search} onChange={setSearch} />
-            <PillButton label='Create client key' disabled={busy || !writable} onPress={() => { epoch.current++; setSelected(''); setSecret(null) }} />
-            <RateText>{matching.length} matching keys · {keys.length} loaded</RateText>
-            {matching.map((item) => <PillButton key={item.id} label={`${item.name} · ${item.enabled ? 'Enabled' : 'Disabled'} · ${item.keyPrefix}`}
-                onPress={() => { epoch.current++; setSelected(item.id); setSecret(null) }} />)}
+            {matching.map(item => <Pressable key={item.id} accessibilityRole='button' style={{ paddingVertical: 8, gap: 5 }}
+                onPress={() => { epoch.current++; setSelected(item.id); setSecret(null) }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Text style={{ color: theme.text, fontWeight: '600', flex: 1, fontSize: 16 }}>{item.name}</Text>
+                    <Text style={{ color: item.enabled ? theme.success : theme.textMuted }}>{item.enabled ? 'Enabled' : 'Disabled'}</Text>
+                </View>
+                <RateText>{item.keyPrefix} · {item.tier}</RateText>
+            </Pressable>)}
             {!matching.length && <RateText>No matching keys.</RateText>}
         </GlassCard>)}</View>}
     </Screen>

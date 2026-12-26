@@ -155,7 +155,7 @@ test('native targets renew across operation/structural boundaries while ordinary
     generation++; host++; commit(); targets.get(before)?.('late'); expect(value).toBe('typed')
     const screen = await Bun.file(new URL('../screens/LoadTestsScreen.tsx', import.meta.url)).text()
     const ui = await Bun.file(new URL('../components/LoadTestWorkspace.tsx', import.meta.url)).text()
-    expect(ui).toContain('<VoiceTextInput key={nativeKey}')
+    expect(ui).toContain('<Field key={nativeKey}')
     expect(screen).toContain('if (structural) renew()')
     expect(screen).toContain('canReconcileLoad(ticket, operation.current, serial.current)')
     expect(screen).toContain('Join public live output?')

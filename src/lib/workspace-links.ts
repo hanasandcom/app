@@ -4,7 +4,6 @@ const tiAdministrationPaths: Record<string, string> = {
     '/ti/activity': '/dashboard/ti/activity',
     '/ti/sources': '/dashboard/ti/sources',
     '/ti/runs': '/dashboard/ti/runs',
-    '/ti/profiles': '/dashboard/ti/enrichment',
     '/ti/enrichment': '/dashboard/ti/enrichment',
     '/ti/timeliness': '/dashboard/ti/timeliness',
 }

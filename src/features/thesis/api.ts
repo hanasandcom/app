@@ -92,7 +92,10 @@ export function createThesisApi(settings: AppSettings, transport: ThesisFetch = 
         async save(value: ThesisDocument, signal: AbortSignal) { return document(await request('thesis', signal, document(value))) },
         async history(signal: AbortSignal, before?: number) {
             const value = await request('thesis/history' + (before === undefined ? '' : `?before=${before}`), signal)
-            if (!Array.isArray(value) || value.length > 50 || value.some(v => !Number.isSafeInteger(v.revision) || typeof v.title !== 'string' || typeof v.saved_at !== 'string' || typeof v.immediate !== 'boolean')) throw new ThesisError('The version history is invalid.')
+            if (!Array.isArray(value) || value.length > 50 || value.some((v, index) =>
+                !Number.isSafeInteger(v?.revision) || v.revision < 0 ||
+                (index ? v.revision >= value[index - 1].revision : before !== undefined && v.revision >= before) ||
+                typeof v.title !== 'string' || typeof v.saved_at !== 'string' || typeof v.immediate !== 'boolean')) throw new ThesisError('The version history is invalid.')
             return value as HistoryEntry[]
         },
         async version(revision: number, signal: AbortSignal) {

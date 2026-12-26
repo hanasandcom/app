@@ -1,5 +1,10 @@
+import { ScrollMore } from '../../components/ScrollMore'
+import { ChevronDown, ChevronUp, Timer } from 'lucide-react-native'
+import { Metric } from '../../components/CompactControls'
+import { Text } from '../../components/LocalizedText'
+import { useAppTheme } from '../../theme/context'
 import { useState } from 'react'
-import { View } from 'react-native'
+import { Pressable, View } from 'react-native'
 import { GlassCard, PillButton } from '../../components/ui'
 import { CaseText, Actions, CaseInput, Options, Evidence, CheckFields } from './ui'
 import { needsHumanReview, row, text, type CaseItem, type CaseChange } from './model'
@@ -10,38 +15,7 @@ export function CaseDetail({ item, panel, comment, setComment, ai, setAi, ops, h
 }) {
     const [limit, setLimit] = useState(30)
     const [commentSearch, setCommentSearch] = useState(''), [automated, setAutomated] = useState(true)
-    if (panel === 'events') return <GlassCard>
-        <View style={{ gap: 14 }}>
-
-            <CaseText heading>Underlying check runs</CaseText>
-            <CaseText>{item.occurrences} counted occurrences · {item.eventTotal ?? 'Unavailable'} recorded runs · Page {(item.eventPage ?? 0) + 1}</CaseText>
-
-            <CaseText>Events are held at {item.eventSnapshot}. Each run counts once, including its retries.</CaseText>
-
-            {item.events.map((v, i) => <View key={text(v.id) || i} style={{ gap: 5 }}>
-                <CaseText heading>{text(v.startedAt)} · {text(v.outcome)}</CaseText>
-                <CaseText>{text(v.message) || 'No diagnostic message recorded.'}</CaseText>
-                <CaseText>Duration: {v.durationMs == null ? 'Not recorded' : `${v.durationMs} ms`} · Completed: {text(v.completedAt) || 'Not recorded'}{ '\n' }Run ID: {text(v.id)}</CaseText>
-                <CheckFields value={row(v.details)} />
-            </View>)}
-
-            {!item.events.length && <CaseText>No underlying runs are available for this page.</CaseText>}
-
-            <Actions>
-                <PillButton
-                    label='Previous events'
-                    disabled={!ops.idle(host) || !item.eventPage}
-                    onPress={() => eventPage((item.eventPage || 0) - 1)}
-                />
-                <PillButton
-                    label='Next events'
-                    disabled={!ops.idle(host) || ((item.eventPage || 0) + 1) * 50 >= (item.eventTotal || 0)}
-                    onPress={() => eventPage((item.eventPage || 0) + 1)}
-                />
-            </Actions>
-
-        </View>
-    </GlassCard>
+    if (panel === 'events') return <CaseEvents key={[item.id, item.eventSnapshot].join('/')} item={item} disabled={!ops.idle(host)} eventPage={eventPage} />
     if (panel === 'history') return <GlassCard>
         <View style={{ gap: 12 }}>
             <CaseText heading>Case history</CaseText>
@@ -50,12 +24,12 @@ export function CaseDetail({ item, panel, comment, setComment, ai, setAi, ops, h
                 <CaseText>{text(v.actor)}{ '\n' }{text(v.note)}</CaseText>
                 <CaseText>{v.fromStatus !== v.toStatus ? `${text(v.fromStatus)} → ${text(v.toStatus)}` : ''}{v.fromSeverity !== v.toSeverity ? ` · Severity ${text(v.fromSeverity)} → ${text(v.toSeverity)}` : ''}{v.action === 'notifications_changed' ? `Notifications ${v.notificationsEnabled ? 'enabled' : 'disabled'}` : ''}</CaseText>
             </View>) : <CaseText>No case history recorded.</CaseText>}
-            {item.history.length > limit && <PillButton label='Show more case history' onPress={() => { if (ops.idle(host)) setLimit(n => n + 30) }} />}
+            {item.history.length > limit && <ScrollMore load={() => setLimit(limit + 30)} />}
         </View>
     </GlassCard>
     if (panel === 'notifications') return <GlassCard>
         <View style={{ gap: 12 }}>
-            <CaseText heading>Notification settings and delivery history</CaseText>
+            <CaseText heading>Notifications</CaseText>
             <PillButton
                 label={item.notificationsEnabled ? 'Disable notifications' : 'Enable notifications'}
                 disabled={!writable}
@@ -63,12 +37,14 @@ export function CaseDetail({ item, panel, comment, setComment, ai, setAi, ops, h
             />
 
             {item.notifications.slice(0, limit).map((v, i) => <View key={text(v.messageId) || i}>
-                <CaseText heading>{v.deliveredAt ? `Delivered ${text(v.deliveredAt)}` : 'Delivery pending'}</CaseText>
-                <CaseText>{text(v.error)}{ '\n' }{v.nextAttemptAt ? `Next attempt: ${text(v.nextAttemptAt)}` : ''}{ '\n' }{v.messageId ? `Message ID: ${text(v.messageId)}` : ''}</CaseText>
+                <CaseText heading>{v.deliveredAt ? `Delivered ${eventDate(v.deliveredAt)}` : 'Delivery pending'}</CaseText>
+                {!!v.error && <CaseText>{text(v.error)}</CaseText>}
+                {!!v.nextAttemptAt && <CaseText>Retry · {eventDate(v.nextAttemptAt)}</CaseText>}
+                {!!v.messageId && <CaseText>{text(v.messageId)}</CaseText>}
                 {v.message ? <Evidence value={row(v.message)} /> : <CaseText>Original message content is unavailable.</CaseText>}
             </View>)}
 
-            {item.notifications.length > limit && <PillButton label='Show more notifications' onPress={() => { if (ops.idle(host)) setLimit(n => n + 30) }} />}
+            {item.notifications.length > limit && <ScrollMore load={() => setLimit(limit + 30)} />}
             {!item.notifications.length && <CaseText>No notifications recorded.</CaseText>}
 
         </View>
@@ -83,11 +59,11 @@ export function CaseDetail({ item, panel, comment, setComment, ai, setAi, ops, h
             />
 
             {item.comments.filter(c => (automated || c.actorType !== 'automation') && `${text(c.author)} ${text(c.body)}`.toLowerCase().includes(commentSearch.toLowerCase())).slice(0, limit).map((v, i) => <View key={text(v.id) || i}>
-                <CaseText heading>{text(v.author)} · {text(v.createdAt)}{v.actorType === 'automation' ? ' · Automated' : ''}</CaseText>
+                <CaseText heading>{text(v.author)} · {eventDate(v.createdAt)}{v.actorType === 'automation' ? ' · Automated' : ''}</CaseText>
                 <CaseText>{text(v.body)}</CaseText>
             </View>)}
 
-            {item.comments.filter(c => (automated || c.actorType !== 'automation') && `${text(c.author)} ${text(c.body)}`.toLowerCase().includes(commentSearch.toLowerCase())).length > limit && <PillButton label='Show more comments' onPress={() => { if (ops.idle(host)) setLimit(n => n + 30) }} />}
+            {item.comments.filter(c => (automated || c.actorType !== 'automation') && `${text(c.author)} ${text(c.body)}`.toLowerCase().includes(commentSearch.toLowerCase())).length > limit && <ScrollMore load={() => setLimit(limit + 30)} />}
             {!item.comments.length && <CaseText>No comments yet.</CaseText>}
 
             <CaseInput label='Comment' disabled={!writable} value={comment} onChange={setComment} ops={ops} host={host} multiline />
@@ -177,5 +153,47 @@ export function CaseDetail({ item, panel, comment, setComment, ai, setAi, ops, h
             <Evidence value={item.diskDiagnostics} />
         </GlassCard>}
 
+    </View>
+}
+
+function eventDate(raw: unknown) {
+    const d = new Date(text(raw))
+    if (!Number.isFinite(d.getTime())) return ''
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return [d.getDate(), d.getMonth() + 1, d.getFullYear() % 100].map(pad).join('.') + ' ' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':')
+}
+
+function CaseEvents({ item, disabled, eventPage }: { item: CaseItem, disabled: boolean, eventPage: (page: number) => void }) {
+    const [expanded, setExpanded] = useState(-1)
+    const theme = useAppTheme()
+    const page = item.eventPage || 0, total = item.eventTotal ?? item.events.length
+    return <View style={{ gap: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+                <CaseText>{total} runs · {item.occurrences} occurrences</CaseText>
+                {!!item.eventSnapshot && <CaseText>As of {eventDate(item.eventSnapshot)}</CaseText>}
+            </View>
+        </View>
+        {!item.events.length && <CaseText>No events</CaseText>}
+        {item.events.map((v, i) => {
+            const open = i === expanded, Chevron = open ? ChevronUp : ChevronDown
+            return <GlassCard key={text(v.id) || i} style={{ gap: 8, padding: 14 }}>
+                <Pressable accessibilityRole='button' accessibilityState={{ expanded: open }} onPress={() => setExpanded(open ? -1 : i)} style={{ gap: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Text style={{ flex: 1, color: theme.text, fontWeight: '600' }}>{text(v.outcome) || 'Run'}</Text>
+                        <Text style={{ color: theme.textMuted, fontSize: 13 }}>{eventDate(v.startedAt)}</Text>
+                        <Chevron size={16} color={theme.textMuted} />
+                    </View>
+                    {!!text(v.message) && <Text style={{ color: theme.text }} numberOfLines={open ? undefined : 2}>{text(v.message)}</Text>}
+                    {v.durationMs != null && <Metric icon={Timer} label='Duration' value={String(v.durationMs) + ' ms'} />}
+                </Pressable>
+                {open && <>
+                    {!!eventDate(v.completedAt) && <CaseText>Completed {eventDate(v.completedAt)}</CaseText>}
+                    {!!text(v.id) && <CaseText>Run ID · {text(v.id)}</CaseText>}
+                    <CheckFields value={row(v.details)} />
+                </>}
+            </GlassCard>
+        })}
+        {(page + 1) * 50 < total && <ScrollMore remote disabled={disabled} load={() => eventPage(page + 1)} />}
     </View>
 }

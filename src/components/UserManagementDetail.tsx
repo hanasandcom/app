@@ -1,5 +1,6 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react-native'
 import { useState } from 'react'
-import { Image, View } from 'react-native'
+import { Image, Pressable, View } from 'react-native'
 import { Text } from './LocalizedText'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, SectionTitle } from './ui'
@@ -17,40 +18,34 @@ export function UserManagementDetail({ settings, user, snapshot, profile, profil
     let profileLink: string | null = null
     try { profileLink = managedProfileUrl(settings, user.username) } catch { /* Invalid custom sites cannot produce a safe profile link. */ }
     return <View key={`user-detail:${boundary}:${user.id}`} style={{ gap: 12 }}>
-        <PillButton label='Back to users' disabled={busy} onPress={onBack} />
+        <Pressable accessibilityRole='button' accessibilityLabel='Back to users' disabled={busy} onPress={onBack} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 36 }}><ChevronLeft size={20} color={theme.text} /><Text style={meta}>Users</Text></Pressable>
         <GlassCard style={{ gap: 10 }}>
             {avatar && failedAvatar !== avatar ? <Image source={{ uri: avatar }} accessibilityLabel={`${user.username} avatar`} style={{ width: 72, height: 72, borderRadius: 36 }} onError={() => setFailedAvatar(avatar)} /> : <Text style={{ color: theme.accentAlt, fontSize: 26 }}>{(user.name || user.username).trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase()}</Text>}
             <SectionTitle eyebrow={user.active ? 'Active account' : 'Inactive account'} title={user.name || user.username} body={`@${user.username}`} />
             <Text selectable style={meta}>Account ID: {user.id}</Text>
-            <Text selectable style={meta}>Email: {user.email || 'Not available'}</Text>
-            <Text style={meta}>Created: {when(user.createdAt)}{'\n'}Last login: {when(user.lastLoginAt)}{'\n'}Deactivated: {when(user.deactivatedAt)}</Text>
-            <Text selectable style={meta}>Profile link: {profileLink || 'Unavailable'}</Text>
-            <Text style={meta}>Select the link text to copy.</Text>
-        </GlassCard>
-        <GlassCard style={{ gap: 10 }}>
-            <SectionTitle eyebrow='Profile access' title='Account profile' />
+            {!!user.email && <Text selectable style={meta}>{user.email}</Text>}
+            {!!user.createdAt && <Text style={meta}>Created {when(user.createdAt)}</Text>}
+            {!!user.lastLoginAt && <Text style={meta}>Last login {when(user.lastLoginAt)}</Text>}
+            {!!user.deactivatedAt && <Text style={meta}>Deactivated {when(user.deactivatedAt)}</Text>}
+            {!!profileLink && <Text selectable style={meta}>{profileLink}</Text>}
             <InlineNotice message={profileError} />
-            {profile ? <>
-                <Text style={meta}>{profile.name} · @{profile.username} · {profile.active ? 'Active' : 'Inactive'}</Text>
-                {!!profile.deletionScheduledAt && <Text style={meta}>Deletion scheduled: {when(profile.deletionScheduledAt)}</Text>}
-            </> : !profileError && <Text style={meta}>{busy ? 'Loading profile…' : 'Profile is not available.'}</Text>}
+            {!!profile?.deletionScheduledAt && <Text style={meta}>Deletion scheduled {when(profile.deletionScheduledAt)}</Text>}
         </GlassCard>
-        <GlassCard style={{ gap: 10 }}>
-            <SectionTitle eyebrow={`${user.organizations.length} memberships`} title='Organizations' />
-            {!user.organizations.length && <Text style={meta}>No active organization memberships were returned.</Text>}
-            {user.organizations.map(org => <View key={org.id} style={{ gap: 6 }}>
-                <Text selectable style={meta}>{org.name} · {org.status}</Text>
-                {mayOpenUserOrganization(settings, snapshot, org) && <PillButton label={`Open ${org.name}`} disabled={busy} onPress={() => onOrganization(org)} />}
-            </View>)}
-        </GlassCard>
-        <GlassCard style={{ gap: 10 }}>
-            <SectionTitle title='Actions' />
-            {!snapshot.access.canWrite && <Text style={meta}>Changes require verified Hanasand editing access in your own account.</Text>}
+        {!!user.organizations.length && <GlassCard style={{ gap: 10 }}>
+            <SectionTitle title='Organizations' />
+            {user.organizations.map(org => {
+                const canOpen = mayOpenUserOrganization(settings, snapshot, org)
+                return <Pressable key={org.id} accessibilityRole={canOpen ? 'button' : undefined} disabled={busy || !canOpen} onPress={() => onOrganization(org)}
+                    style={{ flexDirection: 'row', alignItems: 'center', minHeight: 42, gap: 8 }}>
+                    <Text style={[meta, { flex: 1 }]}>{org.name} · {org.status}</Text>
+                    {canOpen && <ChevronRight color={theme.textMuted} size={17} />}
+                </Pressable>
+            })}
+        </GlassCard>}
+        {snapshot.access.canWrite && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             <PillButton label={user.active ? 'Deactivate' : 'Activate'} disabled={disabled} onPress={() => onAction(user.active ? 'deactivate' : 'activate')} />
             <PillButton label='Delete' tone='danger' disabled={disabled} onPress={() => onAction('delete')} />
-            <PillButton label='Impersonation unavailable' disabled onPress={() => {}} />
-            <Text style={meta}>Impersonation requires compatible Core and Identity services.</Text>
-        </GlassCard>
+        </View>}
     </View>
 }
 function when(value: string | null) { return value ? new Date(value).toLocaleString() : 'Not recorded' }

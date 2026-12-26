@@ -5,7 +5,7 @@ import { Gauge, History } from 'lucide-react-native'
 import { useAppTheme } from '../theme/context'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
-import { GlassCard, InlineNotice, Screen, SectionTitle } from '../components/ui'
+import { InlineNotice, Screen } from '../components/ui'
 import { LoadTestHistory, LoadTestLaunch, LoadTestReport } from '../components/LoadTestWorkspace'
 import { joinLoadTestLive, applyLoadLive, type LoadSocketTransport } from '../lib/load-test-live'
 import { canEditLoad, canReadLoadInput, canReconcileLoad, createLoadTest, loadEndpoint, loadHistoryRow, type LoadHistoryRow, loadOwnAccount, loadPresets, loadScope, loadTestHistory, loadTestQuota, loadTestResult, queuedLoadRerun, rerunLoadTest, validateLoadDraft, LoadTestError, type LoadDraft, type LoadQuota, type LoadReadTicket, type LoadTest } from '../lib/load-tests'
@@ -43,9 +43,9 @@ function LoadTestsWorkspace({ settings, liveTransport }: { settings: AppSettings
         quietRead.current = false; opening.current = false; reading.current?.abort(); reading.current = null; stopStream()
         if (writing.current) { lock.current = true; setLocked(true); setError('A load request was interrupted. Its outcome is unknown. Refresh and review history before another request.') }
         writing.current?.abort(); writing.current = null; pending.current = false
-        setBusy(false); setLoading(false); setVerified(false); setQuota(null); setReport(null); selected.current = ''; setQuery('')
-        // Endpoint URLs can contain query secrets. Keep only the nonsecret traffic shape when hidden.
-        setDraft(value => ({ ...value, url: '' })); renew()
+        setBusy(false); setLoading(false); setVerified(false)
+        // Invalidate pending gestures while keeping this account's draft in memory.
+        renew()
     }
     useEffect(() => {
         alive.current = true
@@ -80,15 +80,15 @@ function LoadTestsWorkspace({ settings, liveTransport }: { settings: AppSettings
             const [mineResult, recentResult, quotaResult, detailResult] = results
             if (mineResult.status === 'fulfilled') setMine((mineResult.value as LoadTest[]).map(loadHistoryRow))
             if (recentResult.status === 'fulfilled') setRecent((recentResult.value as LoadTest[]).map(loadHistoryRow))
-            setQuota(quotaResult.status === 'fulfilled' ? quotaResult.value as LoadQuota : null)
+            if (quotaResult.status === 'fulfilled') setQuota(quotaResult.value as LoadQuota)
             if (id === selected.current && detailResult?.status === 'fulfilled') setReport(detailResult.value as LoadTest)
             const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
-            setError(failures.map(message).join('\n'))
+            setError([...new Set(failures.map(message))].join('\n'))
             const authFailure = failures.some(cause => cause instanceof LoadTestError && [401, 403].includes(cause.status))
             if (authFailure) { clearHistory(); lock.current = true; setLocked(true); operation.current++ }
-            setVerified(!authFailure && (id ? detailResult?.status === 'fulfilled' : mineResult.status === 'fulfilled'))
+            setVerified(!authFailure && quotaResult.status === 'fulfilled' && (id ? detailResult?.status === 'fulfilled' : mineResult.status === 'fulfilled'))
             if (!failures.length && canReconcileLoad(ticket, operation.current, serial.current)) {
-                serial.current++; lock.current = false; setLocked(false); setNotice('Stored history and result refreshed. Review them before submitting another request.')
+                serial.current++; lock.current = false; setLocked(false); setNotice('Results updated.')
             }
         } finally { if (reading.current === controller) { reading.current = null; quietRead.current = false; if (alive.current && epoch.current === own) setLoading(false) } }
     }
@@ -133,12 +133,12 @@ function LoadTestsWorkspace({ settings, liveTransport }: { settings: AppSettings
                 await rerunLoadTest(settings, id, controller.signal)
                 if (!alive.current || !active.current || epoch.current !== own || controller.signal.aborted) return
                 setReport(previous => previous?.id === id ? queuedLoadRerun(previous) : previous)
-                setNotice('Rerun queued. Refresh to read its stored status, or explicitly join public live output.')
+                setNotice('Rerun queued.')
             } else {
                 const result = await createLoadTest(settings, value, controller.signal)
                 if (!alive.current || !active.current || epoch.current !== own || controller.signal.aborted) return
                 selected.current = result.test.id; setReport(result.test); scroll.current?.scrollTo({ y: 0, animated: false }); if (result.quota) setQuota(result.quota)
-                setNotice('Check queued. No live stream was joined automatically.')
+                setNotice('Check queued.')
             }
         } catch (cause) {
             if (!alive.current || !active.current || epoch.current !== own) return
@@ -194,10 +194,10 @@ function LoadTestsWorkspace({ settings, liveTransport }: { settings: AppSettings
         </Pressable>}
         refreshKey={`refresh:${hostRevision}`} {...pullRefresh}>
         <InlineNotice message={error} /><InlineNotice message={notice} />
-        {locked && <InlineNotice message='Requests are locked. Refresh manually and review stored results before another submission. No request is retried automatically.' />}
+        {locked && <InlineNotice message='Pull down to verify the previous request before retrying.' />}
         {(settings.impersonationToken || settings.impersonatingUserId) && <InlineNotice message='Read-only while impersonating. Load generation and live queue joins require your own account.' />}
         {loading && !mine && !recent && !pullRefresh.refreshing && <InlineNotice message='Loading stored checks…' />}
-        {focused && foreground && (report ? <LoadTestReport key={report.id} test={report} disabled={disabled} busy={loading || busy} liveStatus={liveStatus} participants={participants}
+        {(report ? <LoadTestReport key={report.id} test={report} disabled={disabled} busy={loading || busy} liveStatus={liveStatus} participants={participants}
             onBack={() => { if (!pending.current && !reading.current) { stopStream(); selected.current = ''; setReport(null); review.current++; renew(); scroll.current?.scrollTo({ y: 0, animated: false }) } }}
             onRerun={() => confirmWrite(true)} onJoin={reviewLive} onStop={stopStream}
             onShare={() => { if (!alive.current || !active.current || selected.current !== report.id) return; try { const url = loadEndpoint(settings.siteBaseUrl, `test/${encodeURIComponent(report.id)}`); void Share.share({ message: url }).catch(() => setError('The result link could not be shared.')) } catch (cause) { setError(message(cause)) } }} /> : !history ?
@@ -207,7 +207,7 @@ function LoadTestsWorkspace({ settings, liveTransport }: { settings: AppSettings
                 onLane={setLane} onSelect={id => void open(id)} query={query} onLookup={() => void open(query)}
                 onQuery={value => { interruptPolling(); if (!readableInput()) return; setQuery(value); review.current++ }} />
         )}
-        {!active.current && <GlassCard><SectionTitle eyebrow='Inactive' title='Checks paused' body='Return to this screen to load stored results. No public stream joins automatically.' /></GlassCard>}
+
     </Screen>
 }
 function message(cause: unknown) { return cause instanceof LoadTestError ? cause.message : 'Checks are unavailable. Refresh to try again.' }

@@ -1,6 +1,7 @@
+import { CompactTabs } from '../components/CompactControls'
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { Search, X } from 'lucide-react-native'
+import { Settings, Search, X, ChevronRight } from 'lucide-react-native'
 import { Alert, AppState, Pressable, type ScrollView, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
@@ -9,7 +10,7 @@ import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../co
 import { DeliveryAttempt } from '../components/DeliveryAttempt'
 import { useAppTheme } from '../theme/context'
 import {
-    attemptCountLabel, deliveryCaseRef, deliveryHistoryScope, deliveryHistorySelection, deliveryRetryTarget, DeliveryHistoryError, filterDeliveryAlerts,
+    deliveryCaseRef, deliveryHistoryScope, deliveryHistorySelection, deliveryRetryTarget, DeliveryHistoryError, filterDeliveryAlerts,
     loadDeliveryHistory, orderDeliveryAttempts, performDeliveryAction, selectedDeliveryAttempts,
     type DeliveryAction, type DeliveryCaseRef, type DeliveryHistoryPage,
 } from '../lib/delivery-history'
@@ -86,8 +87,6 @@ function WorkspaceDelivery({ settings, onConfigure, onOpenCase }: Props) {
     const disabled = loading || busy || mustRefresh || !!error || !active.current
     const selected = page?.alerts.find(row => row.id === selectedId)
     const attempts = page ? selectedDeliveryAttempts(page, selectedId) : []
-    const lastSuccess = attempts.find(row => row.status === 'delivered' && !row.dryRun)
-    const lastFailure = attempts.find(row => row.status === 'failed')
     const filtered = filterDeliveryAlerts(page?.alerts || [], query, reviewOnly)
     const currentPickerPage = Math.min(pickerPage, Math.max(0, Math.ceil(filtered.length / 20) - 1))
     const currentHistoryPage = Math.min(historyPage, Math.max(0, Math.ceil(attempts.length / 10) - 1))
@@ -139,11 +138,16 @@ function WorkspaceDelivery({ settings, onConfigure, onOpenCase }: Props) {
     }
     function choose(id: string) {
         if (saving.current) return
-        epoch.current++; setSelectedId(id); setHistoryPage(0); setPickerOpen(false); setNotice('')
+        scroll.current?.scrollTo({ y: 0, animated: false }); epoch.current++; setSelectedId(id); setHistoryPage(0); setPickerOpen(false); setNotice('')
     }
     const caseRef = page ? deliveryCaseRef(page, selectedId) : undefined
     return <Screen title='Delivery history' scrollViewRef={scroll} refreshing={pulling} onRefresh={personal ? undefined : refresh}
-        right={!personal && <Pressable accessibilityRole='button' accessibilityLabel={pickerOpen ? 'Close finding picker' : 'Choose finding'}
+        onScroll={({ nativeEvent: e }) => {
+            if (e.contentOffset.y + e.layoutMeasurement.height < e.contentSize.height - 300) return
+            if (pickerOpen && filtered.length > (currentPickerPage + 1) * 20) setPickerPage(currentPickerPage + 1)
+            else if (!pickerOpen && attempts.length > (currentHistoryPage + 1) * 10) setHistoryPage(currentHistoryPage + 1)
+        }}
+        right={!personal && <View style={row}><Pressable accessibilityRole='button' accessibilityLabel={pickerOpen ? 'Close finding picker' : 'Choose finding'}
             accessibilityState={{ expanded: pickerOpen }} disabled={!page || busy} hitSlop={5}
             style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' }}
             onPress={() => {
@@ -151,48 +155,46 @@ function WorkspaceDelivery({ settings, onConfigure, onOpenCase }: Props) {
                 setPickerOpen(value => !value)
             }}>
             {pickerOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={theme.text} />}
-        </Pressable>}>
+        </Pressable>
+        <Pressable accessibilityRole='button' accessibilityLabel='Configure destinations' disabled={busy} onPress={() => { if (active.current && !saving.current) onConfigure() }}
+            style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' }}>
+            <Settings size={19} color={theme.text} />
+        </Pressable></View>}>
         <InlineNotice message={error} />
         <InlineNotice message={notice} />
         {personal ? <GlassCard style={{ gap: 10 }}>
-            <SectionTitle eyebrow='Workspace' title='Choose an organization' body='Select an organization workspace to review customer delivery and its destinations.' />
+            <Text style={meta}>Choose an organization above</Text>
         </GlassCard> : <>
-            <PillButton label='Configure destinations' disabled={busy} onPress={() => { if (active.current && !saving.current) onConfigure() }} />
             {loading && !page && !pulling && <Text accessibilityRole='progressbar' style={meta}>Loading delivery history…</Text>}
             {!!page?.notice && <Text style={meta}>{page.notice}</Text>}
             {mustRefresh && <InlineNotice message='Refresh and review the latest history before another action. A previous request may already have been recorded.' />}
-            {!!page && <View style={{ gap: 16, opacity: foreground ? 1 : 0 }}>
+            {!!page && <View style={{ gap: 10 }}>
                 {selected && <View style={row}>
-                    <PillButton label='All retained attempts' tone={!selected ? 'accent' : 'default'} disabled={busy || loading} onPress={() => choose('')} />
+                    <PillButton small label='All attempts' disabled={busy || loading} onPress={() => choose('')} />
                 </View>}
                 {pickerOpen && <>
                     <Input label='Search findings' value={query} onChangeText={value => { setQuery(value); setPickerPage(0) }} />
-                    <View style={row}>
-                        <PillButton small label='All findings' tone={!reviewOnly ? 'accent' : 'default'} onPress={() => { setReviewOnly(false); setPickerPage(0) }} />
-                        <PillButton small label='Needs review' tone={reviewOnly ? 'accent' : 'default'} onPress={() => { setReviewOnly(true); setPickerPage(0) }} />
-                    </View>
-                    <Text style={meta}>{filtered.length} loaded findings</Text>
-                    {!filtered.length && <Text style={meta}>No findings match this view.</Text>}
-                    <View style={{ gap: 8 }}>{filtered.slice(currentPickerPage * 20, (currentPickerPage + 1) * 20).map(alert => <PillButton key={alert.id}
-                        label={`${alert.title}${alert.actor ? ` · ${alert.actor}` : ''}`} tone={selectedId === alert.id ? 'accent' : 'default'} disabled={busy || loading} onPress={() => choose(alert.id)} />)}</View>
-                    <Pages page={currentPickerPage} total={filtered.length} size={20} disabled={busy} onChange={setPickerPage} />
+                    <CompactTabs labels={['All findings', 'Needs review']} selected={reviewOnly ? 1 : 0} onSelect={i => { setReviewOnly(i === 1); setPickerPage(0) }} />
+                    {!filtered.length && <Text style={meta}>No matching findings</Text>}
+                    {filtered.slice(0, (currentPickerPage + 1) * 20).map(alert => <Pressable key={alert.id}
+                        accessibilityRole='button' accessibilityState={{ selected: selectedId === alert.id }} disabled={busy || loading} onPress={() => choose(alert.id)}
+                        style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 8, borderBottomWidth: 1, borderColor: theme.surfaceBorderSoft }}>
+                        <Text style={{ flex: 1, color: selectedId === alert.id ? theme.accent : theme.text }}>{[alert.title, alert.actor].filter(Boolean).join(' · ')}</Text>
+                        <ChevronRight size={16} color={theme.textMuted} />
+                    </Pressable>)}
                 </>}
-                <Text style={meta}>{attemptCountLabel(attempts.length)}</Text>
-                <GlassCard style={{ gap: 10 }}>
-                    <SectionTitle eyebrow={selected ? 'Selected finding' : 'History'} title={selected?.title || 'All retained attempts'}
-                        body={selected ? `${selected.actor || 'Actor not recorded'} · ${selected.reviewState || 'Review state not recorded'}` : 'Latest retained attempts across this organization, including findings no longer listed.'} />
-                    <Text style={meta}>Last attempt: {attempts[0]?.status || 'No delivery yet'}</Text>
-                    <Text style={meta}>Last success: {lastSuccess ? time(lastSuccess.attemptedAt) : 'Not recorded'}</Text>
-                    <Text style={meta}>Needs review: {lastFailure ? time(lastFailure.attemptedAt) : 'No failed attempt'}</Text>
-                    {selected && <View style={row}>
-                        <PillButton label='Test delivery' disabled={disabled || !page.canTest} onPress={() => confirm('test')} />
-                        <PillButton label='Send finding' disabled={disabled || !page.canSend} onPress={() => confirm('send')} />
-                        {caseRef && <PillButton label='Open case' disabled={busy} onPress={() => { if (active.current && !saving.current) onOpenCase(caseRef) }} />}
-                    </View>}
-                </GlassCard>
-                {!attempts.length && <Text style={meta}>{selected ? 'No delivery attempt yet for this finding.' : 'No delivery attempts available.'}</Text>}
-                {attempts.slice(currentHistoryPage * 10, (currentHistoryPage + 1) * 10).map(attempt => <DeliveryAttempt key={attempt.id} attempt={attempt} disabled={disabled || !page.canRetry} onRetry={() => confirm('retry', attempt.id)} />)}
-                <Pages page={currentHistoryPage} total={attempts.length} size={10} disabled={busy} onChange={setHistoryPage} />
+                {!pickerOpen && <>
+                    {selected && <GlassCard style={{ gap: 10 }}>
+                        <SectionTitle title={selected.title} body={selected.actor || undefined} />
+                        {selected && <View style={row}>
+                            <PillButton label='Test delivery' disabled={disabled || !page.canTest} onPress={() => confirm('test')} />
+                            <PillButton label='Send finding' disabled={disabled || !page.canSend} onPress={() => confirm('send')} />
+                            {caseRef && <PillButton label='Open case' disabled={busy} onPress={() => { if (active.current && !saving.current) onOpenCase(caseRef) }} />}
+                        </View>}
+                    </GlassCard>}
+                    {!attempts.length && <Text style={meta}>{selected ? 'No delivery attempt yet for this finding.' : 'No delivery attempts available.'}</Text>}
+                    {attempts.slice(0, (currentHistoryPage + 1) * 10).map(attempt => <DeliveryAttempt key={attempt.id} attempt={attempt} disabled={disabled || !page.canRetry} onRetry={() => confirm('retry', attempt.id)} />)}
+                </>}
             </View>}
         </>}
     </Screen>
@@ -205,13 +207,4 @@ function Input({ label, value, onChangeText }: { label: string; value: string; o
             maxLength={120} style={{ color: theme.text, borderColor: theme.surfaceBorder, borderWidth: 1, borderRadius: 12, padding: 12 }} />
     </View>
 }
-function Pages({ page, total, size, disabled, onChange }: { page: number; total: number; size: number; disabled: boolean; onChange: (page: number) => void }) {
-    if (total <= size) return null
-    return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <PillButton small label='Previous' disabled={disabled || page === 0} onPress={() => onChange(page - 1)} />
-        <PillButton small label='Next' disabled={disabled || (page + 1) * size >= total} onPress={() => onChange(page + 1)} />
-        <Text>{page * size + 1}–{Math.min((page + 1) * size, total)} of {total}</Text>
-    </View>
-}
-function time(value: string) { return Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Time not recorded' }
 function message(cause: unknown) { return cause instanceof DeliveryHistoryError ? cause.message : 'Delivery could not be loaded. Refresh to try again.' }

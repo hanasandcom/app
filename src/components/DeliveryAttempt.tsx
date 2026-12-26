@@ -1,7 +1,10 @@
+import { findingTime as date } from '../lib/findings'
+import { IconAction } from './CompactControls'
+import { ChevronDown, ChevronRight, RotateCw } from 'lucide-react-native'
 import { useState } from 'react'
-import { View } from 'react-native'
+import { Pressable, View } from 'react-native'
 import { Text } from './LocalizedText'
-import { GlassCard, PillButton, SectionTitle } from './ui'
+import { GlassCard } from './ui'
 import { useAppTheme } from '../theme/context'
 import type { DeliveryAttempt as Attempt } from '../lib/delivery-history'
 
@@ -10,14 +13,20 @@ export function DeliveryAttempt({ attempt, disabled, onRetry }: { attempt: Attem
     const [expanded, setExpanded] = useState(false)
     const meta = { color: theme.textMuted, fontSize: 13, lineHeight: 20 }
     return <GlassCard style={{ gap: 10 }}>
-        <SectionTitle eyebrow={attempt.dryRun ? 'Dry run' : 'Delivery attempt'} title={attempt.status || 'Unknown status'} body={date(attempt.attemptedAt)} />
-        <Text style={meta}>HTTP: {attempt.httpStatus ?? (attempt.dryRun ? 'Dry run' : 'Not recorded')} · Attempt: {attempt.attemptCount ?? 'Not recorded'}</Text>
-        {!!attempt.error && <Text style={{ ...meta, color: theme.text }}>{attempt.error}</Text>}
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <PillButton small label={expanded ? 'Hide attempt details' : 'Attempt details'} onPress={() => setExpanded(value => !value)} />
-            <PillButton small label='Retry delivery' disabled={disabled || !attempt.canRetry} onPress={onRetry} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Pressable accessibilityRole='button' accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)} style={{ gap: 6, flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>{attempt.dryRun ? 'Test · ' : ''}{attempt.status || 'Unknown'}</Text>
+                    {attempt.httpStatus != null && <Text style={meta}>HTTP {attempt.httpStatus}</Text>}
+                    {expanded ? <ChevronDown size={17} color={theme.textMuted} /> : <ChevronRight size={17} color={theme.textMuted} />}
+                </View>
+                <Text style={meta}>{date(attempt.attemptedAt)}</Text>
+                {!!attempt.error && <Text style={{ ...meta, color: theme.text }}>{attempt.error}</Text>}
+            </Pressable>
+            {attempt.canRetry && <IconAction icon={RotateCw} label='Retry delivery' disabled={disabled} onPress={onRetry} />}
         </View>
         {expanded && <View style={{ gap: 5 }}>
+            {attempt.attemptCount != null && <Text style={meta}>Attempt #{attempt.attemptCount}</Text>}
             <Text selectable style={meta}>Delivery: {attempt.id}</Text>
             <Text style={meta}>Destination: {attempt.destinationId ? 'Saved destination' : 'Redacted destination'}</Text>
             <Text style={meta}>Next retry: {attempt.nextRetryAt ? date(attempt.nextRetryAt) : 'Not scheduled'}</Text>
@@ -28,7 +37,4 @@ export function DeliveryAttempt({ attempt, disabled, onRetry }: { attempt: Attem
             <Text style={meta}>Payload hash: {attempt.payloadHash ? 'Recorded' : 'Not recorded'}</Text>
         </View>}
     </GlassCard>
-}
-function date(value: string) {
-    return Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Time not recorded'
 }

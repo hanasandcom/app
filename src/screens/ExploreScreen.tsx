@@ -1,14 +1,16 @@
+import { useFocusEffect } from '@react-navigation/native'
+import { normalizeFeed } from '../lib/public-status'
 import { ProfileButton } from '../components/ProfileButton'
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { favoritePages, menuPages, parseFavorites, toggleFavorite, type MenuPage } from '../lib/menu-pages'
 import { appText } from '../lib/localization'
-import { Alert, Pressable, type ScrollView, View } from 'react-native'
+import { Alert, AppState, Pressable, type ScrollView, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import {
-    BookOpen, Building2, ChevronRight, Star, ExternalLink, Folder, LayoutGrid,
+    Activity, BookOpen, Building2, ChevronRight, Star, ExternalLink, Folder, LayoutGrid,
     MessagesSquare, NotebookPen, ScrollText, Search, Server, Shield, Users, X, Zap,
 } from 'lucide-react-native'
 import type { AppSettings } from '../types'
@@ -63,7 +65,7 @@ function MenuWorkspace({ scope, settings, source, sections, onOpen, onOpenSettin
         try { await AsyncStorage.setItem(scope, JSON.stringify(next)) }
         catch { Alert.alert('Could not save favorites') }
     }
-    const { groups, support, apiDocs, resources } = useMemo(() => menuLayout(guest?.pages ?? source ?? []), [guest?.pages, source])
+    const { groups, support, apiDocs, resources, status } = useMemo(() => menuLayout(guest?.pages ?? source ?? []), [guest?.pages, source])
     const query = search.trim().toLowerCase()
     const rows = sections ?? [{ title: '', pages: menuPages(groups) }]
     const destinations = rows.flatMap(row => row.pages)
@@ -114,6 +116,7 @@ function MenuWorkspace({ scope, settings, source, sections, onOpen, onOpenSettin
 
     const iconStyle = { width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' } as const
     const actions = <View style={{ flexDirection: 'row', gap: 8 }}>
+        {status && <StatusShortcut onPress={() => onOpen(status)} />}
         {support && <Pressable accessibilityRole='button' accessibilityLabel={support.label} hitSlop={4}
             onPress={() => onOpen(support)} style={iconStyle}>
             <MessagesSquare size={20} color={theme.text} />
@@ -144,7 +147,41 @@ function MenuWorkspace({ scope, settings, source, sections, onOpen, onOpenSettin
                 <Text accessibilityRole='header' style={{ fontWeight: '600', fontSize: 15, color: theme.textMuted }}>Favorites</Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{pinned.map(page => pageButton(page, true))}</View>
             </View>}
-            {grouped(rows)}
+            {grouped(rows.map(row => ({ ...row, pages: row.pages.filter(page => !favorites.includes(page.item.path)) })).filter(row => row.pages.length))}
         </>}
     </Screen>
+}
+
+function StatusShortcut({ onPress }: { onPress: () => void }) {
+    const theme = useAppTheme()
+    const [state, setState] = useState('unknown')
+    useFocusEffect(useCallback(() => {
+        let request: AbortController | undefined
+        async function update() {
+            request?.abort()
+            if (AppState.currentState !== 'active') return
+            const controller = new AbortController()
+            request = controller
+            const timeout = setTimeout(() => controller.abort(), 10000)
+            try {
+                const response = await fetch('https://status.hanasand.com/api/status?summary=true', {
+                    signal: controller.signal, credentials: 'omit', cache: 'no-store',
+                })
+                if (!response.ok) throw new Error()
+                const data = await response.json()
+                if (request === controller && !controller.signal.aborted) setState(normalizeFeed(data).overall)
+            } catch {
+                if (request === controller) setState('unknown')
+            } finally { clearTimeout(timeout) }
+        }
+        void update()
+        const timer = setInterval(update, 30000)
+        const listener = AppState.addEventListener('change', update)
+        return () => { clearInterval(timer); listener.remove(); request?.abort(); request = undefined }
+    }, []))
+    const color = state === 'up' ? theme.success : state === 'degraded' ? theme.warning : state === 'down' ? theme.danger : theme.surfaceBorder
+    return <Pressable accessibilityRole='button' accessibilityLabel='Service status' accessibilityValue={{ text: state === 'up' ? 'Operational' : state }}
+        hitSlop={4} onPress={onPress} style={{ width: 38, height: 38, borderRadius: 19, borderColor: color, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' }}>
+        <Activity size={20} color={theme.text} />
+    </Pressable>
 }

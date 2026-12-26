@@ -2,7 +2,7 @@ import { matchesRoute, menuGroups, nextGroup } from './menu-groups'
 import { favoritePages, menuPages, parseFavorites, toggleFavorite } from './menu-pages'
 import { nativeToolForPath } from './native-tool-navigation'
 import { describe, expect, it } from 'bun:test'
-import { menuLayout, menuSections, siteNavigation, workspacePageDefinition, type SiteNavigationItem } from '../data/site-navigation'
+import { menuLayout, menuSections, siteNavigation, siteNavigationFromSections, workspacePageDefinition, type SiteNavigationItem } from '../data/site-navigation'
 
 function leaves(items: SiteNavigationItem[]): SiteNavigationItem[] {
     return items.flatMap(item => item.items ? leaves(item.items) : [item])
@@ -19,7 +19,7 @@ describe('native website navigation', () => {
     it('keeps Home available to shortcuts but omits it from the Workspace card', () => {
         const routes = siteNavigation('test')
         const workspace = menuSections(routes).find(group => group.label === 'Workspace')
-        expect(workspace?.items?.map(item => item.label)).toEqual(['Scan documents', 'Service status'])
+        expect(workspace?.items?.map(item => item.label)).toEqual(['Scan documents', 'Projects', 'Studio', 'Service status'])
         expect(leaves(routes).some(item => item.path === '/' && item.tab === 'Home')).toBe(true)
     })
 
@@ -44,7 +44,7 @@ describe('native website navigation', () => {
     it('only offers available shortcuts and keeps unrelated communication links', () => {
         const other = { label: 'Other', path: '/other' }
         const pages = [{ label: 'Communication', items: [other] }]
-        expect(menuLayout(pages)).toEqual({ groups: pages, support: undefined, apiDocs: undefined, resources: [] })
+        expect(menuLayout(pages)).toEqual({ groups: pages, status: undefined, support: undefined, apiDocs: undefined, resources: [] })
     })
 
     it('omits Threat Search only from the Investigations menu and preserves Cases', () => {
@@ -60,7 +60,7 @@ describe('native website navigation', () => {
         const menu = menuSections(routes)
         const security = menu.find(group => group.label === 'Security & intelligence')
         const monitoring = security?.items?.find(group => group.label === 'Monitoring')
-        expect(monitoring?.items?.map(item => item.path)).toEqual(['/watchlists', '/findings', '/findings/actions', '/repositories'])
+        expect(monitoring?.items?.map(item => item.path)).toEqual(['/watchlists', '/findings', '/findings/actions'])
         expect(leaves(menu).some(item => item.path === '/vms')).toBe(false)
         expect(leaves(routes).some(item => item.path === '/vms')).toBe(true)
         const infrastructure = menuSections(siteNavigation('test')).find(group => group.label === 'Infrastructure')
@@ -69,12 +69,12 @@ describe('native website navigation', () => {
         expect(leaves(routes).some(item => item.path === '/system/virtual-machines')).toBe(true)
     })
 
-    it('hides Hosts only from Infrastructure > System and keeps the host route available', () => {
+    it('keeps host management in Infra without a separate Hosts route', () => {
         const routes = siteNavigation('test')
         const infrastructure = menuSections(routes).find(group => group.label === 'Infrastructure')
         const system = infrastructure?.items?.find(section => section.label === 'System')
-        expect(system?.items?.map(item => item.label)).toEqual(['Overview', 'Containers'])
-        expect(leaves(routes).some(item => item.path === '/system/hosts')).toBe(true)
+        expect(system?.items?.map(item => item.label)).toEqual(['System', 'Containers'])
+        expect(leaves(routes).some(item => item.path === '/system/hosts')).toBe(false)
     })
 
     it('flattens nested destinations under headings and excludes bottom tab duplicates', () => {
@@ -96,7 +96,7 @@ describe('native website navigation', () => {
 
     it('uses both explicit case collections in every investigation and organization view', () => {
         const canonical = workspacePageDefinition('/cases')!.sections
-        for (const path of ['/cases', '/organizations/events', '/organizations/activity']) {
+        for (const path of ['/cases', '/organizations/events']) {
             const page = workspacePageDefinition(path)!
             const cases = page.sections.filter(section => section.endpoint.startsWith('api/cases'))
             expect(cases.map(section => section.endpoint)).toEqual(canonical.map(section => section.endpoint))
@@ -117,9 +117,11 @@ describe('native website navigation', () => {
         expect(nativeToolForPath('/ti')).toBe('threat-search')
         expect(nativeToolForPath('/pwned')).toBe('password-check')
         expect(nativeToolForPath('/subscription')).toBe('subscription')
-        expect(nativeToolForPath('/system/hosts')).toBe('hosts')
+        expect(nativeToolForPath('/system/hosts')).toBeUndefined()
         expect(nativeToolForPath('/system/updates')).toBe('host-updates')
-        expect(nativeToolForPath('/ti/profiles')).toBe('intel-profiles')
+        expect(nativeToolForPath('/ti/profiles')).toBeUndefined()
+        expect(workspacePageDefinition('/organizations/activity')).toBeUndefined()
+        expect(nativeToolForPath('/studio')).toBe('studio')
         expect(nativeToolForPath('/findings/actors')).toBe('actors')
         expect(nativeToolForPath('/ti/activity')).toBe('latest-activity')
         expect(nativeToolForPath('/ti/timeliness')).toBe('delivery-health')
@@ -137,7 +139,8 @@ describe('native website navigation', () => {
         expect(nativeToolForPath('/db/backups')).toBe('backups')
         expect(nativeToolForPath('/unknown')).toBeUndefined()
         const items = leaves(siteNavigation('synthetic-user'))
-        for (const path of ['/ti/profiles', '/ti/timeliness', '/organizations/api-keys']) {
+        expect(items.some(item => item.path === '/ti/profiles')).toBe(false)
+        for (const path of ['/findings/actors', '/ti/timeliness', '/organizations/api-keys']) {
             expect(items.find(item => item.path === path)?.tab).toBe('Tools')
         }
     })
@@ -157,7 +160,7 @@ describe('native website navigation', () => {
             const params = new URL(section.endpoint, 'https://synthetic.invalid/').searchParams
             const dashboard = path === '/logs'
             const realtime = path === '/logs/realtime'
-            expect(section.origin).toBe('site')
+            expect(section.origin).toBeUndefined()
             expect(params.get('hours')).toBe('24')
             expect(params.get('hql')).toBe(`Logs | take ${realtime ? 100 : 200}`)
             expect(params.get('stats')).toBe(dashboard ? '1' : null)
@@ -168,7 +171,7 @@ describe('native website navigation', () => {
             expect(section.cursorPath).toBe(dashboard ? undefined : 'next_cursor')
             expect(section.cursorParam).toBe(dashboard ? undefined : 'cursor')
         }
-        expect(workspacePageDefinition('/logs/errors')!.sections[0].endpoint).toBe('api/backend/logs/errors?limit=150')
+        expect(workspacePageDefinition('/logs/errors')!.sections[0].endpoint).toBe('logs/errors?limit=150')
     })
 
     it('opens account and workspace tasks in native screens', () => {
@@ -256,11 +259,15 @@ it('opens management Users in the native directory workflow', () => {
 })
 
 it('shares the native load-test workflow between its public and administration menu paths', () => {
-    const items = leaves(siteNavigation('synthetic-user'))
-    for (const path of ['/test', '/load-testing']) {
-        expect(items.find(item => item.path === path)?.tab).toBe('Tools')
-        expect(nativeToolForPath(path)).toBe('load-tests')
+    for (const access of [undefined, {}, { canViewInternalPages: true }]) {
+        const groups = menuGroups(siteNavigation('synthetic-user', access))
+        const tools = groups.flatMap(group => group.pages.map(page => nativeToolForPath(page.item.path))).filter(Boolean)
+        expect(new Set(tools).size).toBe(tools.length)
+        expect(tools).toContain('load-tests')
+        if (access?.canViewInternalPages) expect(groups.find(group => group.title === 'Performance')?.pages.some(page => page.item.path === '/test')).toBe(true)
     }
+    expect(nativeToolForPath('/load-testing')).toBe('load-tests')
+    expect(parseFavorites('["/load-testing","/test"]')).toEqual(['/test'])
 })
 
 it('opens Thesis in its native shared document workflow', () => {
@@ -327,50 +334,89 @@ it('fresh case and health handoffs remount even when the requested ID repeats', 
 
 it('both VM menu paths and the System fallback use the native VM workflow', async () => {
     for (const path of ['/vms', '/system/virtual-machines']) {
-        expect(nativeToolForPath(path)).toBe('virtual-machines')
+        expect(nativeToolForPath(path)).toBeUndefined()
         expect(leaves(siteNavigation('synthetic-user')).find(item => item.path === path)?.tab).toBe('VirtualMachines')
     }
     const app = await Bun.file(new URL('../App.tsx', import.meta.url)).text()
     expect(app).toContain('onOpenVms={openVms}')
     const open = app.slice(app.indexOf('function openVms()'), app.indexOf('async function openVmCheckout'))
     expect(open.indexOf('sessionTransition.current')).toBeLessThan(open.indexOf('navigation.navigate'))
-    expect(app).toContain('onOpenVmCheckout={openVmCheckout}')
+    expect(app).toContain('onOpenCheckout={openVmCheckout}')
 })
 
 describe('swipeable menu groups', () => {
     it('prioritizes cases and logs after the everyday shortcuts', () => {
         const groups = menuGroups(siteNavigation('test'))
         expect(groups.slice(0, 3).map(group => group.pages.map(page => page.item.path))).toEqual([
-            ['/ti', '/images', '/mail'], ['/cases', '/findings', '/watchlists'], ['/logs', '/logs/realtime', '/logs/search'],
+            ['/ti', '/images', '/mail', '/vms'], ['/cases', '/findings', '/watchlists'], ['/logs', '/logs/realtime', '/logs/errors'],
         ])
         expect(nextGroup(0, groups.length, -50)).toBe(1)
         expect(nextGroup(0, groups.length, 50)).toBe(groups.length - 1)
         expect(nextGroup(groups.length - 1, groups.length, -50)).toBe(0)
     })
 
-    it('keeps every available destination once, including custom links, with at most one short row', () => {
+    it('keeps every available destination once, including custom links, with related short groups', () => {
         for (const access of [undefined, {}, { canManageOrganizations: true }]) {
             const source = [...siteNavigation('test', access), { label: 'Custom', path: '/custom' }]
             const groups = menuGroups(source)
             const paths = groups.flatMap(group => group.pages.map(page => page.item.path))
             const expected = menuPages(menuLayout(menuSections(source)).groups).map(page => page.item.path)
             expect(paths.sort()).toEqual([...expected, '/ti', '/images', '/mail', '/vms'].sort())
+            expect(paths).not.toContain('/logs/search')
+            expect(paths).not.toContain('/status')
+            expect(menuLayout(menuSections(source)).status?.path).toBe('/status')
             expect(new Set(paths).size).toBe(paths.length)
-            expect(groups.slice(0, -1).every(group => group.pages.length === 3)).toBe(true)
+            expect(groups.slice(1, -1).every(group => group.pages.length === 3 || ['Organization', 'Automation'].includes(group.title) && group.pages.length === 2)).toBe(true)
             expect(groups.at(-1)?.pages.length).toBeGreaterThan(0)
             if (access) expect(paths).not.toContain('/logs')
         }
+    })
+
+    it('keeps organization settings inside overview and activity under Events & Cases', () => {
+        const pages = menuGroups(siteNavigation('test')).flatMap(group => group.pages)
+        const paths = pages.map(page => page.item.path)
+        expect(paths).not.toContain('/organizations/settings')
+        expect(paths).not.toContain('/organizations/activity')
+        expect(paths).toContain('/organizations/events')
+        expect(pages.filter(page => matchesRoute(page, 'Organizations', { section: 'Settings' })).map(page => page.item.path)).toEqual(['/organizations'])
+        expect(parseFavorites('["/organizations/settings","/organizations","/organizations/activity"]')).toEqual(['/organizations', '/organizations/events'])
     })
 
     it('identifies shared routes by the open tool, section or path', () => {
         const pages = menuGroups(siteNavigation('test')).flatMap(group => group.pages)
         for (const [name, params, expected] of [
             ['Tools', { tool: 'monitoring-cases' }, '/cases'],
-            ['WorkspacePage', { path: '/logs/search' }, '/logs/search'],
+            ['WorkspacePage', { path: '/logs/errors' }, '/logs/errors'],
             ['Organizations', { section: 'Team' }, '/organizations/team'],
             ['Automations', { section: 'cron' }, '/automation/cron'],
         ] as const) {
             expect(pages.filter(page => matchesRoute(page, name, params)).map(page => page.item.path)).toEqual([expected])
         }
     })
+})
+
+it('offers Projects and Studio once even with old server navigation', () => {
+    const paths = ['/dashboard', '/projects', '/repositories', '/studio', '/organizations/activity', '/ti/profiles']
+    const routes = siteNavigationFromSections('test', [{ label: 'Old menu', items: paths.map(href => ({ href, label: href })) }])
+    const entries = leaves(routes).filter(item => paths.includes(item.path || ''))
+    expect(entries.map(item => item.path)).toEqual(['/projects', '/studio'])
+    expect(entries.some(item => item.opensWebsite)).toBe(false)
+    expect(parseFavorites('["/ti/profiles","/findings/actors","/repositories"]')).toEqual(['/findings/actors', '/projects'])
+})
+
+it('excludes redundant server links and opens one native Thesis', () => {
+    const items = leaves(siteNavigationFromSections('test', [{ label: 'Menu', items: [
+        ...['/system/hosts', '/logs/search?q=test', '/load-testing', '/organizations/settings', '/test'].map(href => ({ label: href, href })),
+        { label: 'Thesis', items: ['one', 'two'].map(label => ({ label, href: '/thesis?sheet=' + label })) },
+    ] }]))
+    expect(items.slice(-2).map(item => item.path)).toEqual(['/test', '/thesis'])
+    expect(items.filter(item => item.label.startsWith('/'))).toHaveLength(1)
+    expect(items.at(-1)?.tab).toBe('Tools')
+})
+
+it('keeps service filters local to the requested log search', () => {
+    const service = 'api & worker/1'
+    const filtered = workspacePageDefinition('/logs/search', service)!.sections[0]
+    expect(new URL(filtered.endpoint, 'https://example.org').searchParams.get('service')).toBe(service)
+    expect(workspacePageDefinition('/logs/search')!.sections[0].endpoint).not.toContain('service=')
 })

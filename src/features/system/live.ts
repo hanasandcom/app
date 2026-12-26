@@ -2,9 +2,14 @@ import type { AppSettings } from '../../types'
 import { endpoint, record, SystemError, text } from './model'
 import { utf8Size } from './api'
 export type SystemSocket = { onopen: (() => void) | null; onmessage: ((e: { data: unknown }) => void) | null; onclose: ((e: { code: number }) => void) | null; onerror: (() => void) | null; send: (s: string) => void; close: () => void }
-export type SocketTransport = (url: string) => SystemSocket
+export type SocketTransport = (url: string, options: { headers: { origin: string } }) => SystemSocket
 export type ProofFactory = (token: string, method: string, url: string) => Promise<{ proof: string }>
-export async function watchSystem(s: AppSettings, signal: AbortSignal, observer: { data: (v: unknown) => void; status: (v: string) => void; error: (e: SystemError) => void }, transport: SocketTransport = url => new WebSocket(url) as unknown as SystemSocket,
+const nativeSocket: SocketTransport = (url, options) => {
+    const NativeSocket = WebSocket as unknown as new (url: string, protocols: undefined, options: { headers: { origin: string } }) => SystemSocket
+    return new NativeSocket(url, undefined, options)
+}
+
+export async function watchSystem(s: AppSettings, signal: AbortSignal, observer: { data: (v: unknown) => void; status: (v: string) => void; error: (e: SystemError) => void }, transport: SocketTransport = nativeSocket,
     proofFactory: ProofFactory = async (...args) => (await import('../../lib/device-proof')).createDeviceProof(...args), retryDelayMs = 2000) {
     if (signal.aborted) return () => {}
     const target = endpoint(s.apiBaseUrl, 'ws/system')
@@ -35,7 +40,7 @@ export async function watchSystem(s: AppSettings, signal: AbortSignal, observer:
         closeSocket()
         if (status === 403) {
             stop()
-            observer.status('Disconnected · permission required')
+            observer.status('Disconnected')
             observer.error(new SystemError(message, status))
             return
         }
@@ -59,7 +64,7 @@ export async function watchSystem(s: AppSettings, signal: AbortSignal, observer:
             // Every reconnect gets a new nonce and proof; proofs cannot be replayed.
             const proof = await boundedProof(() => proofFactory(s.authToken, 'GET', target), signal)
             if (!proof || stopped || signal.aborted) return
-            const current = transport(target.replace(/^https:/, 'wss:'))
+            const current = transport(target.replace(/^https:/, 'wss:'), { headers: { origin: 'https://hanasand.com' } })
             socket = current
             let sent = false
             const deadline = () => {
@@ -88,7 +93,7 @@ export async function watchSystem(s: AppSettings, signal: AbortSignal, observer:
                 } catch { invalid('The live system frame was invalid.') }
             }
             current.onclose = event => disconnect(event.code === 1008
-                ? 'Live telemetry requires current Hanasand editing access. Use manual refresh for permitted reads.'
+                ? 'Live updates couldn’t connect.'
                 : 'Live system connection closed.', event.code === 1008 ? 403 : 0)
             current.onerror = () => disconnect('Live system connection failed.')
         } catch {

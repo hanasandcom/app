@@ -13,7 +13,7 @@ mock.module('./api', () => ({
     },
 }))
 
-const { favoriteGalleryFile, loadGalleryAlbums, loadWorkspaceCronJobs, uploadGalleryPhoto, galleryMaxPhotoBytes } = await import('./workspace-data')
+const { loadGalleryEdge, favoriteGalleryFile, loadGalleryAlbums, loadWorkspaceCronJobs, uploadGalleryPhoto, galleryMaxPhotoBytes } = await import('./workspace-data')
 const settings: AppSettings = {
     themeMode: 'obsidian',
     workspaceMode: 'daily',
@@ -166,5 +166,42 @@ describe('explicit native photo uploads', () => {
         responses.push({ body: { id: settings.userId } }, { body: { error: 'Please wait before trying again.' }, status: 429 })
         await expect(uploadGalleryPhoto(settings, photo)).rejects.toThrow('Please wait')
         expect(requests.filter(request => request.init.method === 'POST')).toHaveLength(1)
+    })
+})
+
+describe('gallery jumps', () => {
+    const filter = { albumId: '', search: 'lake', favorites: true, sort: 'added' as const }
+    it('seeks the last page without walking the library', async () => {
+        responses.push({ body: { total: 40001, items: [] } }, { body: [] })
+        const page = await loadGalleryEdge(settings, filter, true, new AbortController().signal)
+        expect(requests).toHaveLength(2)
+        expect(page.start).toBe(39941)
+        expect(page.hasMore).toBe(false)
+        const query = new URL(requests[1]!.url).searchParams
+        expect(query.get('offset')).toBe('39941')
+        expect(query.get('sort')).toBe('uploaded')
+        expect(query.get('favorites')).toBe('true')
+        expect(query.get('search')).toBe('lake')
+    })
+    it('keeps both jumps in the selected album', async () => {
+        responseBody = { total: 124, items: [] }
+        const album = { ...filter, albumId: 'holiday', favorites: false }
+        const signal = new AbortController().signal
+        await loadGalleryEdge(settings, album, true, signal)
+        await loadGalleryEdge(settings, album, false, signal)
+        expect(requests.map(r => new URL(r.url).searchParams.get('offset'))).toEqual(['0', '64', '0'])
+        for (const r of requests) {
+            expect(r.url).toContain('/albums/holiday?')
+            expect(r.url).toContain('sort=uploaded')
+            expect(r.init.signal).toBe(signal)
+        }
+    })
+    it('stops after the count on blur', async () => {
+        responseBody = { total: 500, items: [] }
+        const controller = new AbortController()
+        const pending = loadGalleryEdge(settings, filter, true, controller.signal)
+        controller.abort()
+        await expect(pending).rejects.toThrow()
+        expect(requests).toHaveLength(1)
     })
 })

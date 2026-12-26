@@ -10,6 +10,12 @@ export type IntegrationKind = 'discord' | 'webhook'
 export type IntegrationDraft = { id?: string; name: string; kind: IntegrationKind; url: string }
 export type Integration = { id: string; orgId: string; name: string; kind: IntegrationKind; status: string; endpointHint: string; lastTestedAt: string; lastTestStatus: string; canEdit: boolean; canRemove: boolean; canTest: boolean; testBlockers: string[] }
 export type IntegrationsPage = { accountKey: string; scope: string; canManage: boolean; lifecycleBlocked: boolean; lifecycleUnavailable: boolean; items: Integration[] }
+export function refreshedIntegrationDraft(draft: IntegrationDraft | null, page: IntegrationsPage) {
+    if (!draft || page.lifecycleUnavailable) return draft
+    if (!page.canManage || (draft.id && !page.items.some(item => item.id === draft.id && item.canEdit))) return null
+    return draft
+}
+
 export class IntegrationError extends Error {
     constructor(message: string, readonly status = 0, readonly uncertain = false) { super(message) }
 }

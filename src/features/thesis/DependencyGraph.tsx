@@ -1,7 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
-import { ScrollView, View } from 'react-native'
+import { Expand, Shrink, ZoomIn, ZoomOut, RotateCcw, Plus, Network, LayoutGrid } from 'lucide-react-native'
+import { IconAction } from '../../components/CompactControls'
+import { IncrementalRows } from '../../components/IncrementalRows'
+import { Text } from '../../components/LocalizedText'
+import { Pressable, ScrollView, View } from 'react-native'
 import Svg, { G, Line, Rect, Text as SvgText } from 'react-native-svg'
-import { PillButton } from '../../components/ui'
 import { useAppTheme } from '../../theme/context'
 import type { SourceNode } from './api'
 import { Actions, ThesisField, ThesisText } from './ui'
@@ -9,8 +12,11 @@ import { Actions, ThesisField, ThesisText } from './ui'
 export function dependencyNeighborhood(nodes: SourceNode[], selected: string, limit: number) {
     const byId = new Map(nodes.map(node => [node.id, node]))
     const focus = byId.get(selected)
-    if (!focus) return { focus: null, dependencies: [], dependents: [] }
-    return { focus, dependencies: focus.dependencies.map(id => byId.get(id)).filter((node): node is SourceNode => !!node).slice(0, limit), dependents: nodes.filter(node => node.dependencies.includes(selected)).slice(0, limit) }
+    if (!focus) return { focus: null, dependencies: [], dependents: [], hasMore: false }
+    const dependencies = focus.dependencies.map(id => byId.get(id)).filter((node): node is SourceNode => !!node)
+    const dependents = nodes.filter(node => node.dependencies.includes(selected))
+    return { focus, dependencies: dependencies.slice(0, limit), dependents: dependents.slice(0, limit),
+        hasMore: dependencies.length > limit || dependents.length > limit }
 }
 export function DependencyGraph({ nodes, selected, onSelect }: { nodes: SourceNode[]; selected: string; onSelect: (id: string) => void }) {
     const theme = useAppTheme()
@@ -18,6 +24,9 @@ export function DependencyGraph({ nodes, selected, onSelect }: { nodes: SourceNo
     const horizontal = useRef<ScrollView>(null), vertical = useRef<ScrollView>(null)
     const model = useMemo(() => dependencyNeighborhood(nodes, selected, limit), [nodes, selected, limit])
     const summary = overview || !model.focus
+    const term = query.trim().toLowerCase()
+    const matches = term ? nodes.filter(node => (node.title + ' ' + node.file).toLowerCase().includes(term)) : []
+    const canExpand = summary ? nodes.length > limit : model.hasMore
     const positioned = summary ? nodes.slice(0, limit).map((node, index) => ({ node, x: (index % 3) * 310 + 10, y: Math.floor(index / 3) * 80 + 20 })) : [
         { node: model.focus!, x: 330, y: 40 },
         ...model.dependents.map((node, i) => ({ node, x: 10, y: i * 80 + 40 })),
@@ -28,23 +37,23 @@ export function DependencyGraph({ nodes, selected, onSelect }: { nodes: SourceNo
     function focus(id: string) { onSelect(id); setOverview(false); setZoom(1); horizontal.current?.scrollTo({ x: 0, animated: false }); vertical.current?.scrollTo({ y: 0, animated: false }) }
     return <View style={{ gap: 10 }}>
 
-        <ThesisText heading>Dependency diagram</ThesisText>
-
-        <ThesisText muted>Source declarations, not production activity. Computed requests, unresolved references and non-JavaScript dependencies need manual inspection.</ThesisText>
-
         <Actions>
-            <PillButton label={summary ? 'Selected connections' : 'Overview'} onPress={() => setOverview(!summary)} />
-            <PillButton label='Zoom in' onPress={() => setZoom(z => Math.min(4, z * 1.25))} />
-            <PillButton label='Zoom out' onPress={() => setZoom(z => Math.max(0.25, z / 1.25))} />
-            <PillButton label='Reset zoom' onPress={() => setZoom(1)} />
-            <PillButton label={expanded ? 'Minimize diagram' : 'Expand diagram'} onPress={() => setExpanded(!expanded)} />
-            <PillButton label='More connections' onPress={() => setLimit(v => Math.min(200, v + 12))} />
+            <IconAction icon={summary ? Network : LayoutGrid} label={summary ? 'Selected connections' : 'Overview'}
+                disabled={!model.focus} onPress={() => setOverview(!summary)} />
+            <IconAction icon={ZoomOut} label='Zoom out' disabled={zoom <= 0.25} onPress={() => setZoom(z => Math.max(0.25, z / 1.25))} />
+            <IconAction icon={ZoomIn} label='Zoom in' disabled={zoom >= 4} onPress={() => setZoom(z => Math.min(4, z * 1.25))} />
+            <IconAction icon={RotateCcw} label='Reset zoom' onPress={() => setZoom(1)} />
+            <IconAction icon={expanded ? Shrink : Expand} label={expanded ? 'Minimize diagram' : 'Expand diagram'} onPress={() => setExpanded(!expanded)} />
+            {canExpand && <IconAction icon={Plus} label='More connections' onPress={() => setLimit(v => v + 12)} />}
         </Actions>
-
-        <ThesisField label='Find source in diagram' value={query} onChange={setQuery} />
-
-        {!!query.trim() && <Actions>{nodes.filter(node => (node.title + ' ' + node.file).toLowerCase().includes(query.toLowerCase())).slice(0, 20).map(node => <PillButton key={node.id} label={node.title} onPress={() => { focus(node.id); setQuery('') }} />)}</Actions>}
-
+        <ThesisField label='Find source' value={query} onChange={setQuery} />
+        {!!term && !matches.length && <ThesisText muted>No matches</ThesisText>}
+        {!!term && <IncrementalRows key={term} rows={matches} render={node =>
+            <Pressable key={node.id} accessibilityRole='button' style={{ minHeight: 44, justifyContent: 'center', gap: 3 }}
+                onPress={() => { focus(node.id); setQuery('') }}>
+                <Text style={{ color: theme.text, fontWeight: '600' }}>{node.title}</Text>
+                <Text numberOfLines={1} ellipsizeMode='middle' style={{ color: theme.textMuted, fontSize: 12 }}>{node.file}</Text>
+            </Pressable>} />}
         <ScrollView ref={vertical} style={{ height: expanded ? 620 : 330 }} nestedScrollEnabled>
 
             <ScrollView ref={horizontal} horizontal nestedScrollEnabled>

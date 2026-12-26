@@ -1,5 +1,6 @@
+import { Camera, CameraOff, Files, Share, Trash2, ArrowUp, ArrowDown } from 'lucide-react-native'
 import { useMemo, useRef, useState } from 'react'
-import { Alert, Image, ScrollView, View } from 'react-native'
+import { Alert, Image, Pressable, ScrollView, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import * as FileSystem from 'expo-file-system/legacy'
@@ -129,18 +130,26 @@ export function ScannerScreen() {
         )
     }
 
+    function action(label: string, Icon: typeof Camera, onPress: () => void, disabled = busy) {
+        return <Pressable accessibilityRole='button' accessibilityLabel={label} disabled={disabled} onPress={onPress}
+            style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: theme.surfaceBorder,
+                alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.4 : 1 }}>
+            <Icon size={19} color={Icon === Trash2 ? theme.danger : theme.text} />
+        </Pressable>
+    }
     return (
-        <Screen title='Scan Documents' subtitle='' scroll={false}>
+        <Screen title='Scan Documents' scroll={false} right={<View style={{ flexDirection: 'row', gap: 8 }}>
+            {action(showCamera ? 'Hide camera' : 'Open camera', showCamera ? CameraOff : Camera, () => setShowCamera(current => !current))}
+            {action('Export PDF', Share, () => void exportPdf(), busy || !pages.length)}
+        </View>}>
             <View style={{ flex: 1, gap: spacing.md }}>
-                <GlassCard>
-                    <SectionTitle eyebrow='Capture' title={showCamera ? 'Camera ready' : 'Batch scan'} />
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
-                        <PillButton label={showCamera ? 'Hide camera' : 'Open camera'} onPress={() => setShowCamera(current => !current)} tone='accent' />
-                        <PillButton label={busy ? 'Working...' : 'Export PDF'} onPress={() => void exportPdf()} disabled={busy || !pages.length} />
-                        {!!pages.length && <PillButton label='Clear pages' onPress={clearPages} tone='danger' disabled={busy} />}
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <View accessible accessibilityLabel={pages.length + (pages.length === 1 ? ' page' : ' pages')} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                        <Text style={{ color: theme.text, fontSize: 17, fontVariant: ['tabular-nums'] }}>{pages.length}</Text>
+                        <Files color={theme.textMuted} size={18} />
                     </View>
-                </GlassCard>
-
+                    {!!pages.length && action('Clear pages', Trash2, clearPages)}
+                </View>
                 {showCamera && (
                     <GlassCard style={{ padding: 10 }}>
                         <CameraView ref={cameraRef} facing='back' autofocus='on' style={{ height: 280, borderRadius: 22, overflow: 'hidden' }} />
@@ -151,9 +160,6 @@ export function ScannerScreen() {
                 )}
 
                 <ScrollView contentContainerStyle={{ gap: spacing.md, paddingBottom: 180 }}>
-                    <GlassCard>
-                        <SectionTitle eyebrow='Pages' title={`${orderedPages.length} pages`} />
-                    </GlassCard>
                     {!!lastPdfUri && (
                         <GlassCard>
                             <SectionTitle eyebrow='Last export' title='PDF ready' body={lastPdfUri.split('/').pop() || lastPdfUri} />
@@ -167,12 +173,11 @@ export function ScannerScreen() {
                             <Image source={{ uri: page.uri }} style={{ width: '100%', height: 240, borderRadius: 22, backgroundColor: theme.ambientNeutral }} resizeMode='cover' />
                             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: spacing.md }}>
                                 <Text style={{ color: theme.text, fontWeight: '700' }}>Page {index + 1}</Text>
-                                <Text style={{ color: theme.textSoft }}>Ready for PDF</Text>
-                            </View>
-                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
-                                {index > 0 && <PillButton label='Move up' onPress={() => move(index, -1)} small />}
-                                {index < orderedPages.length - 1 && <PillButton label='Move down' onPress={() => move(index, 1)} small />}
-                                <PillButton label='Delete page' onPress={() => remove(index)} tone='danger' small />
+                                <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                                    {index > 0 && action('Move up', ArrowUp, () => move(index, -1))}
+                                    {index < orderedPages.length - 1 && action('Move down', ArrowDown, () => move(index, 1))}
+                                    {action('Delete page', Trash2, () => remove(index))}
+                                </View>
                             </View>
                         </GlassCard>
                     ))}

@@ -5,7 +5,7 @@ let handle: (url: URL, init: RequestInit) => Response | Promise<Response>
 mock.module('./api', () => ({ apiFetch: async (settings: AppSettings, path: string, init: RequestInit) => {
     const url = new URL(path); calls.push({ settings, url, init }); return handle(url, init)
 } }))
-const { loadFindings, readFindingsList, filterFindings, findingCaseRef, findingsScope, findingExcerpt, findingText } = await import('./findings')
+const { loadFindings, readFindingsList, findingTime, filterFindings, findingCaseRef, findingsScope, findingExcerpt, findingText } = await import('./findings')
 const settings = { siteBaseUrl: 'https://website.synthetic.invalid', apiBaseUrl: 'https://api.synthetic.invalid/api', userId: 'user', authToken: 'synthetic-token', selectedOrganizationId: 'org', impersonationToken: '', impersonatingUserId: '' } as AppSettings
 const source = (change = {}) => ({
     id: 'finding', tenantId: 'org', organizationId: 'org', company: 'Example', actor: 'Actor name', matchedTerm: { value: 'example.test' }, severity: 'high', reviewState: 'new', deliveryState: 'pending',
@@ -78,12 +78,12 @@ test('all evidence stays available and unknown timestamps remain unknown', async
     const item = (await loadFindings(settings)).items[0]
     expect(item.evidence).toHaveLength(25); expect(item.evidence[0].observedAt).toBe(''); expect(item.evidence[0].collectedAt).toBe('')
 })
-test('search/review filter and newest ordering apply only to the loaded page', async () => {
+test('search/status filter and newest ordering apply only to the loaded page', async () => {
     handle = () => Response.json(feed({ alerts: [source(), source({ id: 'older', actor: 'Other', reviewState: 'closed', lastSeenAt: '2026-10-22T01:00:00Z' }), source({ id: 'muted', deliveryState: 'muted' })] }))
     const { items } = await loadFindings(settings)
-    expect(filterFindings(items, 'actor name', true).map(row => row.id)).toEqual(['finding'])
-    expect(filterFindings(items, 'example.test', false)).toHaveLength(3)
-    expect(filterFindings(items, '', false).at(-1)?.id).toBe('older')
+    expect(filterFindings(items, 'actor name', 'Open').map(row => row.id)).toEqual(['finding'])
+    expect(filterFindings(items, 'example.test')).toHaveLength(3)
+    expect(filterFindings(items, '').at(-1)?.id).toBe('older')
 })
 test('customer evidence is text-only and redacts secrets instead of displaying raw structured payloads', () => {
     expect(findingText('token=private-value')).not.toContain('private-value')
@@ -116,7 +116,7 @@ test('screen wires native investigation and explicit scoped handoffs, no invente
     expect(source).toContain('label=\'Search actor\'')
     expect(source).toContain('label=\'Open case\'')
     expect(source).not.toContain('onOpenMonitoredActors')
-    expect(source).toContain('filterFindings(page?.items || [], query, reviewOnly)')
+    expect(source).toContain('filterFindings(page?.items || [], query, status)')
     expect(source).toContain('setInterval')
     expect(source).toContain('onRefresh=')
     expect(source).toContain('onEndReached=')
@@ -193,4 +193,17 @@ test('rejects cursor cycles and cross-workspace appends', async () => {
     expect(calls.length).toBe(1)
     const second = await readFindingsList(settings, signal, first)
     await expect(readFindingsList(settings, signal, second)).rejects.toThrow('repeated')
+})
+
+test('search matches evidence and summary across words and respects current workflow status', async () => {
+    handle = () => Response.json(feed({ alerts: [
+        source({ workflowStatus: 'reopened', reviewState: 'resolved', observedMatchSummary: 'Example reported downtime.' }),
+        source({ id: 'other', workflowStatus: 'closed', reviewState: 'route_to_customer', evidence: [{ id: 'a', safeToShow: false, excerpt: 'hidden' }] }),
+    ] }))
+    const { items } = await loadFindings(settings)
+    expect(filterFindings(items, 'CLAIM downtime', 'Open').map(item => item.id)).toEqual(['finding'])
+    expect(filterFindings(items, 'hidden')).toHaveLength(0)
+    expect(filterFindings(items, '', 'Closed').map(item => item.id)).toEqual(['other'])
+    expect(findingTime(new Date(2026, 9, 2, 12, 54, 51).toISOString())).toBe('02.10.26 12:54')
+    expect(findingTime('')).toBe('Not recorded')
 })

@@ -23,7 +23,7 @@ describe('organization menu navigation', () => {
         const leaves = (items: SiteNavigationItem[]): SiteNavigationItem[] => items.flatMap(item => item.items ? leaves(item.items) : [item])
         const items = leaves(siteNavigation('synthetic-user')).filter(item => item.tab === 'Organizations')
         expect(items.map(item => [item.path, organizationSectionForPath(item.path)])).toEqual([
-            ['/organizations', 'Overview'], ['/organizations/settings', 'Settings'], ['/organizations/team', 'Team'],
+            ['/organizations', 'Overview'], ['/organizations/team', 'Team'],
         ])
         expect(app).toContain('navigation.navigate(\'Organizations\', { section: organizationSectionForPath(item.path) })')
         expect(app).toContain('initialSection={route.params?.section}')
@@ -44,15 +44,17 @@ describe('organization menu navigation', () => {
         const synchronization = screen.match(/useEffect\(\(\) => \{ if \(focused\)[^\n]+/)?.[0]
         expect(synchronization).not.toMatch(/setSelectedId|setDraft|setInviteEmails|setCreateName|onSelectOrganization/)
         expect(screen).toContain('const [selectedId, setSelectedId] = useState(selectedOrganizationId || \'\')')
-        expect(screen).toContain('const [draft, setDraft] = useState<OrganizationSettings>({})')
+        expect(screen).toContain('const [edits, setEdits] = useState<OrganizationSettings>({})')
     })
 
     it('puts selected Team and Settings content first while keeping the chooser in Overview or no organization', () => {
         expect(screen).toContain('title={selected && tab !== \'Overview\' ? tab : \'Organizations\'}')
         expect(screen).toContain('{creating && (!selected || tab === \'Overview\') && <GlassCard')
-        const tabs = screen.indexOf('([\'Overview\', \'Team\', \'Settings\'] as const).map')
-        expect(tabs).toBeGreaterThan(0)
-        expect(tabs).toBeLessThan(screen.indexOf('title=\'Members\''))
+        expect(screen).toContain('accessibilityLabel=\'Organization settings\'')
+        expect(screen).toContain('accessibilityLabel=\'Organization overview\'')
+        expect(screen).not.toContain('title=\'Organization sections\'')
+        expect(screen).toContain('mayManage && inviting')
+        expect(screen).toContain('iconOnly icon={<Ellipsis')
         expect(screen).toContain('accessibilityLabel={creating ? \'Cancel organization creation\' : \'Create organization\'}')
     })
 
@@ -87,4 +89,35 @@ describe('organization menu navigation', () => {
         expect(app).toContain('onOpenPrivacy={id => void openOrganizationPrivacy(id)}')
     })
 
+})
+
+describe('same-workspace organization refresh', () => {
+    it('keeps team data through refreshes and clears it on a scope or authority change', () => {
+        const reset = screen.slice(screen.indexOf('setMembers([])'), screen.indexOf('if (!selected || !focused'))
+        expect(reset).toContain('setInvites([])')
+        expect(reset).toContain('[selected?.id, selected?.role]')
+        expect(reset).not.toContain('revision')
+        expect(screen).toContain('key={scope}')
+        expect(screen).toContain('if (accessLost(result.reason)) requests[index].clear()')
+    })
+
+    it('keeps overview on transient failure and ignores superseded responses', () => {
+        expect(screen).toContain('if (accessLost(cause)) setOrganizations([])')
+        expect(screen).toContain('if (controller.signal.aborted) return')
+        expect(screen).toContain('if (!signal.aborted) setMembers(value)')
+        expect(screen).toContain('if (!signal.aborted) setInvites(value)')
+    })
+
+    it('preserves local edits across refresh, including typing during a save', async () => {
+        const { pendingOrganizationEdits } = await import('./organization-edits')
+        const original = { name: 'One', slug: 'one', retentionDays: 365 }
+        const edits = pendingOrganizationEdits({ name: 'Two', slug: 'one' }, original)
+        expect(edits).toEqual({ name: 'Two' })
+        const submitted = { ...original, slug: 'updated', ...edits }
+        expect(submitted).toEqual({ name: 'Two', slug: 'updated', retentionDays: 365 })
+        expect(pendingOrganizationEdits(edits, submitted)).toEqual({})
+        expect(pendingOrganizationEdits({ ...edits, name: 'Three' }, submitted)).toEqual({ name: 'Three' })
+        expect(screen).toContain('const draft = { ...savedSettings, ...edits }')
+        expect(screen).toContain('pendingOrganizationEdits(current, draft)')
+    })
 })

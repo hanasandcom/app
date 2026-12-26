@@ -1,20 +1,36 @@
+import { nearEnd } from '../lib/near-end'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, AppState, Keyboard, Pressable, type ScrollView, View } from 'react-native'
+import { Alert, AppState, Keyboard, Pressable, ScrollView, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { randomUUID } from 'expo-crypto'
+import { Text } from '../components/LocalizedText'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { Filter, Menu, Search, X } from 'lucide-react-native'
-import { DropdownMenu, GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
+import { Circle, CircleCheck, ChevronLeft, Filter, Search, X } from 'lucide-react-native'
+import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import type { AppSettings } from '../types'
 import { caseServices, type CaseServices } from '../features/cases/api'
 import { CaseController, caseCallbackAllowed, caseReadComplete, type CaseIntent } from '../features/cases/controller'
-import { CaseError, caseId, caseWorkspaceKey, filterCases, intentScope, own, type CaseChange, type CaseItem, type Repository } from '../features/cases/model'
-import { Actions, CaseText, Options } from '../features/cases/ui'
+import { CaseError, caseId, caseWorkspaceKey, filterCases, keepCasesOnError, toggleCaseSelection, intentScope, own, type CaseChange, type CaseItem, type Repository } from '../features/cases/model'
+import { CaseText, Options } from '../features/cases/ui'
 import { CaseDetail, type CasePanel } from '../features/cases/CaseDetail'
 import { Development, type CommitPage, type DevelopmentPage } from '../features/cases/Development'
 export type CasesScreenProps = { settings: AppSettings; initialCaseId?: string; onOpenIntelligence?: () => void; onOpenHealth?: (automationId: string) => void; services?: CaseServices }
 export function CasesScreen(props: CasesScreenProps) { return <CasesWorkspace key={caseWorkspaceKey(props.settings, props.initialCaseId)} {...props} /> }
+function CaseLabels({ status, severity }: Pick<CaseItem, 'status' | 'severity'>) {
+    const theme = useAppTheme()
+    const color = severity === 'low' ? theme.success : severity === 'medium' ? theme.warning : theme.danger
+    const pill = { fontSize: 12, fontWeight: '600', paddingHorizontal: 9, paddingVertical: 3, borderRadius: 99, overflow: 'hidden' } as const
+    return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        <Text style={[pill, { backgroundColor: theme.surfaceStrong, color: theme.text }]}>
+            {status.charAt(0).toUpperCase() + status.slice(1).replaceAll('_', ' ')}
+        </Text>
+        <Text style={[pill, { backgroundColor: color + '1A', color }]}>
+            {severity.charAt(0).toUpperCase() + severity.slice(1)}
+        </Text>
+    </View>
+}
+
 function activeCaseFilters(status: string, severity: string, owner: string, resolution: string, review: string) {
     return [status !== 'active', severity !== 'all', owner !== 'all', resolution !== 'all', review !== 'all'].filter(Boolean).length
 }
@@ -29,16 +45,18 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
     const theme = useAppTheme()
     const ops = useRef(new CaseController(intentScope(settings))).current
     const [items, setItems] = useState<CaseItem[] | null>(null), [selected, setSelected] = useState(initialCaseId || ''), [detail, setDetail] = useState<CaseItem | null>(null)
-    const [eventView, setEventView] = useState<Pick<CaseItem, 'events' | 'eventPage' | 'eventTotal' | 'eventSnapshot'> | null>(null)
+    const [eventView, setEventView] = useState<Pick<CaseItem, 'events' | 'incomplete' | 'eventPage' | 'eventTotal' | 'eventSnapshot'> | null>(null)
     const [panel, setPanel] = useState<CasePanel>('overview'), [repositories, setRepositories] = useState<Repository[] | null>(null), [development, setDevelopment] = useState<DevelopmentPage | null>(null), [canConnect, setCanConnect] = useState(false)
     const [developmentError, setDevelopmentError] = useState(''), [repositoryError, setRepositoryError] = useState('')
-    const [commits, setCommits] = useState<CommitPage | null>(null), [commitCursor, setCommitCursor] = useState<string | undefined>(), [commitBack, setCommitBack] = useState<(string | undefined)[]>([]), [repository, setRepository] = useState('')
+    const [commits, setCommits] = useState<CommitPage | null>(null), [repository, setRepository] = useState('')
     const [repoDraft, setRepoDraft] = useState({ url: '', provider: 'forgejo', search: '' }), [secret, setSecret] = useState<{ secret: string; webhookUrl: string } | null>(null)
     const [comment, setComment] = useState(''), [ai, setAi] = useState(false), [query, setQuery] = useState(''), [status, setStatus] = useState('active'), [severity, setSeverity] = useState('all'), [review, setReview] = useState('all')
     const [owner, setOwner] = useState('all'), [resolution, setResolution] = useState('all')
     const drafts = useRef({ comment, ai, repoDraft, mergeSources: [] as string[] })
     const [listLimit, setListLimit] = useState(50)
     const scroll = useRef<ScrollView>(null)
+    const [selecting, setSelecting] = useState(false)
+    const poll = useRef<AbortController | null>(null)
     const [searchOpen, setSearchOpen] = useState(false)
     const [refreshing, setRefreshing] = useState(false)
     const [filtersExpanded, setFiltersExpanded] = useState(false)
@@ -49,7 +67,8 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
     const host = ops.generation
     const publish = () => { if (mounted.current) render(n => n + 1) }
     function hide() {
-        setRefreshing(false); ops.hide(); setSecret(null); setRepoDraft(v => ({ ...v, url: '' })); setDetail(null); setItems(null); setRepositories(null); setDevelopment(null); setCommits(null); setCanConnect(false); publish()
+        poll.current?.abort()
+        setRefreshing(false); ops.hide(); setSecret(null); setRepoDraft(v => ({ ...v, url: '' })); setCanConnect(false); publish()
     }
     async function refresh(generation: number, manual: boolean) {
         const read = ops.beginRead(generation, manual)
@@ -66,22 +85,30 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
                 id ? services.development(id, 0, read.controller.signal) : Promise.resolve(null), services.connectionAccess(read.controller.signal),
             ])
             if (!ops.current(read.ticket.generation)) return
-            setItems(listResult.status === 'fulfilled' ? listResult.value : null)
+            if (listResult.status === 'fulfilled') {
+                setItems(listResult.value)
+                const manageable = new Set(listResult.value.filter(row => row.canManage).map(row => row.id))
+                setMergeSources(ids => ids.filter(id => manageable.has(id)))
+            } else if (!keepCasesOnError(listResult.reason)) {
+                setItems(null); setMergeSources([]); setSelecting(false)
+            }
             const item = itemResult.status === 'fulfilled' ? itemResult.value : null
-            setDetail(item); setEventView(null)
+            if (itemResult.status === 'fulfilled' || !keepCasesOnError(itemResult.reason) || id !== current.current.selected) {
+                setDetail(item); setEventView(null)
+            }
             setRepositories(reposResult.status === 'fulfilled' ? reposResult.value : null)
             if (reposResult.status === 'rejected') setSecret(null)
             setRepositoryError(reposResult.status === 'rejected' ? message(reposResult.reason) : connectionResult.status === 'rejected' ? 'Repository creation access is unavailable. Refresh before connecting.' : '')
             setCanConnect(reposResult.status === 'fulfilled' && connectionResult.status === 'fulfilled' && connectionResult.value)
             setDevelopment(changesResult.status === 'fulfilled' ? changesResult.value : null)
             setDevelopmentError(changesResult.status === 'rejected' ? message(changesResult.reason) : '')
-            if (listResult.status === 'rejected') setError(message(listResult.reason))
-            else if (itemResult.status === 'rejected') setError(message(itemResult.reason))
+            if (itemResult.status === 'rejected') setError(message(itemResult.reason))
+            else if (listResult.status === 'rejected' && !item) setError(message(listResult.reason))
             if (item) {
                 if (current.current.selected !== item.id) { setComment(''); setAi(false); setSecret(null); setRepoDraft(v => ({ ...v, url: '' })) }
                 current.current.selected = item.id; current.current.detail = item; setSelected(item.id)
             }
-            complete = caseReadComplete(unknown?.kind, { list: listResult.status === 'fulfilled', detail: itemResult.status === 'fulfilled', repositories: reposResult.status === 'fulfilled', development: changesResult.status === 'fulfilled', connection: connectionResult.status === 'fulfilled' })
+            complete = caseReadComplete(unknown?.kind, { list: listResult.status === 'fulfilled', detail: itemResult.status === 'fulfilled' && !item?.incomplete.length, repositories: reposResult.status === 'fulfilled', development: changesResult.status === 'fulfilled', connection: connectionResult.status === 'fulfilled' })
         } catch (cause) { if (ops.current(read.ticket.generation)) { setError(message(cause)); setDetail(null); setDevelopment(null); setCanConnect(false) } }
         finally {
             if (ops.finishRead(read.ticket, complete)) {
@@ -95,23 +122,25 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
         if (ops.visible) void refresh(ops.generation, false)
         // Poll without remounting the controls or blocking navigation. A manual
         // refresh, workspace change or edit invalidates the captured generation.
-        let pending: AbortController | undefined
         const timer = setInterval(async () => {
             const generation = ops.generation
-            if (pending || !ops.idle(generation) || ops.unknown || current.current.selected || drafts.current.mergeSources.length) return
+            if (poll.current || !ops.idle(generation) || ops.unknown || current.current.selected || drafts.current.mergeSources.length) return
             if (ops.needsRead) {
                 await refresh(generation, false)
                 return
             }
             const controller = new AbortController()
-            pending = controller
+            poll.current = controller
             try {
                 const rows = await services.list(controller.signal)
                 if (!controller.signal.aborted && ops.idle(generation) && !ops.locked && !drafts.current.mergeSources.length) setItems(rows)
-            } catch { /* Keep the last successful list until the next refresh. */ }
-            finally { pending = undefined }
+            } catch (cause) {
+                if (ops.idle(generation) && !controller.signal.aborted && !keepCasesOnError(cause)) {
+                    setItems(null); setError(message(cause)); setSelecting(false); setMergeSources([])
+                }
+            } finally { if (poll.current === controller) poll.current = null }
         }, 30_000)
-        return () => { clearInterval(timer); pending?.abort(); focused.current = false; hide() }
+        return () => { clearInterval(timer); focused.current = false; hide() }
     }, [services]))
     useEffect(() => {
         mounted.current = true
@@ -123,13 +152,19 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
         return () => { mounted.current = false; ops.hide(); subscription.remove() }
     }, [services])
     function navigate(id: string, next: CasePanel = 'overview') {
-        if (!ops.context(host)) return
+        if (!id && ops.current(host) && ops.reading && !ops.writing) {
+            ops.hide()
+            ops.visible = true
+            setRefreshing(false)
+        } else if (!ops.context(host)) return
+        scroll.current?.scrollTo({ y: 0, animated: false })
         current.current.selected = id; current.current.panel = next
-        setSelected(id); setPanel(next); setSecret(null); setComment(''); setAi(false); setMergeSources([]); setCommits(null); setRepository(''); setRepoDraft(v => ({ ...v, url: '' })); setDetail(null); setEventView(null); setDevelopment(null); publish()
+        setSelecting(false); setSelected(id); setPanel(next); setSecret(null); setComment(''); setAi(false); setMergeSources([]); setCommits(null); setRepository(''); setRepoDraft(v => ({ ...v, url: '' })); setDetail(null); setEventView(null); setDevelopment(null); publish()
         void refresh(ops.generation, false)
     }
     function tab(next: CasePanel) {
         if (!ops.context(host)) return
+        scroll.current?.scrollTo({ y: 0, animated: false })
         current.current.panel = next; setPanel(next); setSecret(null); setRepoDraft(v => ({ ...v, url: '' })); publish()
     }
     async function readPart(task: (signal: AbortSignal) => Promise<() => void>) {
@@ -144,14 +179,25 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
     function events(page: number) {
         if (!detail) return
         const id = detail.id, snapshot = detail.eventSnapshot
-        void readPart(async signal => { const next = await services.detail(id, signal, page, snapshot); if (next.id !== id) throw new CaseError('Case identity changed. Refresh before paging.'); return () => { setEventView({ events: next.events, eventPage: next.eventPage, eventTotal: next.eventTotal, eventSnapshot: next.eventSnapshot }); setDetail(previous => previous ? { ...previous, canManage: next.canManage } : previous) } })
+        void readPart(async signal => {
+            const next = await services.detail(id, signal, page, snapshot)
+            if (next.id !== id) throw new CaseError('Case identity changed. Refresh before paging.')
+            return () => {
+                setEventView({ incomplete: next.incomplete, events: [...(eventView ?? detail).events, ...next.events],
+                    eventPage: next.eventPage, eventTotal: next.eventTotal, eventSnapshot: next.eventSnapshot })
+                setDetail(previous => previous ? { ...previous, canManage: next.canManage } : previous)
+            }
+        })
     }
-    function commitsPage(cursor?: string, back = false) {
+    function commitsPage(cursor?: string) {
         const id = repository, search = repoDraft.search
         if (!id) return
         void readPart(async signal => {
             const value = await services.commits(id, search, cursor, signal)
-            return () => { setCommits(value); setCommitCursor(cursor); setCommitBack(v => back ? v.slice(0, -1) : cursor ? [...v, commitCursor] : []) }
+            return () => setCommits(cursor && commits ? {
+                items: [...commits.items, ...value.items.filter(row => !commits.items.some(old => old.external_id === row.external_id))],
+                nextCursor: value.nextCursor === cursor ? undefined : value.nextCursor,
+            } : value)
         })
     }
     const writable = own(settings) && ops.idle(host) && !ops.locked
@@ -163,7 +209,7 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
         try {
             const value = await action(write.controller.signal, () => ops.current(write.generation))
             outcome.definite = true; outcome.succeeded = true
-            if (ops.current(write.generation)) { successful(value); setNotice('Change saved.'); setMergeSources([]) }
+            if (ops.current(write.generation)) { successful(value); setNotice('Change saved.'); setMergeSources([]); setSelecting(false) }
         } catch (cause) {
             outcome.definite = cause instanceof CaseError && !cause.uncertain
             if (ops.current(write.generation)) setError(message(cause))
@@ -201,15 +247,46 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
     }
     return <Screen
         title='Cases'
+        onScroll={event => {
+            if (!selected && shown.length > listLimit && nearEnd(event)) setListLimit(listLimit + 50)
+        }}
         scrollViewRef={scroll}
         refreshing={refreshing}
         onRefresh={() => { if (ops.idle(host)) void refresh(host, true) }}
-        right={!selected && <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search cases'}
-            accessibilityState={{ expanded: searchOpen }} onPress={toggleSearch} hitSlop={5}
-            style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: theme.surfaceBorder }}>
-            {searchOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={filtered ? theme.accent : theme.text} />}
+        left={!!selected && <Pressable accessibilityRole='button' accessibilityLabel='Back to cases'
+            disabled={ops.writing} hitSlop={8} onPress={() => navigate('')}
+            style={({ pressed }) => ({ width: 30, height: 32, justifyContent: 'center', opacity: pressed || ops.writing ? 0.45 : 1 })}>
+            <ChevronLeft size={23} color={theme.textMuted} />
         </Pressable>}
-        belowHeader={!selected && searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12, paddingLeft: 14, paddingRight: 4,
+        right={!selected && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            {(selecting || items?.some(item => item.canManage) && own(settings)) && <PillButton
+                label={selecting ? 'Cancel' : 'Select'} small disabled={selecting ? ops.writing : !writable}
+                onPress={() => {
+                    Keyboard.dismiss()
+                    setMergeSources([])
+                    setSelecting(!selecting)
+                }}
+            />}
+            <Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search cases'}
+                accessibilityState={{ expanded: searchOpen }} onPress={toggleSearch} hitSlop={5}
+                style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: theme.surfaceBorder }}>
+                {searchOpen ? <X size={20} color={theme.text} /> : <Search size={20} color={filtered ? theme.accent : theme.text} />}
+            </Pressable>
+        </View>}
+        belowHeader={selected ? <ScrollView horizontal showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0, flexShrink: 0, marginBottom: 12 }}
+            contentContainerStyle={{ paddingHorizontal: 20, gap: 20 }}>
+            {(['overview', 'events', 'comments', 'history', 'notifications', 'development'] as CasePanel[]).map(section => {
+                const active = panel === section
+                return <Pressable key={section} accessibilityRole='tab' accessibilityState={{ selected: active }}
+                    disabled={!ops.idle(host) || active} onPress={() => tab(section)}
+                    style={{ minHeight: 44, justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: active ? theme.text : 'transparent' }}>
+                    <Text style={{ fontSize: 14, fontWeight: active ? '600' : '400', color: active ? theme.text : theme.textMuted }}>
+                        {casePanelLabel(section)}
+                    </Text>
+                </Pressable>
+            })}
+        </ScrollView> : searchOpen && <View style={{ marginHorizontal: 20, marginBottom: 12, paddingLeft: 14, paddingRight: 4,
             flexDirection: 'row', alignItems: 'center', backgroundColor: theme.backgroundRaised, borderWidth: 1, borderColor: theme.surfaceBorder, borderRadius: 16 }}>
             <VoiceTextInput autoFocus placeholder='Search cases' accessibilityLabel='Search cases' placeholderTextColor={theme.textSoft}
                 value={query} maxLength={200} autoCorrect={false} returnKeyType='search' onSubmitEditing={Keyboard.dismiss}
@@ -245,22 +322,11 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
             </View>
         </GlassCard>}
 
-        <View key={`case-controls:${host}`} style={{ gap: 12 }}>
+        <View style={{ gap: 12 }}>
 
-            {selected ? <>
-                <PillButton label='Back to monitoring cases' disabled={!ops.idle(host)} onPress={() => navigate('')} />
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                    {(['overview', 'events'] as CasePanel[]).map(v => <PillButton key={v} label={`${panel === v ? '✓ ' : ''}${casePanelLabel(v)}`} disabled={!ops.idle(host)} onPress={() => tab(v)} />)}
-                    <DropdownMenu
-                        label={panel === 'overview' || panel === 'events' ? 'More' : casePanelLabel(panel)}
-                        title='Case sections'
-                        icon={<Menu size={17} color={theme.textMuted} />}
-                        disabled={!ops.idle(host)}
-                        items={(['comments', 'history', 'notifications', 'development'] as CasePanel[]).map(v => ({
-                            label: casePanelLabel(v), selected: panel === v, onPress: () => tab(v),
-                        }))}
-                    />
-                </View>
+            {selected ? <View key={`case-controls:${host}`} style={{ gap: 12 }}>
+                {!!detail?.incomplete.length && <CaseText>Some entries are unavailable in {detail.incomplete.map(key => key === 'relatedChecks' ? 'related checks' : key).join(', ')}. Pull down to refresh before editing.</CaseText>}
+                {panel === 'events' && !!eventView?.incomplete.includes('events') && <CaseText>Some runs on this page could not be displayed.</CaseText>}
                 {detail && panel !== 'development' && <CaseDetail
                     item={panel === 'events' && eventView ? { ...detail, ...eventView } : detail}
                     panel={panel}
@@ -275,7 +341,7 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
                     eventPage={events}
                     onOpenHealth={onOpenHealth}
                 />}
-                {!detail && <CaseText>{ops.reading ? 'Loading current case…' : 'Case details are unavailable. Refresh to try again.'}</CaseText>}
+                {!detail && !error && <CaseText>{ops.reading ? 'Loading current case…' : 'Case details are unavailable. Refresh to try again.'}</CaseText>}
                 {detail && panel === 'development' && <Development
                     settings={settings}
                     ops={ops}
@@ -286,14 +352,12 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
                     page={development}
                     canConnect={canConnect}
                     draft={repoDraft}
-                    setDraft={v => { if (ops.idle(host) && !ops.unknown) { drafts.current.repoDraft = { ...drafts.current.repoDraft, ...v }; setRepoDraft(old => ({ ...old, ...v })); if (v.search !== undefined) { setCommits(null); setCommitCursor(undefined); setCommitBack([]) } } }}
+                    setDraft={v => { if (ops.idle(host) && !ops.unknown) { drafts.current.repoDraft = { ...drafts.current.repoDraft, ...v }; setRepoDraft(old => ({ ...old, ...v })); if (v.search !== undefined) { setCommits(null) } } }}
                     commits={commits}
-                    cursor={commitCursor}
-                    previous={() => commitsPage(commitBack.at(-1), true)}
                     selected={repository}
-                    select={id => { if (!ops.context(host)) return; current.current.repository = id; setRepository(id); setCommits(null); setCommitCursor(undefined); setCommitBack([]); setSecret(null); publish() }}
+                    select={id => { if (!ops.context(host)) return; current.current.repository = id; setRepository(id); setCommits(null); setSecret(null); publish() }}
                     loadCommits={commitsPage}
-                    developmentPage={offset => { void readPart(async signal => { const page = await services.development(detail.id, offset, signal); return () => { setDevelopment(page); setDevelopmentError('') } }) }}
+                    developmentPage={offset => { void readPart(async signal => { const page = await services.development(detail.id, offset, signal); return () => { setDevelopment({ ...page, items: [...(development?.items ?? []), ...page.items] }); setDevelopmentError('') } }) }}
 
                     connect={() => confirm('Connect this repository?', 'A webhook secret will be shown once. Configure the webhook on the repository website after connecting.', { kind: 'connect', target: 'repository-connection' }, (signal, valid) => services.connect(repoDraft.provider, repoDraft.url, signal, valid), value => { setSecret(value as { secret: string; webhookUrl: string }); setRepoDraft(v => ({ ...v, url: '' })) })}
 
@@ -303,7 +367,7 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
                     secret={secret}
                     hideSecret={() => { if (ops.idle(host)) setSecret(null) }}
                 />}
-            </> : <>
+            </View> : <>
                 {searchOpen && filtersExpanded && <GlassCard>
                     <View style={{ gap: 10 }}>
                         <Options
@@ -353,29 +417,7 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
                         />
                     </View>
                 </GlassCard>}
-                {shown.slice(0, listLimit).map(item => <GlassCard key={item.id}>
-                    <View style={{ gap: 8 }}>
-                        <CaseText heading>{item.title}</CaseText>
-                        <CaseText>{item.status.replaceAll('_', ' ')} · {item.severity}</CaseText>
-                        <CaseText numberOfLines={3}>{item.summary}</CaseText>
-                        <CaseText>{updatedLabel(item.updatedAt)}</CaseText>
-                        <Actions>
-                            <PillButton label={`Open ${item.id}`} disabled={!ops.idle(host)} onPress={() => navigate(item.id)} />
-                            <PillButton
-                                label={mergeSources.includes(item.id) ? '✓ Selected for merge' : 'Select for merge'}
-                                disabled={!writable || !item.canManage || mergeSources.length >= 50 && !mergeSources.includes(item.id)}
-                                onPress={() => { if (writable) setMergeSources(v => { const next = v.includes(item.id) ? v.filter(id => id !== item.id) : [...v, item.id]; drafts.current.mergeSources = next; return next }) }}
-                            />
-                        </Actions>
-                    </View>
-                </GlassCard>)}
-                {shown.length > listLimit && <PillButton
-                    label='Show more monitoring cases'
-                    disabled={!ops.idle(host)}
-                    onPress={() => { if (ops.idle(host)) setListLimit(n => n + 50) }}
-                />}
-                {!!items && !shown.length && <CaseText>No monitoring cases match these filters.</CaseText>}
-                {mergeSources.length >= 2 && <GlassCard>
+                {selecting && mergeSources.length >= 2 && <GlassCard>
                     <CaseText heading>Merge selected cases</CaseText>
                     <CaseText>Choose the case to keep. Other selected cases must belong to the same health check and organization. Their history and evidence will move to the chosen case.</CaseText>
                     {mergeSources.map(target => <PillButton
@@ -385,6 +427,31 @@ function CasesWorkspace({ settings, initialCaseId, onOpenIntelligence, onOpenHea
                         onPress={() => confirm('Merge monitoring cases?', `Keep ${target}; move the other selected cases into it.`, { kind: 'merge', target }, (signal, valid) => services.merge(target, mergeSources.filter(v => v !== target), signal, valid))}
                     />)}
                 </GlassCard>}
+                {shown.slice(0, listLimit).map(item => {
+                    const checked = mergeSources.includes(item.id)
+                    const disabled = selecting ? !writable || !item.canManage || (!checked && mergeSources.length >= 50) : !ops.idle(host)
+                    const Indicator = checked ? CircleCheck : Circle
+                    return <Pressable key={item.id} accessibilityRole={selecting ? 'checkbox' : 'button'}
+                        accessibilityState={{ disabled, checked: selecting ? checked : undefined }}
+                        disabled={disabled} style={({ pressed }) => ({ opacity: pressed || (selecting && !item.canManage) ? 0.55 : 1 })}
+                        onPress={() => {
+                            if (!selecting) navigate(item.id)
+                            else if (writable) setMergeSources(ids => toggleCaseSelection(ids, item))
+                        }}>
+                        <GlassCard style={checked ? { borderColor: theme.accent } : undefined}>
+                            <View pointerEvents='none' style={{ gap: 8 }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                                    <View style={{ flex: 1 }}><CaseText heading>{item.title}</CaseText></View>
+                                    {selecting && <Indicator size={22} color={checked ? theme.accent : theme.textSoft} />}
+                                </View>
+                                <CaseLabels status={item.status} severity={item.severity} />
+                                <CaseText numberOfLines={3}>{item.summary}</CaseText>
+                                <CaseText>{updatedLabel(item.updatedAt)}</CaseText>
+                            </View>
+                        </GlassCard>
+                    </Pressable>
+                })}
+                {!!items && !shown.length && <CaseText>No monitoring cases match these filters.</CaseText>}
                 {onOpenIntelligence && <PillButton
                     label='Open intelligence cases on website'
                     disabled={!ops.idle(host)}

@@ -1,3 +1,4 @@
+import { StudioScreen } from './StudioScreen'
 import { FindingsScreen } from './FindingsScreen'
 import { UserManagementScreen } from './UserManagementScreen'
 import { LoadTestsScreen } from './LoadTestsScreen'
@@ -7,7 +8,6 @@ import ArticlesScreen from './ArticlesScreen'
 import ThoughtsScreen from './ThoughtsScreen'
 import { SystemScreen } from './SystemScreen'
 import { CasesScreen } from './CasesScreen'
-import { VirtualMachinesScreen } from './VirtualMachinesScreen'
 import { RuleTuningScreen } from './RuleTuningScreen'
 import { ApiReferenceScreen } from './ApiReferenceScreen'
 import { SupportDeskScreen } from './SupportDeskScreen'
@@ -26,7 +26,6 @@ import { ThreatSearchScreen } from './ThreatSearchScreen'
 import { PasswordCheckScreen } from './PasswordCheckScreen'
 import { SubscriptionScreen } from './SubscriptionScreen'
 import { HostUpdatesScreen } from './HostUpdatesScreen'
-import { HostsScreen } from './HostsScreen'
 import { IntelligenceScreen } from './IntelligenceScreen'
 import { RulesScreen } from './RulesScreen'
 import { OrganizationApiKeysScreen } from './OrganizationApiKeysScreen'
@@ -37,31 +36,30 @@ import { TiSourcesScreen } from './TiSourcesScreen'
 import { SandboxScreen } from './SandboxScreen'
 import { SecurityScannerScreen } from './SecurityScannerScreen'
 
-export function NativeToolsScreen({ settings, tool, onManageSshKeys, onSelectOrganization, onConfigureDelivery, onOpenCase, onViewAiLogs, onOpenVms, onOpenHealthCheck, onOpenVmCheckout, onOpenIntelligenceCases, onOpenActor, onOpenApiJson, onOpenGuide, initialQuery, initialCaseId }: {
-    settings: AppSettings; tool: RootTabParamList['Tools']['tool']; onManageSshKeys: () => void
+export function NativeToolsScreen({ settings, tool, canEditStudio, onSelectOrganization, onConfigureDelivery, onOpenCase, onViewAiLogs, onOpenVms, onOpenHealthCheck, onOpenIntelligenceCases, onOpenActor, onOpenApiJson, initialQuery, initialCaseId }: {
+    settings: AppSettings; canEditStudio?: boolean; tool: RootTabParamList['Tools']['tool']
     onSelectOrganization: (id: string) => void; onConfigureDelivery: () => void
     onOpenCase: (ref: WebsiteCaseRef) => void; onViewAiLogs: (containerName?: string) => void; onOpenVms: () => void
-    onOpenHealthCheck: (id: string) => void; onOpenVmCheckout: (url: string) => Promise<void> | void; onOpenIntelligenceCases: () => void
+    onOpenHealthCheck: (id: string) => void; onOpenIntelligenceCases: () => void
     onOpenActor: (name: string) => void
-    onOpenApiJson: () => void; onOpenGuide: () => void; initialQuery?: string; initialCaseId?: string
+    onOpenApiJson: () => void; initialQuery?: string; initialCaseId?: string
 }) {
     switch (tool) {
-        case 'virtual-machines': return <VirtualMachinesScreen settings={settings} onOpenCheckout={onOpenVmCheckout} />
         case 'monitoring-cases': return <CasesScreen settings={settings} initialCaseId={initialCaseId} onOpenHealth={onOpenHealthCheck} onOpenIntelligence={onOpenIntelligenceCases} />
         case 'system-overview': return <SystemScreen settings={settings} mode='overview' onOpenLogs={onViewAiLogs} onOpenVms={onOpenVms} />
         case 'system-containers': return <SystemScreen settings={settings} mode='containers' onOpenLogs={onViewAiLogs} onOpenVms={onOpenVms} />
         case 'articles': return <ArticlesScreen settings={settings} />
         case 'thoughts': return <ThoughtsScreen settings={settings} />
         case 'organization-privacy': return <OrganizationPrivacyScreen settings={settings} />
-        case 'thesis': return <ThesisScreen settings={settings} />
+        case 'thesis': return <ThesisScreen settings={settings} initialSheet={initialQuery} />
         case 'load-tests': return <LoadTestsScreen settings={settings} />
         case 'user-management': return <UserManagementScreen settings={settings} onSelectOrganization={onSelectOrganization} />
         case 'findings': return <FindingsScreen settings={settings} onOpenCase={ref => onOpenCase({ ...ref, route: 'alert_queue' })} onOpenActor={onOpenActor} />
         case 'actors': return <IntelligenceScreen settings={settings} mode='profiles' title='Actors' />
         case 'latest-activity': return <IntelligenceScreen settings={settings} mode='activity' title='Latest Activity' />
         case 'rule-tuning': return <RuleTuningScreen settings={settings} />
-        case 'api-reference': return <ApiReferenceScreen settings={settings} mode='reference' onOpenJson={onOpenApiJson} onOpenGuide={onOpenGuide} />
-        case 'openapi-json': return <ApiReferenceScreen settings={settings} mode='json' onOpenJson={onOpenApiJson} onOpenGuide={onOpenGuide} />
+        case 'api-reference': return <ApiReferenceScreen settings={settings} mode='reference' onOpenJson={onOpenApiJson} />
+        case 'openapi-json': return <ApiReferenceScreen settings={settings} mode='json' onOpenJson={onOpenApiJson} />
         case 'support-desk': return <SupportDeskScreen settings={settings} />
         case 'organization-directory': return <OrganizationDirectoryScreen settings={settings} onSelectOrganization={onSelectOrganization} />
         case 'delivery-history': return <DeliveryHistoryScreen settings={settings} onConfigure={onConfigureDelivery} onOpenCase={onOpenCase} />
@@ -80,8 +78,7 @@ export function NativeToolsScreen({ settings, tool, onManageSshKeys, onSelectOrg
         case 'password-check': return <PasswordCheckScreen settings={settings} />
         case 'subscription': return <SubscriptionScreen settings={settings} />
         case 'host-updates': return <HostUpdatesScreen settings={settings} />
-        case 'hosts': return <HostsScreen settings={settings} onManageSshKeys={onManageSshKeys} />
-        case 'intel-profiles': return <IntelligenceScreen settings={settings} mode='profiles' />
+        case 'studio': return <StudioScreen settings={settings} canEdit={!!canEditStudio} />
         case 'delivery-health': return <IntelligenceScreen settings={settings} mode='timeliness' />
         case 'rules-match': return <RulesScreen settings={settings} category='match' />
         case 'rules-analysis': return <RulesScreen settings={settings} category='analysis' />

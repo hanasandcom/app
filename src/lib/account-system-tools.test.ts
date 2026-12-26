@@ -76,3 +76,14 @@ describe('native billing, host updates and SSH-access tasks', () => {
         for (const change of [{ userId: 'other' }, { selectedOrganizationId: 'other' }, { impersonationToken: 'other' }, { apiBaseUrl: 'https://other.example.test/api' }]) expect(tools.accountToolKey({ ...settings, ...change })).not.toBe(tools.accountToolKey(settings))
     })
 })
+
+it('shows only relevant units for upcoming billing and quota resets', () => {
+    const now = new Date('2026-12-26T12:00:00Z')
+    const countdown = (value: string) => tools.periodCountdown(value, now)
+    expect(countdown('2026-12-26T12:03:59Z')).toBe('in 4 mins')
+    expect(countdown('2026-12-26T12:00:01Z')).toBe('in 1 min')
+    expect(countdown('2026-12-26T15:00:00Z')).toBe('in 3h')
+    expect(countdown('2027-01-01T15:00:00Z')).toBe('in 6d 3h')
+    expect(countdown('2026-12-26T12:00:00Z')).toBe('')
+    expect(countdown('')).toBe('')
+})

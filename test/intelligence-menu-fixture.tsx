@@ -50,7 +50,7 @@ function Fixture() {
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{['Findings', 'Docs', 'JSON'].map(name => <PillButton small key={name} label={`Fixture ${name}`} onPress={() => setMode(name)} />)}</View>
         </View>
         {mode === 'Findings' ? <FindingsScreen settings={settings} onOpenActor={name => setHandoff(`Native actor search: ${name}`)} onOpenCase={ref => setHandoff(`Case ${ref.caseId} · Alert ${ref.alertId} · Organization ${ref.organizationId || 'Personal'}`)} />
-            : <ApiReferenceScreen settings={settings} mode={mode === 'JSON' ? 'json' : 'reference'} transport={globalThis.fetch} onOpenJson={() => setMode('JSON')} onOpenGuide={() => setHandoff('Public guide website requested')} />}
+            : <ApiReferenceScreen settings={settings} mode={mode === 'JSON' ? 'json' : 'reference'} transport={globalThis.fetch} onOpenJson={() => setMode('JSON')} />}
     </View>
 }
 registerRootComponent(() => <GestureHandlerRootView style={{ flex: 1 }}><SafeAreaProvider><AppThemeProvider mode='obsidian'><NavigationContainer><Stack.Navigator screenOptions={{ headerShown: false }}><Stack.Screen name='SyntheticIntelligence' component={Fixture} /></Stack.Navigator></NavigationContainer></AppThemeProvider></SafeAreaProvider></GestureHandlerRootView>)

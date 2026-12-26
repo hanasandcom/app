@@ -157,7 +157,3 @@ export async function performDeliveryAction(settings: AppSettings, page: Deliver
     const message = uncertain ? 'No durable delivery result was returned. Refresh and review before any further action.' : receipts.map(row => `${action === 'test' ? 'Dry-run test' : action === 'retry' ? 'Retry' : 'Delivery'}: ${row.status || 'unknown'}${row.dryRun ? ' (dry run)' : ''}${row.error ? ` — ${row.error}` : ''}.`).join('\n')
     return { attempts: orderDeliveryAttempts(receipts), failed, uncertain, message }
 }
-
-export function attemptCountLabel(count: number) {
-    return `${count} ${count === 1 ? 'attempt' : 'attempts'}`
-}

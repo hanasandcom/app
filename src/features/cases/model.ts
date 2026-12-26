@@ -39,7 +39,7 @@ export function rows(v: unknown, limit = 10000): Row[] {
 export type CaseItem = {
     id: string; title: string; summary: string; status: string; severity: string; canManage: boolean
     organizationId?: string; assignedOwner: string; automationId: string; createdAt: string; updatedAt: string; lastSeenAt: string; resolvedAt: string; occurrences: number
-    notificationsEnabled: boolean; resolution: Row | null; comments: Row[]; history: Row[]; notifications: Row[]
+    incomplete: string[]; notificationsEnabled: boolean; resolution: Row | null; comments: Row[]; history: Row[]; notifications: Row[]
     events: Row[]; eventTotal?: number; eventPage?: number; eventSnapshot?: string; currentCheck: Row; relatedChecks: Row[]; diskDiagnostics: Row
 }
 export function parseCase(value: unknown, s: AppSettings, detail = false): CaseItem {
@@ -51,7 +51,18 @@ export function parseCase(value: unknown, s: AppSettings, detail = false): CaseI
         || typeof r.notificationsEnabled !== 'boolean' || !Number.isSafeInteger(r.occurrences) || Number(r.occurrences) < 0) throw new CaseError('Monitoring case scope or fields could not be verified.')
     if (detail && ['comments', 'history', 'notifications', 'events', 'relatedChecks'].some(key => !Array.isArray(r[key]))) throw new CaseError('Case detail collections are incomplete.')
     if (detail && (!Number.isSafeInteger(r.eventPage) || Number(r.eventPage) < 0 || !Number.isSafeInteger(r.eventTotal) || Number(r.eventTotal) < 0 || !Number.isFinite(Date.parse(text(r.eventSnapshot))))) throw new CaseError('Case event pagination is incomplete.')
-    return { id, title: text(r.title), summary: text(r.summary), status: text(r.status), severity: text(r.severity), canManage: r.canManage, organizationId: organization(s), assignedOwner: text(r.assignedOwner), automationId: text(r.automationId), createdAt: text(r.createdAt), updatedAt: text(r.updatedAt), lastSeenAt: text(r.lastSeenAt), resolvedAt: text(r.resolvedAt), occurrences: Number(r.occurrences), notificationsEnabled: r.notificationsEnabled, resolution: r.resolution ? row(r.resolution) : null, comments: rows(r.comments ?? []), history: rows(r.history ?? []), notifications: rows(r.notifications ?? []), events: rows(r.events ?? [], 50), eventPage: detail ? Number(r.eventPage) : undefined, eventTotal: detail ? Number(r.eventTotal) : undefined, eventSnapshot: detail ? text(r.eventSnapshot) : undefined, currentCheck: row(r.currentCheck), relatedChecks: rows(r.relatedChecks ?? []), diskDiagnostics: row(r.diskDiagnostics) }
+    // The detail endpoint pages events, but returns the entire history and comments.
+    // Keep valid entries within the transport byte limit, even for long-running cases.
+    const incomplete: string[] = []
+    function records(key: string, limit = Infinity): Row[] {
+        const collection = r[key]
+        if (!Array.isArray(collection)) return []
+        const valid = collection.slice(0, limit).filter((entry): entry is Row =>
+            entry !== null && typeof entry === 'object' && !Array.isArray(entry))
+        if (valid.length !== collection.length) incomplete.push(key)
+        return valid
+    }
+    return { id, incomplete, title: text(r.title), summary: text(r.summary), status: text(r.status), severity: text(r.severity), canManage: r.canManage, organizationId: organization(s), assignedOwner: text(r.assignedOwner), automationId: text(r.automationId), createdAt: text(r.createdAt), updatedAt: text(r.updatedAt), lastSeenAt: text(r.lastSeenAt), resolvedAt: text(r.resolvedAt), occurrences: Number(r.occurrences), notificationsEnabled: r.notificationsEnabled, resolution: r.resolution ? row(r.resolution) : null, comments: records('comments'), history: records('history'), notifications: records('notifications'), events: records('events', 50), eventPage: detail ? Number(r.eventPage) : undefined, eventTotal: detail ? Number(r.eventTotal) : undefined, eventSnapshot: detail ? text(r.eventSnapshot) : undefined, currentCheck: row(r.currentCheck), relatedChecks: records('relatedChecks'), diskDiagnostics: row(r.diskDiagnostics) }
 }
 export type Repository = { id: string; provider: string; url: string; organizationId?: string; canManage: boolean; lastReceivedAt: string; warning: string }
 export function parseRepository(v: unknown, s: AppSettings): Repository {
@@ -86,3 +97,13 @@ export function filterCases(items: CaseItem[], query: string, status: string, se
     return items.filter(c => (!q || [c.id, c.title, c.summary, c.assignedOwner].some(v => v.toLowerCase().includes(q))) && (status === 'all' || status === 'active' ? status === 'all' || ['open', 'in_progress'].includes(c.status) : c.status === status) && (severity === 'all' || c.severity === severity) && (review === true || review === 'pending' ? needsHumanReview(c) : review !== 'confirmed' || !!c.resolution?.confirmedAt) && (owner === 'all' || owner === 'unassigned' ? owner === 'all' || !c.assignedOwner : c.assignedOwner === owner) && (resolution === 'all' || text(c.resolution?.type) === resolution))
 }
 export const needsHumanReview = (c: CaseItem) => !!c.resolution?.id && ['ai', 'automation'].includes(text(c.resolution.type)) && !c.resolution.confirmedAt && ['resolved', 'closed'].includes(c.status)
+
+export function keepCasesOnError(error: unknown) {
+    return error instanceof CaseError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500)
+}
+
+export function toggleCaseSelection(ids: string[], item: CaseItem) {
+    if (ids.includes(item.id)) return ids.filter(id => id !== item.id)
+    if (!item.canManage || ids.length >= 50) return ids
+    return [...ids, item.id]
+}

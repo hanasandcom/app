@@ -138,7 +138,7 @@ test('screen binds native targets/lifecycle and exposes incompatible impersonati
     const detail = await Bun.file(new URL('../components/UserManagementDetail.tsx', import.meta.url)).text()
     for (const required of ['key={userManagementScope(props.settings)}', 'ops.beginRead(explicit)', 'ops.canConfirm(confirmation', 'AppState.addEventListener(\'change\'', 'ops.beginWrite()']) expect(screen).toContain(required)
     expect(detail).toContain('key={`user-detail:${boundary}:${user.id}`}')
-    expect(detail).toContain('label=\'Impersonation unavailable\' disabled')
+    expect(detail).not.toContain('label=\'Impersonation unavailable\' disabled')
     expect(detail).not.toContain('startMobileImpersonation'); expect(screen).not.toContain('startMobileImpersonation')
     expect(screen).toContain('if (visible() && !operations.current.pending) void refresh(false)')
     expect(screen).toContain('clearInterval(timer)')

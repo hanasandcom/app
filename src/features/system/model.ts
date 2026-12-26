@@ -78,6 +78,18 @@ export function parseRuntimeLogs(value: unknown): RuntimeLogs {
     return { source: text(r.source), generatedAt: timestamp(r.generated_at), reason: text(r.unavailable_reason), runtime: r.runtime_available, native: r.native_available,
         logs: array(r.logs, 120).map(value => { const log = record(value); if (!text(log.id) || typeof log.message !== 'string') throw new SystemError('Invalid runtime log entry.'); return { id: text(log.id), service: text(log.service), level: text(log.level), message: log.message.length > 16000 ? `${log.message.slice(0, 16000)}\n[Entry truncated after 16,000 characters]` : log.message, createdAt: timestamp(log.created_at), source: text(log.source) } }) }
 }
-export const bytes = (v: number | null) => v === null ? 'Unavailable' : v < 1024 ? `${v} B` : `${(v / 1024 ** 3).toFixed(2)} GiB`
+export const bytes = (v: number | null) => v === null ? 'Unavailable' : v < 1024 ? `${v} B` : v < 1024 ** 2 ? `${(v / 1024).toFixed(1)} KiB` : v < 1024 ** 3 ? `${(v / 1024 ** 2).toFixed(1)} MiB` : `${(v / 1024 ** 3).toFixed(2)} GiB`
 export const measured = (v: number | null, suffix = '') => v === null ? 'Unavailable' : `${v.toLocaleString()}${suffix}`
 export const staleTelemetry = (v: Telemetry, now = Date.now()) => { const age = now - Date.parse(v.generatedAt); return !Number.isFinite(age) || age > 30000 || age < -5000 }
+
+export function systemTime(value: string) {
+    const date = new Date(value)
+    if (!Number.isFinite(date.getTime())) return '—'
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const day = date.toDateString() === new Date().toDateString() ? '' : `${pad(date.getDate())}.${pad(date.getMonth() + 1)}.${String(date.getFullYear()).slice(-2)} `
+    return `${day}${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+export function usage(value: number | null, total: number | null) {
+    return value === null || !total || total < 0 ? null : Math.round(value / total * 100)
+}

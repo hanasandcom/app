@@ -173,3 +173,14 @@ it('reuses the reaction key on uncertain delivery and refuses legacy save-only s
     expect(keys[1]).toBe(keys[0])
     expect(keys[2]).not.toBe(keys[0])
 })
+
+it('cancels inbox and search retries when the visible interval ends', async () => {
+    responseBody = { mailboxUser: 'synthetic-user', messages: [] }
+    const controller = new AbortController()
+    const inbox = api.loadMail(settings, {}, undefined, controller.signal)
+    const search = api.searchMail(settings, {}, 'receipt', undefined, controller.signal)
+    controller.abort()
+    expect(calls).toHaveLength(2)
+    for (const call of calls) expect(call.init.signal?.aborted).toBe(true)
+    await Promise.all([inbox, search])
+})

@@ -114,7 +114,7 @@ it('native actor handoffs prefill without submitting and hidden searches stop re
     expect(source).toContain('AppState.addEventListener(\'change\'')
     expect(source).toContain('if (!active.current) return')
     expect(source).toContain('request.current?.abort(); mutation.current?.abort()')
-    expect(source).toContain('setResult(null); setSaved([])')
+    expect(source.slice(source.indexOf('function pause()'), source.indexOf('useEffect(', source.indexOf('function pause()')))).not.toMatch(/setResult|setSaved\(/)
     expect(source).not.toContain('void search(initialQuery)')
 })
 

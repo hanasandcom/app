@@ -1,6 +1,8 @@
+import { FailedReads } from './ReadRetry'
+import { ScrollChecks } from './ScrollMore'
 import { LinearGradient } from 'expo-linear-gradient'
 import { VoiceTextInput } from './VoiceTextInput'
-import { createContext, type ReactNode, type Ref, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, type ReactNode, type Ref, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View, type KeyboardTypeOptions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import { Text } from './LocalizedText'
 import { AlertCircle, CheckCircle2, ChevronDown, Info, X } from 'lucide-react-native'
@@ -99,6 +101,22 @@ export function Screen({
     const refreshSource = useId()
     const theme = useAppTheme()
     const insets = useSafeAreaInsets()
+    const previousY = useRef(0)
+    const [hasFailedReads, setHasFailedReads] = useState(false)
+    const failedReads = useRef(new Set<() => void>()).current
+    const registerRead = useCallback((retry: () => void) => {
+        failedReads.add(retry)
+        setHasFailedReads(true)
+        return () => {
+            failedReads.delete(retry)
+            setHasFailedReads(failedReads.size > 0)
+        }
+    }, [failedReads])
+    function pull() {
+        if (failedReads.size) failedReads.forEach(retry => retry())
+        else onRefresh?.()
+    }
+    const checks = useRef(new Set<() => void>()).current
     const userScrollActive = useRef(false)
     const styles = useMemo(() => createStyles(theme), [theme])
     useEffect(() => {
@@ -115,6 +133,9 @@ export function Screen({
             onScroll={event => {
                 if (userScrollActive.current) settingsDrawer?.onContentScroll?.(event.nativeEvent.contentOffset.y)
                 onScroll?.(event)
+                const y = Math.max(0, event.nativeEvent.contentOffset.y)
+                if (y > previousY.current) checks.forEach(check => check())
+                previousY.current = y
             }}
             onScrollBeginDrag={event => {
                 userScrollActive.current = true
@@ -128,9 +149,9 @@ export function Screen({
             onMomentumScrollEnd={() => { userScrollActive.current = false }}
             scrollEventThrottle={100}
             keyboardShouldPersistTaps='handled'
-            refreshControl={onRefresh ? <RefreshControl key={refreshKey} refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.accent} colors={[theme.accent]} /> : undefined}
+            refreshControl={onRefresh || hasFailedReads ? <RefreshControl key={refreshKey} refreshing={refreshing} onRefresh={pull} tintColor={theme.accent} colors={[theme.accent]} /> : undefined}
             contentContainerStyle={[styles.content, contentStyle]}
-        >{children}</ScrollView>
+        ><FailedReads.Provider value={registerRead}><ScrollChecks.Provider value={checks}>{children}</ScrollChecks.Provider></FailedReads.Provider></ScrollView>
         : <View style={[styles.content, styles.staticContent, contentStyle]}>{children}</View>
 
     return (

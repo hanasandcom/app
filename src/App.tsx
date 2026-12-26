@@ -140,8 +140,8 @@ export default function App() {
         const destination = assistantNavigation(input)
         if (!destination || !navigation.isReady()) return false
         if (destination.query) setIntelSearch({ query: destination.query, id: ++navigationHandoff.current })
-        minimizeChat()
-        navigation.navigate(destination.page)
+        if (destination.page === 'projects' || destination.page === 'studio') openAssistantDestination(destination.page)
+        else { minimizeChat(); navigation.navigate(destination.page) }
         return true
     }
     function openAssistantDestination(destination: string) {
@@ -155,9 +155,11 @@ export default function App() {
             case 'control': navigation.navigate('Tools', { tool: 'system-overview' }); break
             case 'updates': navigation.navigate('Tools', { tool: 'host-updates' }); break
             case 'documents': navigation.navigate('Tools', { tool: 'articles' }); break
+            case 'projects':
             case 'workspace': navigation.navigate('WorkspacePage', { path: '/projects', title: 'Projects' }); break
-            case 'ide': navigation.navigate('WorkspacePage', { path: '/studio', title: 'Studio' }); break
-            case 'dashboard': navigation.navigate('WorkspacePage', { path: '/dashboard', title: 'Dashboard' }); break
+            case 'studio':
+            case 'ide': navigation.navigate('Tools', { tool: 'studio' }); break
+            case 'dashboard': navigation.navigate('Explore'); break
         }
     }
     const genericPressGesture = Gesture.LongPress()
@@ -358,7 +360,8 @@ export default function App() {
             case 'Automations': navigation.navigate('Automations', { section: item.path === '/automation/health' ? 'health' : 'cron', automationId: undefined, handoffId: undefined }); break
             case 'Tools': {
                 const tool = nativeToolForPath(item.path)
-                if (tool) navigation.navigate('Tools', { tool, caseId: undefined, query: undefined, handoffId: undefined })
+                const sheet = tool === 'thesis' && item.path?.startsWith('/thesis?sheet=') ? new URLSearchParams(item.path.slice(8)).get('sheet') : undefined
+                if (tool) navigation.navigate('Tools', { tool, caseId: undefined, query: sheet || undefined, handoffId: sheet ? ++navigationHandoff.current : undefined })
                 break
             }
             case 'Scan': navigation.navigate('Scan'); break
@@ -588,7 +591,7 @@ export default function App() {
         call: () => { minimizeChat(); navigation.navigate('Home'); setWidgetCall(Date.now()) },
         intel: query => { minimizeChat(); setIntelSearch({ query, id: ++navigationHandoff.current }); navigation.navigate('Intelligence') },
         page: label => {
-            const page = widgetPage(siteNavigation(settings.userId, navigationAccess), label)
+            const page = widgetPage(menuSource, label)
             if (page) { minimizeChat(); openPage(page) }
         },
         vms: () => { minimizeChat(); openVms() },
@@ -721,21 +724,19 @@ export default function App() {
                                         {() => <WatchlistsScreen settings={settings} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='WorkspacePage'>
-                                        {({ route }) => <WorkspacePageScreen key={`${route.params.path}:${settings.selectedOrganizationId}`} settings={settings} path={route.params.path} title={route.params.title} />}
+                                        {({ route }) => <WorkspacePageScreen openWebsite={openWebsite} service={route.params.service} key={`${route.params.handoff ?? 0}:${route.params.path}:${settings.selectedOrganizationId}`} settings={settings} path={route.params.path} title={route.params.title} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Tools'>
-                                        {({ route }) => <NativeToolsScreen key={JSON.stringify([route.params.tool, route.params.caseId, route.params.handoffId])} settings={settings} tool={route.params.tool} initialQuery={route.params.query} initialCaseId={route.params.caseId} onManageSshKeys={() => navigation.navigate('Profile', { section: 'SSH keys' })}
+                                        {({ route }) => <NativeToolsScreen key={JSON.stringify([route.params.tool, route.params.caseId, route.params.handoffId])} settings={settings} tool={route.params.tool} canEditStudio={internalAccess} initialQuery={route.params.query} initialCaseId={route.params.caseId}
                                             onSelectOrganization={id => void openOrganizationWorkspace(id)}
                                             onConfigureDelivery={() => navigation.navigate('Tools', { tool: 'integrations' })}
                                             onOpenCase={openCase}
-                                            onViewAiLogs={name => openWebsite(name ? `/logs?service=${encodeURIComponent(name)}` : '/logs')}
+                                            onViewAiLogs={service => navigation.navigate('WorkspacePage', { path: '/logs', title: 'Logs', service, handoff: ++navigationHandoff.current })}
                                             onOpenVms={openVms}
                                             onOpenHealthCheck={openHealthCheck}
-                                            onOpenVmCheckout={openVmCheckout}
                                             onOpenIntelligenceCases={() => openWebsite('/cases')}
                                             onOpenActor={name => navigation.navigate('Tools', { tool: 'threat-search', query: name })}
-                                            onOpenApiJson={() => navigation.navigate('Tools', { tool: 'openapi-json' })}
-                                            onOpenGuide={() => openWebsite('/developers')} />}
+                                            onOpenApiJson={() => navigation.navigate('Tools', { tool: 'openapi-json' })} />}
                                     </Tab.Screen>
                                 </Tab.Navigator>
                                 {!!(settings.impersonatingUserId || settings.impersonationToken) && (
@@ -781,7 +782,7 @@ export default function App() {
                                 }]}>
                                 <HomeScreen newChatRequest={newChatRequest} widgetCall={widgetCall} consumeWidgetCall={() => setWidgetCall(0)} settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
                                     visible={genericPressOpen || activeRouteName === 'Home'} shortcut={genericPressMounted}
-                                    routeItems={siteNavigation(settings.userId, navigationAccess)} onOpenRoute={item => { minimizeChat(); openPage(item) }}
+                                    routeItems={menuSource} onOpenRoute={item => { minimizeChat(); openPage(item) }}
                                     onClose={dismissGenericPress} onNavigate={navigateFromChat} onDestination={openAssistantDestination}
                                     onRefreshSession={refreshImagesSession} quickPrompt={quickPrompt} onQuickPromptConsumed={() => setQuickPrompt('')}
                                     onOpenVirtualMachines={() => { minimizeChat(); openVms() }}

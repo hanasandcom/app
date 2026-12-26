@@ -12,11 +12,12 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 describe('native Security Scanner API', () => {
     test('loads the organization dashboard using the existing scanner contract', async () => {
         let request: { url: string; init?: RequestInit } | undefined
-        const api = createScannerApi(settings, { baseUrl: 'https://scanner.invalid/api', transport: async (input, init) => { request = { url: String(input), init }; return json({ assets: [], engines: [], runs: [], findings: [], scannerError: null, tenableScans: [], tenableIntegration: null }) } })
+        const api = createScannerApi(settings, { transport: async (input, init) => { request = { url: String(input), init }; return json({ assets: [], engines: [], runs: [], findings: [], scannerError: null, tenableScans: [], tenableIntegration: null }) } })
         await api.getDashboard()
-        expect(request?.url).toBe('https://scanner.invalid/api/v1/uvm/dashboard?organizationId=org-hanasand')
+        expect(request?.url).toBe('https://scanner.hanasand.com/api/v1/uvm/dashboard?organizationId=org-hanasand')
         expect(new Headers(request?.init?.headers).get('authorization')).toBe('Bearer test-token')
         expect(new Headers(request?.init?.headers).get('id')).toBe('test-user')
+        expect(new Headers(request?.init?.headers).get('dpop')).toBe('test-proof')
         expect(request?.init?.credentials).toBe('omit')
     })
 

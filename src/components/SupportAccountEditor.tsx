@@ -1,6 +1,7 @@
+import { CompactTabs } from './CompactControls'
 import { useEffect, useRef, useState } from 'react'
 import { Text } from './LocalizedText'
-import { GlassCard, PillButton, SectionTitle } from './ui'
+import { GlassCard, PillButton } from './ui'
 import { SupportDeskInput } from './SupportDeskFilters'
 import { useAppTheme } from '../theme/context'
 
@@ -10,20 +11,24 @@ export function SupportAccountEditor({ disabled, active, clearRevision, onDirty,
 }) {
     const theme = useAppTheme(), mounted = useRef(true)
     useEffect(() => () => { mounted.current = false }, [])
+    const [tab, setTab] = useState(0)
     const [password, setPassword] = useState(''), [email, setEmail] = useState('')
     useEffect(() => { setPassword(''); setEmail('') }, [active, clearRevision])
     return <GlassCard style={{ gap: 12 }}>
-        <SectionTitle eyebrow='Selected customer' title='Account changes' />
-        <Text style={{ color: theme.textMuted, lineHeight: 20 }}>
-            A password change signs the customer out of existing sessions. These fields clear when you leave or background this screen.
-        </Text>
-        <SupportDeskInput label='Customer new password' value={password} secureTextEntry maxLength={1024}
-            editable={!disabled} onChangeText={value => { if (mounted.current && onDirty()) setPassword(value) }} />
-        <PillButton label='Review password change' disabled={disabled || !password}
-            onPress={() => onReview('password', password)} />
-        <SupportDeskInput label='Customer new email address' value={email} keyboardType='email-address'
-            editable={!disabled} maxLength={254} onChangeText={value => { if (mounted.current && onDirty()) setEmail(value) }} />
-        <PillButton label='Review email change' disabled={disabled || !email}
-            onPress={() => onReview('email', email.trim())} />
+        <CompactTabs labels={['Password', 'Email']} selected={tab} onSelect={next => {
+            if (!disabled && tab !== next && onDirty()) { setPassword(''); setEmail(''); setTab(next) }
+        }} />
+        {tab === 0 ? <>
+            <Text style={{ color: theme.textMuted }}>Changing the password signs the customer out.</Text>
+            <SupportDeskInput label='New password' value={password} secureTextEntry maxLength={1024}
+                editable={!disabled} onChangeText={value => { if (mounted.current && onDirty()) setPassword(value) }} />
+            <PillButton label='Review password change' disabled={disabled || !password}
+                onPress={() => onReview('password', password)} />
+        </> : <>
+            <SupportDeskInput label='New email address' value={email} keyboardType='email-address'
+                editable={!disabled} maxLength={254} onChangeText={value => { if (mounted.current && onDirty()) setEmail(value) }} />
+            <PillButton label='Review email change' disabled={disabled || !email}
+                onPress={() => onReview('email', email.trim())} />
+        </>}
     </GlassCard>
 }

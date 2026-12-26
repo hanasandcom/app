@@ -541,3 +541,8 @@ describe('automatic interrupted reply recovery', () => {
         expect(api.completedReply([{ ...row, content: '' }], 'a')).toBeUndefined()
     })
 })
+
+it('accepts Studio and Projects navigation and redirects legacy Dashboard labels', () => {
+    const links = ['projects', 'studio', 'dashboard'].map(destination => ({ type: 'app_navigation' as const, data: { destination, label: destination } }))
+    expect(api.sanitizeAiArtifacts(links)).toEqual([links[0], links[1], { type: 'app_navigation', data: { destination: 'dashboard', label: 'Menu' } }])
+})

@@ -1,5 +1,6 @@
+import { KeyRound, Plus, X } from 'lucide-react-native'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, AppState, View } from 'react-native'
+import { Alert, AppState, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
 import type { AppSettings } from '../types'
@@ -25,7 +26,7 @@ export function OrganizationApiKeysScreen({ settings }: { settings: AppSettings 
 function AccountApiKeys({ settings }: { settings: AppSettings }) {
     const theme = useAppTheme()
     const [organizations, setOrganizations] = useState<ToolOrganization[]>([])
-    const [organizationId, setOrganizationId] = useState(settings.selectedOrganizationId || '')
+    const organizationId = settings.selectedOrganizationId
     const [error, setError] = useState('')
     const [loading, setLoading] = useState(true)
     const [revision, setRevision] = useState(0)
@@ -38,7 +39,6 @@ function AccountApiKeys({ settings }: { settings: AppSettings }) {
             .then((value) => {
                 if (current) {
                     setOrganizations(value)
-                    setOrganizationId((id) => (value.some((item) => item.id === id) ? id : ''))
                 }
             })
             .catch((cause) => {
@@ -53,50 +53,24 @@ function AccountApiKeys({ settings }: { settings: AppSettings }) {
         }
     }, [revision])
     const organization = organizations.find((item) => item.id === organizationId)
-    return (
-        <Screen title='API Keys' subtitle='Organization API access'>
-            <GlassCard style={{ gap: 12 }}>
-                <Text style={{ color: theme.text, fontSize: 17, fontWeight: '700' }}>Organization</Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                    {organizations.map((item) => (
-                        <PillButton
-                            key={item.id}
-                            label={item.name}
-                            small
-                            tone={item.id === organizationId ? 'accent' : 'default'}
-                            onPress={() => setOrganizationId(item.id)}
-                        />
-                    ))}
-                </View>
-                <PillButton
-                    small
-                    label={loading ? 'Loading…' : 'Refresh organizations'}
-                    disabled={loading}
-                    onPress={() => setRevision((value) => value + 1)}
-                />
-                <InlineNotice message={error} />
-                {!loading && !error && !organization && (
-                    <Text style={{ color: theme.textMuted }}>Select an organization to manage its keys.</Text>
-                )}
-            </GlassCard>
-            {organization && (
-                <OrganizationKeys
-                    key={`${organization.id}:${organization.role}:${organization.status}`}
-                    settings={settings}
-                    organization={organization}
-                />
-            )}
-        </Screen>
-    )
+    const reload = () => setRevision(value => value + 1)
+    if (!organization) return <Screen title='API Keys' refreshing={loading} onRefresh={reload}>
+        <InlineNotice message={error} />
+        {!loading && !error && <Text style={{ color: theme.textMuted }}>Choose an organization above.</Text>}
+    </Screen>
+    return <OrganizationKeys key={JSON.stringify([organization.id, organization.role, organization.status])}
+        settings={settings} organization={organization} reload={reload} revision={revision} loading={loading} accessError={error} />
 }
 function OrganizationKeys({
     settings,
-    organization
+    organization, reload, revision, loading, accessError
 }: {
+    reload: () => void; revision: number; loading: boolean; accessError: string
     settings: AppSettings
     organization: ToolOrganization
 }) {
     const theme = useAppTheme()
+    const [creating, setCreating] = useState(false)
     const [keys, setKeys] = useState<OrganizationApiKey[]>([])
     const [selectedId, setSelectedId] = useState('')
     const [name, setName] = useState('')
@@ -126,13 +100,22 @@ function OrganizationKeys({
             if (!foreground.current) setSecret(null)
         })
         active.current = true
-        if (allowed) void load()
+
         return () => {
             active.current = false
             request.current?.abort()
             listener.remove()
         }
     }, [])
+    useEffect(() => {
+        if (!allowed || loading || accessError || busy || secret || !focused.current || !foreground.current) return
+        void load()
+    }, [loading, accessError, allowed])
+    useEffect(() => {
+        if (busy || secret || loading || creating || uncertainCreation) return
+        const timer = setInterval(() => { if (focused.current && foreground.current) reload() }, 60000)
+        return () => clearInterval(timer)
+    }, [busy, secret, loading, creating, uncertainCreation, revision])
     async function load() {
         request.current?.abort()
         const controller = new AbortController()
@@ -170,7 +153,7 @@ function OrganizationKeys({
             if (!active.current) return
             setKeys((items) => [result.apiKey, ...items])
             setSelectedId(result.apiKey.id)
-            setName('')
+            setName(''); setCreating(false)
             // Keep the one-time secret only in this mounted, foreground screen.
             if (mayRevealCreatedApiKey(active.current, foreground.current, focused.current))
                 setSecret(result.secret)
@@ -207,67 +190,50 @@ function OrganizationKeys({
     }
     if (!allowed)
         return (
-            <GlassCard>
+            <Screen title='API Keys' refreshing={loading} onRefresh={reload}>
                 <Text style={{ color: theme.textMuted }}>
                     {settings.impersonationToken
                         ? 'Return to your own account to manage API keys.'
                         : 'Organization owners and administrators manage API keys.'}
                 </Text>
-            </GlassCard>
+            </Screen>
         )
     return (
-        <>
-            <GlassCard style={{ gap: 12 }}>
-                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 17 }}>
-                    {organization.name} · API keys
-                </Text>
-                <Text style={{ color: theme.textMuted }}>
-                    Keys expire after 90 days. The server assigns the organization’s public API scopes.
-                </Text>
+        <Screen title='API Keys' refreshing={loading || (busy === 'load' && !keys.length)}
+            onRefresh={!busy && !secret ? reload : undefined}
+            right={isActiveOrganization(organization) && !secret && <Pressable accessibilityLabel={creating ? 'Cancel key creation' : 'Create API key'}
+                accessibilityRole='button' disabled={!!busy || loading} onPress={() => setCreating(value => !value)}
+                style={{ width: 38, height: 38, borderRadius: 19, borderColor: theme.surfaceBorder, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
+                {creating ? <X size={19} color={theme.text} /> : <Plus size={20} color={theme.text} />}
+            </Pressable>}>
+            <InlineNotice message={accessError || error} />
+            <InlineNotice message={notice} tone='info' />
+            {uncertainCreation && <Text style={{ color: theme.textMuted }}>Creation unconfirmed. Pull down to check your keys.</Text>}
+            {!isActiveOrganization(organization) && <Text style={{ color: theme.textMuted }}>Reactivate this organization to create keys.</Text>}
+            {creating && isActiveOrganization(organization) && <GlassCard style={{ gap: 12 }}>
+                <LabeledInput label='New key name' value={name} onChangeText={setName} />
                 <PillButton
-                    label={busy === 'load' ? 'Loading…' : 'Refresh keys'}
-                    small
-                    disabled={!!busy}
-                    onPress={() => void load()}
-                />
-                <InlineNotice message={error} />
-                <InlineNotice message={notice} tone='info' />
-                {uncertainCreation && (
-                    <Text style={{ color: theme.textMuted }}>
-                        Refresh the list before creating another key; the previous request may have succeeded.
-                    </Text>
-                )}
-                {isActiveOrganization(organization) ? (
-                    <>
-                        <LabeledInput label='New key name' value={name} onChangeText={setName} />
-                        <PillButton
-                            label='Create API key'
-                            tone='accent'
-                            disabled={
-                                !!busy ||
-                                uncertainCreation ||
+                    label='Create API key'
+                    tone='accent'
+                    disabled={
+                        !!busy ||
+                                loading || !!accessError || uncertainCreation ||
                                 name.trim().length < 2 ||
                                 name.trim().length > 80 ||
                                 !!secret
-                            }
-                            onPress={() =>
-                                Alert.alert(
-                                    'Create organization API key?',
-                                    `Create “${name.trim()}” for ${organization.name}? It expires in 90 days and the full key is shown once.`,
-                                    [
-                                        { text: 'Cancel', style: 'cancel' },
-                                        { text: 'Create', onPress: () => void create() }
-                                    ]
-                                )
-                            }
-                        />
-                    </>
-                ) : (
-                    <Text style={{ color: theme.textMuted }}>
-                        Reactivate this organization to create keys. Existing keys can still be revoked.
-                    </Text>
-                )}
-            </GlassCard>
+                    }
+                    onPress={() =>
+                        Alert.alert(
+                            'Create organization API key?',
+                            `Create “${name.trim()}” for ${organization.name}? It expires in 90 days and the full key is shown once.`,
+                            [
+                                { text: 'Cancel', style: 'cancel' },
+                                { text: 'Create', onPress: () => void create() }
+                            ]
+                        )
+                    }
+                />
+            </GlassCard>}
             {secret && (
                 <GlassCard style={{ gap: 12 }}>
                     <Text style={{ color: theme.text, fontWeight: '700' }}>Save your new key now</Text>
@@ -283,30 +249,27 @@ function OrganizationKeys({
             )}
             {keys.map((item) => (
                 <GlassCard key={item.id} style={{ gap: 8 }}>
-                    <Text style={{ color: theme.text, fontWeight: '700' }}>{item.name}</Text>
-                    <Text style={{ color: theme.textMuted }}>
-                        {item.keyPrefix ? `hsk_${item.keyPrefix}_••••••••` : 'Prefix unavailable'} ·{' '}
-                        {!item.enabled
-                            ? 'Revoked'
-                            : item.expiresAt && Date.parse(item.expiresAt) <= Date.now()
-                                ? 'Expired'
-                                : 'Active'}
-                    </Text>
-                    <Text style={{ color: theme.textMuted }}>
-                        Expires {date(item.expiresAt)} · Last used {date(item.lastUsedAt)}
-                    </Text>
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                        <PillButton
-                            label={selectedId === item.id ? 'Hide details' : 'Details'}
-                            small
-                            onPress={() => setSelectedId((id) => (id === item.id ? '' : item.id))}
-                        />
+                    <Pressable accessibilityRole='button' accessibilityState={{ expanded: selectedId === item.id }} onPress={() => setSelectedId(id => id === item.id ? '' : item.id)} style={{ gap: 5 }}>
+                        <Text style={{ color: theme.text, fontWeight: '700' }}>{item.name}</Text>
+                        <Text style={{ color: theme.textMuted }}>
+                            {item.keyPrefix ? `hsk_${item.keyPrefix}_••••••••` : 'Prefix unavailable'} ·{' '}
+                            {!item.enabled
+                                ? 'Revoked'
+                                : item.expiresAt && Date.parse(item.expiresAt) <= Date.now()
+                                    ? 'Expired'
+                                    : 'Active'}
+                        </Text>
+                        <Text style={{ color: theme.textMuted }}>
+                            Expires {date(item.expiresAt)} · Last used {date(item.lastUsedAt)}
+                        </Text>
+                    </Pressable>
+                    {selected?.id === item.id && <>
                         {item.enabled && (
                             <PillButton
                                 label='Revoke'
                                 small
                                 tone='danger'
-                                disabled={!!busy}
+                                disabled={!!busy || loading || !!accessError || !!secret}
                                 onPress={() =>
                                     Alert.alert(
                                         'Revoke API key?',
@@ -323,30 +286,26 @@ function OrganizationKeys({
                                 }
                             />
                         )}
-                    </View>
-                    {selected?.id === item.id && (
-                        <>
-                            <Text selectable style={{ color: theme.textMuted }}>
-                                ID {item.id} · Created {date(item.createdAt)}
+
+                        <Text selectable style={{ color: theme.textMuted }}>
+                            ID {item.id} · Created {date(item.createdAt)}
+                        </Text>
+                        {item.scopes.map((scope, index) => (
+                            <Text
+                                key={`${scope.method}:${scope.route}:${index}`}
+                                style={{ color: theme.textMuted }}
+                            >
+                                {scope.method} {scope.route} · {scope.enabled ? 'Enabled' : 'Disabled'}
                             </Text>
-                            {item.scopes.map((scope, index) => (
-                                <Text
-                                    key={`${scope.method}:${scope.route}:${index}`}
-                                    style={{ color: theme.textMuted }}
-                                >
-                                    {scope.method} {scope.route} · {scope.enabled ? 'Enabled' : 'Disabled'}
-                                </Text>
-                            ))}
-                        </>
-                    )}
+                        ))}
+                    </>}
                 </GlassCard>
             ))}
-            {!keys.length && !busy && !error && (
-                <GlassCard>
-                    <Text style={{ color: theme.textMuted }}>No API keys in this organization.</Text>
-                </GlassCard>
-            )}
-        </>
+            {!keys.length && !creating && !busy && !loading && !error && !accessError && <View style={{ paddingTop: 90, gap: 10, alignItems: 'center' }}>
+                <KeyRound size={30} color={theme.textMuted} />
+                <Text style={{ color: theme.textMuted }}>No API keys yet</Text>
+            </View>}
+        </Screen>
     )
 }
 function date(value: string) {

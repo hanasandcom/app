@@ -102,6 +102,13 @@ const syntheticFetch = Object.assign(async (...[input, init]: Parameters<typeof 
     const fixtureSkipsManagedProof = method === 'GET' && url.pathname === '/api/organizations'
     if (!fixtureSkipsManagedProof && (getHeader(headers, 'authorization') !== 'Bearer synthetic-token' || getHeader(headers, 'id') !== settings.userId)) return json({ error: 'Synthetic actor headers missing.' }, 401)
     const body = init?.body ? JSON.parse(String(init.body)) : {}
+    if (url.pathname === '/api/host-overview' && method === 'GET') return json({
+        hosts: [
+            { id: 'inspur', name: 'Inspur', hostname: 'synthetic-host', status: 'online', address: '192.0.2.1', username: settings.userId, operatingSystem: 'Ubuntu 24.04' },
+            { id: 'ovh', name: 'OVH', hostname: 'synthetic-standby', status: 'online', address: '192.0.2.2', username: settings.userId, operatingSystem: 'Ubuntu 24.04' },
+        ],
+        users: [{ id: settings.userId, name: 'Synthetic operator', username: settings.userId, keyCount: 1 }],
+    })
     if (/^\/api\/vms\/(?:access\/)?synthetic-operator$/.test(url.pathname) && method === 'GET') return json(virtualMachines)
     if (url.pathname === '/api/vms/stop' && method === 'POST') return finishWrite({ success: true, message: 'Synthetic stop requests queued.', vms: virtualMachines.map(item => item.name) })
     if (url.pathname === '/api/billing/container-products' && method === 'GET') return json({ plans: [{ id: 'failover', name: 'Synthetic failover', priceNok: 99, currency: 'NOK', interval: 'month' }], containers: virtualMachines.map(item => ({ name: item.name, failover_premium: item.failover_premium, primary_host: item.primary_host })) })

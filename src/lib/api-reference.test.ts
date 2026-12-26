@@ -196,6 +196,6 @@ describe('visible request ownership', () => {
         expect(source.match(/canApply\(operation, visible\(\)\)/g)).toHaveLength(3)
         expect(source).toContain('focused.current = false; hide()')
         expect(source).toContain('mounted.current = false; requests.current.invalidate()')
-        expect(source).toContain('onOpenGuide')
+        expect(source).toContain('onPress={onOpenJson}')
     })
 })

@@ -1,3 +1,5 @@
+import { X } from 'lucide-react-native'
+import { IconAction, ListActions, CompactTabs } from '../components/CompactControls'
 import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
@@ -5,9 +7,9 @@ import { Alert, AppState, Switch, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
-import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
+import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
-import { deleteBlocklistEntry, filterBlocklist, listBlocklist, saveBlocklistEntry, type BlocklistDraft, type BlocklistEntry, type BlocklistType } from '../lib/blocklist'
+import { deleteBlocklistEntry, filterBlocklist, blocklistOverview, saveBlocklistEntry, type BlocklistDraft, type BlocklistEntry, type BlocklistType } from '../lib/blocklist'
 
 const emptyDraft = (): BlocklistDraft => ({ type: 'ip', value: '', is_vpn: false, is_proxy: false, is_tor: false })
 
@@ -20,6 +22,7 @@ function TrafficBlocklistWorkspace({ settings }: { settings: AppSettings }) {
     const theme = useAppTheme(), focused = useIsFocused()
     const [foreground, setForeground] = useState(AppState.currentState === 'active')
     const [revision, setRevision] = useState(0)
+    const [editable, setEditable] = useState(false), [searchOpen, setSearchOpen] = useState(false)
     const [entries, setEntries] = useState<BlocklistEntry[] | null>(null)
     const [loading, setLoading] = useState(false)
     const [query, setQuery] = useState(''), [filterType, setFilterType] = useState<'all' | BlocklistType>('all')
@@ -44,9 +47,9 @@ function TrafficBlocklistWorkspace({ settings }: { settings: AppSettings }) {
         const controller = new AbortController(), generation = ++epoch.current
         read.current = controller
         setLoading(true); setError('')
-        void listBlocklist(settings, controller.signal).then(value => {
+        void blocklistOverview(settings, controller.signal).then(value => {
             if (controller.signal.aborted || generation !== epoch.current) return
-            setEntries(value)
+            setEntries(value.entries); setEditable(value.editable)
         }).catch(reason => {
             if (controller.signal.aborted || generation !== epoch.current) return
             setError(reason instanceof Error ? reason.message : 'Unable to load the traffic blocklist.')
@@ -67,8 +70,8 @@ function TrafficBlocklistWorkspace({ settings }: { settings: AppSettings }) {
     function closeEditor() { if (!saving) { setEditorOpen(false); setEditing(null); setDraft(emptyDraft()) } }
     async function refreshAfterWrite(successMessage: string) {
         try {
-            const value = await listBlocklist(settings)
-            setEntries(value); setNeedsRefresh(false); setError(''); setNotice(successMessage)
+            const value = await blocklistOverview(settings)
+            setEntries(value.entries); setEditable(value.editable); setNeedsRefresh(false); setError(''); setNotice(successMessage)
             setEditorOpen(false); setEditing(null); setDraft(emptyDraft())
         } catch (reason) {
             setNeedsRefresh(true)
@@ -108,52 +111,53 @@ function TrafficBlocklistWorkspace({ settings }: { settings: AppSettings }) {
         if (loading || saving) return
         setLoading(true); setError(''); setNotice('')
         try {
-            const value = await listBlocklist(settings)
-            setEntries(value); setNeedsRefresh(false); setNotice('Blocklist refreshed.')
+            const value = await blocklistOverview(settings)
+            setEntries(value.entries); setEditable(value.editable); setNeedsRefresh(false)
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Unable to refresh the traffic blocklist.')
         } finally { setLoading(false) }
     }
 
     const pullRefresh = useScreenRefresh(loading, saving, () => void manualRefresh(), editorOpen || needsRefresh ? undefined : () => setRevision(n => n + 1))
-    return <Screen title='Traffic blocklist' subtitle='Global traffic controls · requires system admin' {...pullRefresh}>
+    return <Screen title={editorOpen ? (editing ? 'Edit rule' : 'New rule') : 'Traffic blocklist'} {...pullRefresh}
+        right={editorOpen ? <IconAction icon={X} label='Cancel' disabled={saving} onPress={closeEditor} /> : <ListActions search='Search blocklist' open={searchOpen} toggle={() => { setQuery(''); setSearchOpen(!searchOpen) }}
+            create='Add rule' add={editable && !saving && !needsRefresh ? beginCreate : undefined} />}
+        belowHeader={searchOpen && !editorOpen && <View style={{ marginHorizontal: 20, marginBottom: 12 }}>
+            <VoiceTextInput autoFocus accessibilityLabel='Search blocklist' placeholder='Value or location' placeholderTextColor={theme.textMuted}
+                value={query} onChangeText={setQuery} autoCapitalize='none' autoCorrect={false}
+                style={{ color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, padding: 12 }} />
+        </View>}>
         {!!error && !editorOpen && <InlineNotice title={needsRefresh ? 'Review required' : undefined} message={error} />}
         {!!notice && <InlineNotice message={notice} tone='success' />}
         {needsRefresh && <Text style={meta}>Refresh the list to check the result before making another change.</Text>}
 
-        <GlassCard style={{ gap: 12 }}>
-            <SectionTitle eyebrow='Production rules' title={!entries ? 'Blocklist' : entries.length === 100 ? '100 latest entries' : `${entries.length} entries`} body='The CDN service applies these rules to global traffic.' />
-            <VoiceTextInput accessibilityLabel='Search blocklist' placeholder='Search value or location' placeholderTextColor={theme.textMuted} value={query} onChangeText={setQuery} autoCapitalize='none' autoCorrect={false} style={{ color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11 }} />
-            <View style={row}>{([['all', 'All'], ['ip', 'IP addresses'], ['user_agent', 'User agents']] as const).map(([value, label]) => <PillButton key={value} small label={label} tone={filterType === value ? 'accent' : 'default'} onPress={() => setFilterType(value)} />)}</View>
-            <View style={row}><PillButton label='Add rule' disabled={!entries || saving || needsRefresh} onPress={beginCreate} /></View>
-        </GlassCard>
-
+        {!editorOpen && entries && <CompactTabs labels={['All', 'IP addresses', 'User agents']} selected={['all', 'ip', 'user_agent'].indexOf(filterType)}
+            onSelect={i => setFilterType((['all', 'ip', 'user_agent'] as const)[i])} />}
         {editorOpen && <GlassCard style={{ gap: 12 }}>
-            <SectionTitle eyebrow={editing ? 'Edit rule' : 'New rule'} title={editing ? 'Update blocklist entry' : 'Add a blocklist entry'} body={editing ? 'Changes apply to global production traffic after you save.' : 'A new rule is added to global production traffic after you save.'} />
-            <Text style={meta}>Rule type</Text>
-            <View style={row}>{(['ip', 'user_agent'] as const).map(value => <PillButton key={value} small label={value === 'ip' ? 'IP address' : 'User agent'} tone={draft.type === value ? 'accent' : 'default'} disabled={saving} onPress={() => setDraft(current => ({ ...current, type: value }))} />)}</View>
-            <Text style={meta}>Value</Text>
-            <VoiceTextInput accessibilityLabel='Blocklist value' value={draft.value} onChangeText={value => setDraft(current => ({ ...current, value }))} autoCapitalize='none' autoCorrect={false} maxLength={2048} multiline={draft.type === 'user_agent'} textAlignVertical={draft.type === 'user_agent' ? 'top' : 'center'} style={{ minHeight: draft.type === 'user_agent' ? 84 : 46, color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11 }} />
-            {editing && <View style={{ gap: 8 }}><Text style={meta}>Traffic signals</Text>
+            <CompactTabs labels={['IP address', 'User agent']} selected={draft.type === 'ip' ? 0 : 1}
+                onSelect={index => { if (!saving) setDraft(current => ({ ...current, type: index === 0 ? 'ip' : 'user_agent' })) }} />
+            <VoiceTextInput placeholder={draft.type === 'ip' ? 'IP address' : 'User agent'} placeholderTextColor={theme.textMuted} accessibilityLabel='Blocklist value' value={draft.value} onChangeText={value => setDraft(current => ({ ...current, value }))} autoCapitalize='none' autoCorrect={false} maxLength={2048} multiline={draft.type === 'user_agent'} textAlignVertical={draft.type === 'user_agent' ? 'top' : 'center'} style={{ minHeight: draft.type === 'user_agent' ? 84 : 46, color: theme.text, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11 }} />
+            {editing && <View style={{ gap: 8 }}>
                 {([['is_vpn', 'VPN'], ['is_proxy', 'Proxy'], ['is_tor', 'Tor']] as const).map(([field, label]) => <View key={field} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}><Text style={{ color: theme.text }}>{label}</Text><Switch accessibilityLabel={`${label} signal`} value={draft[field]} disabled={saving} onValueChange={value => setDraft(current => ({ ...current, [field]: value }))} /> </View>)}
             </View>}
             {!!error && <InlineNotice message={error} />}
-            <View style={row}><PillButton label={saving ? 'Saving…' : editing ? 'Save changes' : 'Add to blocklist'} tone='accent' disabled={saving || needsRefresh} onPress={() => { void save() }} /><PillButton label='Cancel' small disabled={saving} onPress={closeEditor} /></View>
+            <Text style={meta}>Applies to all production traffic.</Text>
+            <PillButton label={saving ? 'Saving…' : editing ? 'Save changes' : 'Add to blocklist'} tone='accent' disabled={!editable || saving || needsRefresh} onPress={() => { void save() }} />
         </GlassCard>}
 
         {loading && !entries && <Text accessibilityRole='progressbar' style={meta}>Loading traffic blocklist…</Text>}
-        {!loading && !entries && <GlassCard style={{ gap: 10 }}><Text style={meta}>Blocklist entries are unavailable. Refresh to try again.</Text></GlassCard>}
-        {entries && <GlassCard style={{ gap: 12 }}><SectionTitle eyebrow='Entries' title={`${visible.length} shown`} />
+
+        {entries && !editorOpen && <GlassCard style={{ gap: 12 }}>
             {!visible.length && <Text style={meta}>{entries.length ? 'No entries match this search.' : 'No blocklist entries. Add an IP address or user agent to block.'}</Text>}
-            {visible.map(entry => {
+            {visible.map((entry, index) => {
                 const location = [entry.location.city, entry.location.region, entry.location.country].filter(Boolean).join(', ')
                 const signals = [entry.is_vpn && 'VPN', entry.is_proxy && 'Proxy', entry.is_tor && 'Tor', entry.is_relay && 'Relay'].filter(Boolean).join(' · ')
-                return <View key={entry.id} style={{ gap: 8, paddingVertical: 12, borderBottomWidth: 1, borderColor: theme.surfaceBorderSoft }}>
+                return <View key={entry.id} style={{ gap: 8, paddingTop: index ? 12 : 0, borderTopWidth: index ? 1 : 0, borderColor: theme.surfaceBorderSoft }}>
                     <Text style={{ color: theme.textMuted, fontSize: 12, fontWeight: '700' }}>{entry.type === 'ip' ? 'IP ADDRESS' : 'USER AGENT'}</Text>
                     <Text selectable style={{ color: theme.text, fontSize: 15, lineHeight: 21 }}>{entry.value}</Text>
                     {!!signals && <Text style={meta}>{signals}</Text>}
                     {!!location && <Text style={meta}>{location}</Text>}
-                    <View style={row}><PillButton small label='Edit' disabled={saving || needsRefresh} onPress={() => beginEdit(entry)} /><PillButton small tone='danger' label='Delete' disabled={saving || needsRefresh} onPress={() => confirmRemove(entry)} /></View>
+                    {editable && <View style={row}><PillButton small label='Edit' disabled={saving || needsRefresh} onPress={() => beginEdit(entry)} /><PillButton small tone='danger' label='Delete' disabled={saving || needsRefresh} onPress={() => confirmRemove(entry)} /></View>}
                 </View>
             })}
         </GlassCard>}

@@ -8,7 +8,7 @@ const validId = (value: string) => /^[A-Za-z0-9_.:@-]{1,200}$/.test(value) && va
 export type FindingCaseRef = { caseId: string; organizationId?: string; alertId: string }
 export type FindingEvidence = { id: string; sourceName: string; captureMode: string; observedAt: string; collectedAt: string; publishedAt: string; excerpt: string; captureId: string; contentHash: string; redactionState: string; safeToShow: boolean }
 export type Finding = {
-    id: string; organizationId?: string; title: string; actor: string; matchedTerm: string; severity: string; reviewState: string; deliveryState: string
+    id: string; organizationId?: string; title: string; actor: string; matchedTerm: string; severity: string; status: 'Open' | 'Closed'
     summary: string; recommendedAction: string; observation: string; observedAt: string; evidence: FindingEvidence[]; caseId: string
 }
 export type FindingsPage = { scope: string; tenantId: string; organizationId?: string; items: Finding[]; total: number; cursor: string | null; nextCursor: string | null }
@@ -104,9 +104,10 @@ function finding(value: unknown, workspace: { tenantId: string; organizationId?:
     if (organizations.some(value => value !== workspace.organizationId) || workspace.organizationId && !organizations.length) throw new FindingsError('The finding does not match this organization.')
     if (!Array.isArray(row.evidence) || row.evidence.length > 2000 || typeof object(row.matchedTerm).value !== 'string') throw new FindingsError('Findings returned incomplete evidence. Refresh to try again.')
     const term = findingText(object(row.matchedTerm).value), title = findingText(row.company) || term
-    const observed = findingText(row.observedMatchSummary)
-    const summary = observed && !/\b(reviewed|corroborated|parser|candidate|queue|worker|governance|evidence boundary)\b/i.test(observed)
-        ? observed : `${title} was mentioned in ${findingText(row.sourceFamily).replaceAll('_', ' ')} intelligence. Investigate the retained evidence for its source and timing.`
+    const summary = findingText(row.observedMatchSummary)
+    const workflowState = string(row.workflowStatus || row.workflowState || workflow.status)
+    const closed = workflowState ? ['closed', 'suppressed', 'resolved'].includes(workflowState)
+        : ['resolved', 'closed', 'false_positive', 'suppressed'].includes(string(row.reviewState)) || row.deliveryState === 'muted'
     const rawActor = string(row.actor).trim()
     const actor = rawActor.length <= 200 && !hasControl(rawActor) && findingText(rawActor, 200) === rawActor ? rawActor : ''
     const caseId = string(row.caseId) || string(workflow.caseId) || string(webhook.caseId)
@@ -121,7 +122,7 @@ function finding(value: unknown, workspace: { tenantId: string; organizationId?:
     })
     if (new Set(evidence.map(item => item.id)).size !== evidence.length) throw new FindingsError('Findings returned duplicate evidence identifiers.')
     const timing = object(row.matchTiming)
-    return { id: identifier(row.id), organizationId: workspace.organizationId, title, actor, matchedTerm: term, severity: findingText(row.severity), reviewState: findingText(row.reviewState), deliveryState: findingText(row.deliveryState), summary,
+    return { id: identifier(row.id), organizationId: workspace.organizationId, title, actor, matchedTerm: term, severity: findingText(row.severityOverride || row.severity), status: closed ? 'Closed' : 'Open', summary,
         recommendedAction: findingText(row.recommendedAction, 4000), observation: timing.kind === 'new_evidence' ? 'New observation' : timing.kind === 'historical_backfill' ? 'Historical match' : 'Observation',
         observedAt: timestamp(object(row.evidenceSummary).lastObservedAt || row.lastSeenAt || row.firstSeenAt), evidence, caseId: validId(caseId) ? caseId : '' }
 }
@@ -140,7 +141,6 @@ export async function loadFindings(settings: AppSettings, cursor: string | null 
     const timeout = setTimeout(abort, 20000)
     try {
         if (controller.signal.aborted) throw new FindingsError('Findings request cancelled.')
-        // The maintained GET performs its existing read-side projection repair. Never auto-poll or prefetch it.
         const response = await apiFetch(settings, url.toString(), {
             method: 'GET', signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'no-store',
             headers: { Accept: 'application/json', Authorization: `Bearer ${settings.authToken}`, id: settings.userId },
@@ -182,10 +182,23 @@ export async function readFindingsList(settings: AppSettings, signal: AbortSigna
     return { ...page, items: [...rows.values()], cursors }
 }
 
-export function filterFindings(items: Finding[], query: string, reviewOnly: boolean) {
-    const search = query.toLowerCase()
-    return [...items].filter(row => (!reviewOnly || !['resolved', 'closed', 'false_positive', 'suppressed'].includes(row.reviewState) && row.deliveryState !== 'muted')
-        && [row.title, row.actor, row.matchedTerm].some(value => value.toLowerCase().includes(search)))
+export function findingTime(value: string) {
+    const d = new Date(value)
+    if (!Number.isFinite(d.getTime())) return 'Not recorded'
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return [d.getDate(), d.getMonth() + 1, d.getFullYear() % 100].map(pad).join('.') + ' ' +
+        [d.getHours(), d.getMinutes()].map(pad).join(':')
+}
+
+export function filterFindings(items: Finding[], query: string, status?: Finding['status']) {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    return items.filter(row => {
+        if (status && row.status !== status) return false
+        if (!words.length) return true
+        const content = [row.title, row.actor, row.matchedTerm, row.summary, row.severity, row.caseId,
+            ...row.evidence.map(item => item.safeToShow ? item.sourceName + ' ' + item.excerpt : item.sourceName)].join(' ').toLowerCase()
+        return words.every(word => content.includes(word))
+    })
         .sort((a, b) => (Date.parse(b.observedAt) || 0) - (Date.parse(a.observedAt) || 0))
 }
 export function findingCaseRef(finding: Finding): FindingCaseRef | undefined {

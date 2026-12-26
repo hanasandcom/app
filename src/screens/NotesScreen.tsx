@@ -1,9 +1,11 @@
+import { ReadRetry } from '../components/ReadRetry'
+import { useVisibleSignal } from '../hooks/useVisibleRequests'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Alert, Modal, RefreshControl, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
-import { FileText, X } from 'lucide-react-native'
+import { FileText, Plus, Search, Trash2, X } from 'lucide-react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { AppSettings, Note } from '../types'
 import { createNote, deleteNote, fetchNotes, updateNote } from '../lib/api'
@@ -105,6 +107,7 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
     const [search, setSearch] = useState('')
     const [loading, setLoading] = useState(true)
     const [syncing, setSyncing] = useState(false)
+    const [readFailed, setReadFailed] = useState(false)
     const [loadError, setLoadError] = useState('')
     const [cacheError, setCacheError] = useState('')
     const [cacheRetry, setCacheRetry] = useState(0)
@@ -114,7 +117,9 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
     const notesRef = useRef<LocalNote[]>([])
     const selectedRef = useRef('')
     const active = useRef(true)
+    const visible = useVisibleSignal()
     const syncingRef = useRef(false)
+    const [resumeSync, setResumeSync] = useState(0)
     const cacheWriteRef = useRef<Promise<void>>(Promise.resolve())
     const cacheKey = NOTES_CACHE_KEY + encodeURIComponent(workspaceAccountKey(settings))
     const configured = Boolean(settings.apiBaseUrl.trim() && settings.authToken.trim() && settings.userId.trim())
@@ -129,7 +134,7 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
     else if (pendingChanges && !locallySaved) syncStatus = 'Saving on this device…'
     else if (selected?.remoteVersion || selected?.deletedOnWebsite) syncStatus = 'Saved on this device · website changes need review'
     else if (pendingChanges) syncStatus = remoteAvailable ? 'Saved on this device · waiting to sync' : 'Saved on this device · offline'
-    const noteCount = notes.filter(hasText).length
+
     const visibleNotes = notes.filter(note => hasText(note) && `${note.title} ${note.content}`.toLowerCase().includes(search.toLowerCase()))
 
     function replaceNotes(next: LocalNote[]) {
@@ -145,9 +150,11 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
     }
     useEffect(() => {
         active.current = true
-        void hydrate()
         return () => { active.current = false }
     }, [])
+    useEffect(() => {
+        if (visible && !visible.aborted && (!hydrated || loading)) void hydrate()
+    }, [visible])
     useEffect(() => {
         if (!hydrated || !configured) return
         // Serialize writes so an older completion cannot replace the latest cache.
@@ -164,26 +171,28 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
         })
     }, [notes, hydrated, cacheKey, configured, cacheRetry])
     useEffect(() => {
-        if (!hydrated || !configured || !notes.some(note => note.syncState === 'pending' && !note.remoteVersion && !note.deletedOnWebsite && (hasText(note) || !note.id.startsWith('local-')))) return
+        if (!visible || visible.aborted || loading || !hydrated || !configured || !notes.some(note => note.syncState === 'pending' && !note.remoteVersion && !note.deletedOnWebsite && (hasText(note) || !note.id.startsWith('local-')))) return
         const timer = setTimeout(() => { void syncPendingNotes() }, 1200)
         return () => clearTimeout(timer)
-    }, [notes, hydrated, configured, settings.authToken])
+    }, [notes, hydrated, configured, settings.authToken, visible, loading, resumeSync])
 
     async function hydrate() {
-        if (syncingRef.current) return
+        if (syncingRef.current || !visible || visible.aborted) return
         setLoading(true)
+        setReadFailed(false)
         setLoadError('')
         try {
             if (!configured) { setLoadError('Sign in to load your notes.'); return }
             if (!hydrated) {
                 const raw = await AsyncStorage.getItem(cacheKey)
                 const cached = raw ? JSON.parse(raw) : []
-                if (!active.current) return
+                if (!active.current || visible.aborted) return
                 replaceNotes(Array.isArray(cached) ? cached.map(normalizeLocalNote).filter((note: LocalNote | null): note is LocalNote => note !== null) : [])
             }
+            setHydrated(true)
             try {
-                const remote = await fetchNotes(settings)
-                if (!active.current) return
+                const remote = await fetchNotes(settings, visible)
+                if (!active.current || visible.aborted) return
                 setRemoteAvailable(true)
                 const pending = notesRef.current.filter(note => note.syncState === 'pending')
                 const pendingIds = new Set(pending.map(note => note.id))
@@ -192,17 +201,18 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
                     return website && website.updated_at !== note.baseUpdatedAt ? { ...note, remoteVersion: website } : !website && !note.id.startsWith('local-') ? { ...note, deletedOnWebsite: true } : note
                 })])
             } catch (error) {
-                if (active.current) {
+                if (active.current && !visible.aborted) {
                     setRemoteAvailable(false)
+                    setReadFailed(true)
                     setLoadError(error instanceof Error ? error.message : 'Unable to load website notes.')
                 }
             }
-            if (active.current) {
+            if (active.current && !visible.aborted) {
                 if (!selectedRef.current || !notesRef.current.some(note => note.id === selectedRef.current)) choose(notesRef.current[0]?.id || '')
                 else choose(selectedRef.current)
             }
-        } catch { if (active.current) setLoadError('Unable to read saved notes on this device.') }
-        finally { if (active.current) { setHydrated(true); setLoading(false) } }
+        } catch { if (active.current && !visible.aborted) { setReadFailed(true); setLoadError('Unable to read saved notes on this device.'); return } }
+        finally { if (active.current && !visible.aborted) setLoading(false) }
     }
 
     function updateDraft(nextDraft: typeof emptyDraft) {
@@ -217,14 +227,15 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
     function startFreshNote() { choose(''); setMenuOpen(false) }
 
     async function syncPendingNotes() {
-        if (syncingRef.current || !configured) return
+        if (!visible || visible.aborted || syncingRef.current || !configured) return
         syncingRef.current = true
         setSyncing(true)
         try {
-            const remote = await fetchNotes(settings)
-            if (!active.current) return
+            const remote = await fetchNotes(settings, visible)
+            if (!active.current || visible.aborted) return
             setRemoteAvailable(true)
             for (const note of notesRef.current.filter(item => item.syncState === 'pending' && !item.remoteVersion && !item.deletedOnWebsite && (hasText(item) || !item.id.startsWith('local-')))) {
+                if (visible.aborted) break
                 const website = remote.find(item => item.id === note.id)
                 if (!note.id.startsWith('local-') && (!website || website.updated_at !== note.baseUpdatedAt)) {
                     if (website) replaceNotes(notesRef.current.map(item => item.id === note.id ? { ...item, remoteVersion: website } : item))
@@ -232,6 +243,7 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
                     continue
                 }
                 const payload = { title: note.title, content: note.content }
+                // Record an already submitted write locally so resuming cannot create it twice.
                 const saved = note.id.startsWith('local-') ? await createNote(settings, payload) : await updateNote(settings, note.id, payload)
                 if (!active.current) return
                 const latest = notesRef.current.find(item => item.id === note.id)
@@ -242,12 +254,18 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
                 if (selectedRef.current === note.id) { selectedRef.current = saved.id; setSelectedId(saved.id) }
             }
         } catch (error) {
-            if (active.current) {
+            if (active.current && !visible.aborted) {
                 setRemoteAvailable(false)
                 setLoadError(error instanceof Error ? error.message : 'Sync failed. Please retry.')
             }
         }
-        finally { syncingRef.current = false; if (active.current) setSyncing(false) }
+        finally {
+            syncingRef.current = false
+            if (active.current) {
+                setSyncing(false)
+                if (visible.aborted) setResumeSync(value => value + 1)
+            }
+        }
     }
 
     function resolveConflict(useWebsite: boolean) {
@@ -279,34 +297,31 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
     return (
         <Screen
             title='Notes'
-            scroll={false}
-            left={(
-                <Pressable
-                    accessibilityRole='button'
-                    accessibilityLabel='Open previous notes'
-                    onPress={() => setMenuOpen(true)}
-                    style={({ pressed }) => [styles.menuButton, pressed && styles.pressed]}
-                >
-                    <FileText color={theme.textMuted} size={21} strokeWidth={2.1} />
+            scroll={!!(loadError || cacheError)}
+            contentStyle={{ flexGrow: 1 }}
+            refreshing={loading}
+            onRefresh={() => { if (!loading && !syncing) { if (cacheError) setCacheRetry(value => value + 1); else void hydrate() } }}
+            right={<View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                {(loading || syncing || pendingChanges) && <ActivityIndicator accessibilityLabel={syncStatus} animating={loading || syncing || !locallySaved} color={theme.textMuted} />}
+                {selected && <Pressable accessibilityRole='button' accessibilityLabel='Delete note' disabled={syncing || loading} onPress={removeSelected} style={styles.menuButton}>
+                    <Trash2 color={theme.textMuted} size={18} />
+                </Pressable>}
+                <Pressable accessibilityRole='button' accessibilityLabel='Search notes' onPress={() => { setSearch(''); setMenuOpen(true) }} style={styles.menuButton}>
+                    <Search color={theme.text} size={20} />
                 </Pressable>
-            )}
-        >
-            {(loading || loadError || cacheError) && <View style={{ paddingHorizontal: 14, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <Text style={{ flex: 1, color: theme.textMuted, fontSize: 12 }}>{loading ? 'Syncing notes with Hanasand…' : cacheError || loadError}</Text>
-                {!loading && <Pressable accessibilityRole='button' onPress={() => { setCacheRetry(current => current + 1); void hydrate() }} style={{ paddingVertical: 6, paddingHorizontal: 10, borderRadius: 999, backgroundColor: theme.ambientNeutral }}><Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>Retry</Text></Pressable>}
+                <Pressable accessibilityRole='button' accessibilityLabel='New note' onPress={startFreshNote} disabled={!hydrated || !configured || loading} style={styles.menuButton}>
+                    <Plus color={theme.text} size={21} />
+                </Pressable>
             </View>}
-            <View style={{ paddingHorizontal: spacing.lg, gap: spacing.sm, paddingBottom: spacing.sm }}>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-                    <PillButton label='New note' small onPress={startFreshNote} disabled={!hydrated || !configured} />
-                    <PillButton label={`${noteCount} ${noteCount === 1 ? 'note' : 'notes'}`} small onPress={() => setMenuOpen(true)} />
-                    <PillButton label='Sync' small onPress={() => { setLoadError(''); void hydrate() }} disabled={loading || syncing} />
-                    {selected && <PillButton label='Delete' tone='danger' small disabled={syncing} onPress={removeSelected} />}
-                </View>
-                <VoiceTextInput accessibilityLabel='Search notes' value={search} onChangeText={setSearch} placeholder='Search notes' placeholderTextColor={theme.textSoft} style={{ color: theme.text, padding: 10, borderRadius: 12, backgroundColor: theme.ambientNeutral }} />
-                <PillButton label={selected ? noteTitle(selected) : `${visibleNotes.length} notes · Choose a note`} small onPress={() => setMenuOpen(true)} disabled={!visibleNotes.length} />
-                <Text style={{ color: theme.textMuted, fontSize: 12 }}>{syncStatus}</Text>
+        >
+            {!!(loadError || cacheError) && <View style={{ paddingHorizontal: 14, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Text style={{ flex: 1, color: theme.textMuted, fontSize: 12 }}>{cacheError || loadError}</Text>
+                {(readFailed || !!cacheError) && <ReadRetry disabled={loading || syncing || !configured || pendingChanges && !cacheError}
+                    read={() => { if (cacheError) setCacheRetry(value => value + 1); else void hydrate() }} />}
+            </View>}
+            <View style={{ paddingHorizontal: spacing.lg, gap: spacing.sm }}>
                 {!!selected?.deletedOnWebsite && <View style={{ gap: 8 }}><Text style={{ color: theme.textMuted }}>This note was deleted on the website. Your edits remain on this device.</Text><PillButton label='Keep as new note' small onPress={() => { const copy = { ...selected, id: createLocalNote().id, deletedOnWebsite: false, baseUpdatedAt: undefined }; replaceNotes([copy, ...notesRef.current.filter(note => note.id !== selected.id)]); choose(copy.id) }} /></View>}
-                {!!selected?.remoteVersion && <View style={{ gap: 8 }}><Text style={{ color: theme.textMuted }}>This note changed on the website. Keep your edits as a new note or use the website version.</Text><View style={{ flexDirection: 'row', gap: 8 }}><PillButton label='Keep both' small onPress={() => resolveConflict(false)} /><PillButton label='Use website' small onPress={() => resolveConflict(true)} /></View></View>}
+                {!!selected?.remoteVersion && <View style={{ gap: 8 }}><Text style={{ color: theme.textMuted }}>This note changed on the website. Keep your edits as a new note or use the website version.</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}><PillButton label='Keep both' small onPress={() => resolveConflict(false)} /><PillButton label='Use website' small onPress={() => resolveConflict(true)} /></View></View>}
             </View>
             <View style={styles.editor}>
                 <VoiceTextInput
@@ -336,7 +351,7 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
                     <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuOpen(false)} />
                     <View style={styles.noteDrawer}>
                         <View style={styles.drawerHeader}>
-                            <Text style={styles.drawerTitle}>Previous notes</Text>
+                            <VoiceTextInput accessibilityLabel='Search notes' value={search} onChangeText={setSearch} placeholder='Search notes' placeholderTextColor={theme.textSoft} style={{ flex: 1, minHeight: 44, color: theme.text, fontSize: 16 }} />
                             <Pressable
                                 accessibilityRole='button'
                                 accessibilityLabel='Close previous notes'
@@ -346,20 +361,9 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
                                 <X color={theme.textMuted} size={18} />
                             </Pressable>
                         </View>
-                        <ScrollView contentContainerStyle={styles.noteList}>
-                            <Pressable
-                                accessibilityRole='button'
-                                accessibilityLabel='Start a fresh note'
-                                onPress={startFreshNote}
-                                style={({ pressed }) => [styles.noteRow, styles.freshNoteRow, pressed && styles.pressed]}
-                            >
-                                <FileText color={theme.text} size={17} />
-                                <View style={styles.noteRowText}>
-                                    <Text style={styles.noteTitle}>Fresh note</Text>
-                                    <Text style={styles.notePreview}>Start typing. It saves automatically.</Text>
-                                </View>
-                            </Pressable>
-                            {notes.filter(hasText).map(note => (
+                        <ScrollView keyboardShouldPersistTaps='handled' contentContainerStyle={styles.noteList}
+                            refreshControl={<RefreshControl refreshing={loading} onRefresh={() => { if (!loading && !syncing) void hydrate() }} />}>
+                            {visibleNotes.map(note => (
                                 <Pressable
                                     key={note.id}
                                     accessibilityRole='button'
@@ -379,9 +383,9 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
                                     </View>
                                 </Pressable>
                             ))}
-                            {!notes.filter(hasText).length && (
+                            {!visibleNotes.length && (
                                 <View style={styles.emptyState}>
-                                    <Text style={styles.notePreview}>Start typing and your note will be kept here automatically.</Text>
+                                    <Text style={styles.notePreview}>{search ? 'No matching notes' : 'No notes yet'}</Text>
                                 </View>
                             )}
                         </ScrollView>
@@ -395,9 +399,9 @@ function AccountNotes({ settings }: { settings: AppSettings }) {
 function createStyles(theme: ThemePalette) {
     return StyleSheet.create({
         menuButton: {
-            width: 46,
-            height: 46,
-            borderRadius: 16,
+            width: 38,
+            height: 38,
+            borderRadius: 19,
             borderWidth: 1,
             borderColor: theme.surfaceBorder,
             backgroundColor: theme.surface,
@@ -411,9 +415,10 @@ function createStyles(theme: ThemePalette) {
         },
         titleInput: {
             color: theme.text,
-            fontSize: 28,
+            fontSize: 26,
+            minHeight: 56,
             fontWeight: '700',
-            paddingVertical: spacing.sm,
+            paddingVertical: 4,
         },
         divider: {
             height: 1,
@@ -450,11 +455,6 @@ function createStyles(theme: ThemePalette) {
             borderBottomWidth: 1,
             borderBottomColor: theme.surfaceBorderSoft,
         },
-        drawerTitle: {
-            color: theme.text,
-            fontSize: 20,
-            fontWeight: '700',
-        },
         closeButton: {
             width: 34,
             height: 34,
@@ -475,11 +475,6 @@ function createStyles(theme: ThemePalette) {
             alignItems: 'flex-start',
         },
         noteRowActive: {
-            backgroundColor: theme.surface,
-        },
-        freshNoteRow: {
-            borderWidth: 1,
-            borderColor: theme.surfaceBorderSoft,
             backgroundColor: theme.surface,
         },
         noteRowText: {

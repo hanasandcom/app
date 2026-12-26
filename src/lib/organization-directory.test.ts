@@ -143,6 +143,6 @@ describe('directory lifecycle and switch receipt gates', () => {
         expect(source).toContain('onSelectOrganization(target.id)')
         expect(source).toContain('requests.current.invalidate()')
         expect(source).not.toContain('method: \'POST\'')
-        expect(source).toContain('Show 50 more loaded organizations')
+        expect(source).toContain('setShown(shown + 50)')
     })
 })

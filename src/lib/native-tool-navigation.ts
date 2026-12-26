@@ -4,8 +4,6 @@ const tools: Record<string, RootTabParamList['Tools']['tool']> = {
     '/sandbox': 'sandbox',
     '/scanner': 'security-scanner',
     '/cases': 'monitoring-cases',
-    '/vms': 'virtual-machines',
-    '/system/virtual-machines': 'virtual-machines',
     '/system': 'system-overview',
     '/system/containers': 'system-containers',
     '/content/articles': 'articles',
@@ -39,8 +37,7 @@ const tools: Record<string, RootTabParamList['Tools']['tool']> = {
     '/pwned': 'password-check',
     '/subscription': 'subscription',
     '/system/updates': 'host-updates',
-    '/system/hosts': 'hosts',
-    '/ti/profiles': 'intel-profiles',
+    '/studio': 'studio',
     '/ti/timeliness': 'delivery-health',
     '/organizations/api-keys': 'api-keys',
     '/management/service-accounts': 'service-accounts',
@@ -50,5 +47,6 @@ const tools: Record<string, RootTabParamList['Tools']['tool']> = {
 }
 
 export function nativeToolForPath(path?: string) {
+    if (path?.startsWith('/thesis?sheet=')) return 'thesis'
     return path ? tools[path] : undefined
 }

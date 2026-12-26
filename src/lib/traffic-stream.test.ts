@@ -96,6 +96,6 @@ test('exact existing geometry and coordinates render real world paths; country s
 })
 test('screen source bounds reconnects, pauses authorization failures until Refresh and cancels all scope/focus/background work', () => {
     const source = readFileSync(`${import.meta.dir}/../screens/TrafficMapScreen.tsx`, 'utf8')
-    for (const marker of ['key={trafficAccountKey(settings)}', 'useIsFocused()', 'generation.current++; running.current?.abort()', '!controller.signal.aborted && own === generation.current', '[401, 403].includes(cause.status)', 'failures >= 5', 'setBlocked(false); setRevision', 'controller.abort(); generation.current++', 'countryCentroids[item.iso]', 'located requests in the latest loaded 200-request window', '.slice(-40)']) expect(source).toContain(marker)
+    for (const marker of ['key={trafficAccountKey(settings)}', 'useIsFocused()', 'generation.current++; running.current?.abort()', '!controller.signal.aborted && own === generation.current', '[401, 403].includes(cause.status)', 'failures >= 5', 'setBlocked(false); setRevision', 'controller.abort(); generation.current++', 'countryCentroids[item.iso]', '{located}/{records.length}', '.slice(-40)']) expect(source).toContain(marker)
     expect(source).not.toContain('new EventSource'); expect(source).not.toContain('Linking.openURL')
 })

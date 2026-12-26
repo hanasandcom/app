@@ -1,15 +1,18 @@
+import { ScrollMore } from '../../components/ScrollMore'
+import { ExternalLink, Link2, Unlink, Search } from 'lucide-react-native'
+import { IconAction } from '../../components/CompactControls'
 import { Linking, View } from 'react-native'
-import { GlassCard, InlineNotice, PillButton } from '../../components/ui'
-import { Actions, CaseInput, CaseText, Options } from './ui'
+import { DropdownMenu, GlassCard, InlineNotice, PillButton } from '../../components/ui'
+import { CaseInput, CaseText, Options } from './ui'
 import { own, text, type Repository, type Row } from './model'
 import type { CaseController } from './controller'
 import type { AppSettings } from '../../types'
 export type DevelopmentPage = { items: Row[]; hasMore: boolean; offset: number }
 export type CommitPage = { items: Row[]; nextCursor?: string }
-export function Development({ settings, ops, host, repositories, repositoryError, developmentError, page, canConnect, draft, setDraft, commits, cursor, previous, selected, select, loadCommits, developmentPage, connect, disconnect, link, secret, hideSecret }: {
+export function Development({ settings, ops, host, repositories, repositoryError, developmentError, page, canConnect, draft, setDraft, commits, selected, select, loadCommits, developmentPage, connect, disconnect, link, secret, hideSecret }: {
     settings: AppSettings; ops: CaseController; host: number; repositories: Repository[] | null; repositoryError: string; developmentError: string; page: DevelopmentPage | null; canConnect: boolean
     draft: { provider: string; url: string; search: string }; setDraft: (v: Partial<{ provider: string; url: string; search: string }>) => void
-    commits: CommitPage | null; cursor?: string; previous: () => void; selected: string; select: (v: string) => void
+    commits: CommitPage | null; selected: string; select: (v: string) => void
     loadCommits: (next?: string) => void; developmentPage: (offset: number) => void
     connect: () => void; disconnect: (v: Repository) => void; link: (commit: string) => void
     secret: { secret: string; webhookUrl: string } | null; hideSecret: () => void
@@ -23,28 +26,22 @@ export function Development({ settings, ops, host, repositories, repositoryError
                 {!!developmentError && <InlineNotice message={developmentError} />}
 
                 {page?.items.map((entry, i) => <View key={`${text(entry.repository_id)}:${text(entry.kind)}:${text(entry.external_id)}:${i}`} style={{ gap: 4 }}>
-                    <CaseText heading>{text(entry.kind)} · {text(entry.title)}</CaseText>
-                    <CaseText>{text(entry.external_id)}{ '\n' }{text(entry.provider)} · {text(entry.repository_url)}{ '\n' }{text(entry.state)} · {text(entry.author)} · {text(entry.updated_at)}{ '\n' }{text(entry.branch)}</CaseText>
-                    <PillButton
-                        label='Open change on repository website'
-                        onPress={() => { if (!ops.idle(host)) return; try { const u = new URL(text(entry.url)); if (u.protocol === 'https:' && !u.username && !u.password) void Linking.openURL(u.href).catch(() => {}) } catch { /* Invalid external links are not opened. */ } }}
-                    />
+                    <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                        <View style={{ flex: 1 }}>
+                            <CaseText heading>{text(entry.title) || text(entry.external_id)}</CaseText>
+                            <CaseText>{[entry.kind, entry.state, entry.author, entry.branch].map(v => text(v)).filter(Boolean).join(' · ')}</CaseText>
+                            {!!entry.updated_at && <CaseText>{new Date(text(entry.updated_at)).toLocaleString()}</CaseText>}
+                        </View>
+                        <IconAction icon={ExternalLink}
+                            label='Open change on repository website'
+                            onPress={() => { if (!ops.idle(host)) return; try { const u = new URL(text(entry.url)); if (u.protocol === 'https:' && !u.username && !u.password) void Linking.openURL(u.href).catch(() => {}) } catch { /* Invalid external links are not opened. */ } }}
+                        />
+                    </View>
                 </View>)}
 
-                {page && !page.items.length && <CaseText>No linked development changes on this page.</CaseText>}
+                {page && !page.items.length && <CaseText>No linked changes.</CaseText>}
 
-                <Actions>
-                    <PillButton
-                        label='Previous changes'
-                        disabled={!ops.idle(host) || !page?.offset}
-                        onPress={() => developmentPage(Math.max(0, (page?.offset || 0) - 50))}
-                    />
-                    <PillButton
-                        label='Next changes'
-                        disabled={!ops.idle(host) || !page?.hasMore}
-                        onPress={() => developmentPage((page?.offset || 0) + 50)}
-                    />
-                </Actions>
+                {page?.hasMore && <ScrollMore remote disabled={!ops.idle(host)} load={() => developmentPage(page.offset + 50)} />}
 
             </View>
         </GlassCard>
@@ -53,46 +50,34 @@ export function Development({ settings, ops, host, repositories, repositoryError
             <View style={{ gap: 10 }}>
                 <CaseText heading>Link a commit</CaseText>
 
-                <CaseText>Choose a repository, search its available commit history, then confirm the commit to link to this case.</CaseText>
+                <DropdownMenu title='Repository' label={repositories?.find(r => r.id === selected)?.url || 'Repository'}
+                    disabled={!ops.idle(host) || !repositories?.length}
+                    items={(repositories || []).map(r => ({ label: r.url, selected: selected === r.id, onPress: () => select(r.id) }))} />
+                <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                        <CaseInput
+                            label='Search commits'
+                            value={draft.search}
+                            onChange={search => setDraft({ search })}
+                            ops={ops}
+                            host={host}
+                            limit={200}
+                        /></View>
 
-                {(repositories || []).map(r => <PillButton
-                    key={r.id}
-                    label={`${selected === r.id ? '✓ ' : ''}${r.url}`}
-                    disabled={!ops.idle(host)}
-                    onPress={() => select(r.id)}
-                />)}
+                    <IconAction icon={Search} label='Search commits' disabled={!ops.idle(host) || !selected || !repositories} onPress={() => loadCommits()} /></View>
 
-                <CaseInput
-                    label='Search commit title, author or hash'
-                    value={draft.search}
-                    onChange={search => setDraft({ search })}
-                    ops={ops}
-                    host={host}
-                    limit={200}
-                />
-
-                <PillButton label='Search commits' disabled={!ops.idle(host) || !selected || !repositories} onPress={() => loadCommits()} />
-
-                {commits?.items.map(v => <View key={text(v.external_id)}>
+                {commits?.items.map(v => <View key={text(v.external_id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ flex: 1 }}>
                     <CaseText heading>{text(v.title)}</CaseText>
                     <CaseText>{text(v.author)} · {text(v.updated_at)}{ '\n' }{text(v.external_id)}</CaseText>
-                    <PillButton
-                        label='Link this commit'
-                        disabled={!writable || !repositories?.find(r => r.id === selected)?.canManage}
-                        onPress={() => link(text(v.external_id))}
-                    />
+                </View><IconAction icon={Link2} label='Link this commit'
+                    disabled={!writable || !repositories?.find(r => r.id === selected)?.canManage}
+                    onPress={() => link(text(v.external_id))}
+                />
                 </View>)}
 
                 {commits && !commits.items.length && <CaseText>No commits match this search.</CaseText>}
 
-                <Actions>
-                    <PillButton label='Previous commits' disabled={!ops.idle(host) || !cursor} onPress={previous} />
-                    <PillButton
-                        label='Next commits'
-                        disabled={!ops.idle(host) || !commits?.nextCursor}
-                        onPress={() => loadCommits(commits?.nextCursor)}
-                    />
-                </Actions>
+                {!!commits?.nextCursor && <ScrollMore remote disabled={!ops.idle(host)} load={() => loadCommits(commits.nextCursor)} />}
 
             </View>
         </GlassCard>
@@ -101,12 +86,12 @@ export function Development({ settings, ops, host, repositories, repositoryError
             <View style={{ gap: 10 }}>
                 <CaseText heading>Repository connections</CaseText>
                 {!!repositoryError && <InlineNotice message={repositoryError} />}
-                <CaseText>Organization connections are shared with active members. Personal connections remain private to your account.</CaseText>
 
-                {(repositories || []).map(r => <View key={r.id} style={{ gap: 5 }}>
+
+                {(repositories || []).map(r => <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ flex: 1 }}>
                     <CaseText heading>{r.provider} · {r.url}</CaseText>
                     <CaseText>{r.organizationId ? 'Organization connection' : 'Personal connection'}{ '\n' }{r.lastReceivedAt ? `Last event: ${r.lastReceivedAt}` : 'Waiting for the first webhook event.'}{r.warning ? `\n${r.warning}` : ''}</CaseText>
-                    <PillButton label='Disconnect repository' disabled={!writable || !r.canManage} onPress={() => disconnect(r)} />
+                </View><IconAction danger icon={Unlink} label='Disconnect repository' disabled={!writable || !r.canManage} onPress={() => disconnect(r)} />
                 </View>)}
 
                 {repositories?.length === 0 && <CaseText>No accessible repository connections.</CaseText>}

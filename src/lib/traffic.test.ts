@@ -4,7 +4,7 @@ import type { AppSettings } from '../types'
 const calls: Array<{ settings: AppSettings; url: URL; init: RequestInit }> = []
 let handle: (url: URL, init: RequestInit) => Response | Promise<Response>
 mock.module('./api', () => ({ apiFetch: async (settings: AppSettings, input: string, init: RequestInit) => { const url = new URL(input); calls.push({ settings, url, init }); return handle(url, init) } }))
-const { filterTrafficPage, loadTrafficDomains, loadTrafficMetrics, loadTrafficRecords, trafficAccountKey } = await import('./traffic')
+const { appendTrafficPage, loadTrafficDomains, loadTrafficMetrics, loadTrafficRecords, trafficAccountKey } = await import('./traffic')
 const settings = { apiBaseUrl: 'https://traffic.synthetic.invalid/api', userId: 'fixture-user', authToken: 'fixture-session', selectedOrganizationId: 'fixture-org', impersonationToken: '', impersonatingUserId: '' } as AppSettings
 const metric = () => ({ total_requests: '12', avg_request_time: '125', error_rate: 0.25, sampled_at: '2026-10-23T03:00:00Z',
     top_methods: [{ key: 'GET', count: '12' }], top_status_codes: [{ key: '200', count: 9 }], top_domains: [{ key: 'example.test', count: 12 }], top_os: [], top_browsers: [{ key: 'Fixture browser', count: 12 }], top_error_paths: [{ key: '/missing', count: 3 }], top_paths: [{ key: '/', count: 12 }], top_slow_paths: [{ key: '/slow', avg_time: '250.5' }], requests_over_time: [{ key: '2026-10-23 03:00:00+00', count: '12' }] })
@@ -72,14 +72,37 @@ test('pre-aborted read makes no request and abort forwarding rejects a late resp
     const pending = loadTrafficDomains(settings, controller.signal); controller.abort(); resolve(Response.json({ domains: ['old-account.test'] }))
     await expect(pending).rejects.toThrow('Canceled'); expect(calls[0].init.signal?.aborted).toBe(true)
 })
-test('loaded-page filters are local only and keep unknown-country requests', async () => {
-    const rows = (await loadTrafficRecords(settings, input)).result
-    const requests = [...rows, { ...rows[0], id: '2', method: 'POST', status: 503, country_iso: null }]
-    expect(filterTrafficPage(requests, 'EXAMPLE.TEST', 'POST', '5').map(row => row.id)).toEqual(['2'])
-    expect(filterTrafficPage(requests, 'absent')).toEqual([]); expect(calls).toHaveLength(1)
-})
 test('screen source keeps focused detail, bounded pages and all breakdowns with navigation/background stale-result guards', () => {
     const screen = readFileSync(`${import.meta.dir}/../screens/TrafficScreen.tsx`, 'utf8')
-    for (const marker of ['useIsFocused()', 'AppState.addEventListener(\'change\'', 'controller.signal.aborted || generation !== epoch.current', 'controller.abort(); epoch.current++', 'Global traffic · not limited to the selected workspace', 'Back to requests', 'Loaded page only', 'limit: view === \'overview\' ? 12 : 50', 'top_methods', 'top_status_codes', 'top_domains', 'top_paths', 'top_error_paths', 'top_slow_paths', 'top_os', 'top_browsers', 'requests_over_time']) expect(screen).toContain(marker)
+    for (const marker of ['useIsFocused()', 'AppState.addEventListener(\'change\'', 'controller.signal.aborted || generation !== epoch.current', 'controller.abort(); epoch.current++', 'All domains · Global', 'Average response time', '4xx/5xx share', 'Back to requests', 'Search requests', 'limit: view === \'overview\' ? 12 : 50', 'top_methods', 'top_status_codes', 'top_domains', 'top_paths', 'top_error_paths', 'top_slow_paths', 'top_os', 'top_browsers', 'requests_over_time']) expect(screen).toContain(marker)
+    expect(screen).not.toContain('label=\'Next page\'')
+    expect(screen).toContain('page: records.page + 1')
     expect(screen).not.toContain('Linking.openURL'); expect(screen).not.toContain('JSON.stringify(metrics)')
+})
+
+test('older requests preserve filtered matches, skip page overlap and stop on empty responses', async () => {
+    const first = await loadTrafficRecords(settings, input)
+    const older = { ...first.result[0], id: '2', path: '/older' }
+    const combined = appendTrafficPage(first, { ...first, page: 2, total: 120, result: [first.result[0], older] })
+    expect(combined.result).toEqual([first.result[0], older])
+    expect(combined.page).toBe(2)
+    const end = appendTrafficPage(combined, { ...combined, page: 3, total: 400, result: [] })
+    expect(end.result).toEqual(combined.result)
+    expect(end.total).toBe(2)
+})
+
+test('Recent Traffic sends the same filters on every page and stops on an empty result', async () => {
+    const filters = { ...input, search: '  A & %_  ', method: 'POST', statusClass: '5' }
+    handle = () => Response.json({ result: [], hasMore: false })
+    const page = await loadTrafficRecords(settings, filters)
+    expect(page.hasMore).toBe(false)
+    expect(calls).toHaveLength(1)
+    await loadTrafficRecords(settings, { ...filters, page: 2 })
+    for (const { url } of calls) {
+        expect(url.searchParams.get('search')).toBe('A & %_')
+        expect(url.searchParams.get('method')).toBe('POST')
+        expect(url.searchParams.get('statusClass')).toBe('5')
+    }
+    handle = () => Response.json({ result: [record()], total: 1000000 })
+    await expect(loadTrafficRecords(settings, filters)).rejects.toThrow('unavailable')
 })

@@ -1,6 +1,8 @@
+import { Database, Activity, HardDrive, TrendingUp } from 'lucide-react-native'
+import { Metric } from '../components/CompactControls'
 import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
-import { AppState } from 'react-native'
+import { AppState, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
@@ -18,15 +20,19 @@ function DatabaseWorkspace({ settings }: { settings: AppSettings }) {
     const [signal, setSignal] = useState(new AbortController().signal), [reviewEpoch, setReviewEpoch] = useState(0)
     const active = useRef(false), epoch = useRef(0), controller = useRef<AbortController | null>(null), writing = useRef(false), live = useRef(true), blocked = useRef(false)
     const meta = { color: theme.textMuted, lineHeight: 20 }
-    function invalidate() { active.current = false; epoch.current++; controller.current?.abort(); setPage(null); setAccess(null); setReviewEpoch(epoch.current) }
+    function invalidate() { active.current = false; epoch.current++; controller.current?.abort(); setAccess(null); setReviewEpoch(epoch.current) }
     useEffect(() => { live.current = true; const subscription = AppState.addEventListener('change', state => { if (state !== 'active') invalidate(); else setRevision(value => value + 1) }); return () => { live.current = false; epoch.current++; controller.current?.abort(); subscription.remove() } }, [])
     useEffect(() => {
         if (!focused || AppState.currentState !== 'active') { invalidate(); return }
         active.current = true; const current = ++epoch.current, cancel = new AbortController(); controller.current = cancel; setSignal(cancel.signal); setReviewEpoch(current); setLoading(true); setError(''); setAccess(null)
         void Promise.all([loadDatabaseOverview(settings, cancel.signal), loadDatabaseAccess(settings, cancel.signal).catch(() => null), loadDatabaseHealth(settings, cancel.signal).catch(() => null)]).then(([overview, permissions, check]) => {
             if (!live.current || cancel.signal.aborted || epoch.current !== current) return
-            setPage(overview); setAccess(permissions); setHealth(check?.ok ? `Connected to ${check.database || 'Core'} · ${check.checked_at || overview.generatedAt}` : 'Connection check unavailable'); setQueries(false)
-        }).catch(cause => { if (!cancel.signal.aborted && current === epoch.current) setError(message(cause)) }).finally(() => { if (!cancel.signal.aborted && current === epoch.current) setLoading(false) })
+            setPage(overview); setAccess(permissions); setHealth(check?.ok ? check.database || 'Core' : 'Connection check unavailable'); setQueries(false)
+        }).catch(cause => {
+            if (cancel.signal.aborted || current !== epoch.current) return
+            if (cause instanceof DatabaseError && (cause.status === 401 || cause.status === 403)) setPage(null)
+            setError(message(cause))
+        }).finally(() => { if (!cancel.signal.aborted && current === epoch.current) setLoading(false) })
         return () => { active.current = false; epoch.current++; cancel.abort() }
     }, [focused, revision])
     function refresh() { if (writing.current) return; active.current = false; epoch.current++; controller.current?.abort(); setReviewEpoch(epoch.current); blocked.current = false; setReviewRequired(false); setRevision(value => value + 1) }
@@ -50,13 +56,25 @@ function DatabaseWorkspace({ settings }: { settings: AppSettings }) {
         try { const value = await loadDatabaseOverview(settings, controller.current?.signal, true); if (current === epoch.current && active.current) { setPage(value); setQueries(true) } } catch (cause) { if (current === epoch.current) setError(message(cause)) } finally { if (current === epoch.current) setLoading(false) }
     }
     const pullRefresh = useScreenRefresh(loading, busy, refresh, queries || reviewRequired ? undefined : () => setRevision(n => n + 1))
-    return <Screen title='Database' subtitle='Hanasand infrastructure · Core SQL target' {...pullRefresh}>
-        <InlineNotice message={error} />{reviewRequired && <InlineNotice message='A statement may have executed. Refresh and review the current database state before another SQL submission. Closing the screen does not cancel server work.' />}{loading && <Text style={meta}>Loading database information…</Text>}
-        {page && <><GlassCard style={{ gap: 10 }}><SectionTitle title={page.status === 'healthy' ? 'Database overview' : 'Database unavailable'} eyebrow={page.generatedAt} body={page.health?.message} /><Text style={meta}>{health}</Text><Text style={meta}>Database storage: {databaseBytes(page.totalSizeBytes)} · Active queries: {page.querySummary?.count ?? page.activeQueries ?? 'Unavailable'}</Text>{page.storage && <><Text style={meta}>Disk free: {databaseBytes(page.storage.disk.availableBytes)} / {databaseBytes(page.storage.disk.totalBytes)}</Text><Text style={meta}>Growth/day: {databaseBytes(page.storage.disk.dailyGrowthBytes)} · Full in: {page.storage.disk.daysUntilFull == null ? 'Not reported' : `${page.storage.disk.daysUntilFull.toFixed(1)} days`}</Text><Text style={meta}>Sample: {page.storage.sampledAt}{page.storage.stale ? ' · Stale' : ''}</Text></>}</GlassCard>
-            <DatabaseBrowser settings={settings} instances={page.storage?.instances || []} stale={!page.storage || Boolean(page.storage.stale)} signal={signal} />
-            <GlassCard style={{ gap: 10 }}><SectionTitle title='Active queries' eyebrow={`${page.querySummary?.longRunningCount ?? page.queries?.filter(query => query.isLongRunning).length ?? 0} long-running`} /><PillButton label='Load active query details' disabled={busy || loading} onPress={() => void showQueries()} />{queries && (page.queries || []).map((query, index) => <GlassCard key={index}><Text style={meta}>{query.database || 'Unknown database'} · {query.user || 'Unknown user'} · {query.state || 'Unknown state'} · {query.durationSeconds ?? '?'} seconds</Text><Text selectable style={{ color: theme.text }}>{query.query || 'Query text unavailable'}</Text></GlassCard>)}</GlassCard>
-            {!access?.canWrite && <Text style={meta}>SQL is read-only for this session. Active Hanasand editing access must be verified, and impersonation must be off.</Text>}
-            <DatabaseQuery disabled={!active.current || !access?.canWrite || busy || loading || reviewRequired} readDisabled={!active.current || busy || loading || reviewRequired} reviewEpoch={reviewEpoch} onRun={runSql} onInspect={inspect} />
+    return <Screen title='Database' {...pullRefresh}>
+        <InlineNotice message={error} />{reviewRequired && <InlineNotice message='A statement may have executed. Refresh and review the current database state before another SQL submission. Closing the screen does not cancel server work.' />}{loading && !page && <Text style={meta}>Loading database information…</Text>}
+        {page && <><GlassCard style={{ gap: 10 }}>
+            <SectionTitle title={page.status === 'healthy' ? health : 'Database unavailable'} />
+            {page.status !== 'healthy' && <InlineNotice message={page.health.message} />}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
+                <Metric icon={Database} label='Database size' value={databaseBytes(page.totalSizeBytes)} />
+                <Metric icon={Activity} label='Active queries' value={page.querySummary?.count ?? page.activeQueries ?? '—'} />
+                {page.storage && <Metric icon={HardDrive} label='Free disk space' value={databaseBytes(page.storage.disk.availableBytes) + ' free'} />}
+            </View>
+            {page.storage && <>
+                {page.storage.disk.dailyGrowthBytes != null && <Metric icon={TrendingUp} label='Daily growth' value={databaseBytes(page.storage.disk.dailyGrowthBytes) + '/day' + (page.storage.disk.daysUntilFull != null ? ' · ' + Math.ceil(page.storage.disk.daysUntilFull) + ' days left' : '')} />}
+                {page.storage.stale && <InlineNotice message='Storage readings are stale.' />}
+            </>}
+        </GlassCard>
+        <DatabaseBrowser settings={settings} instances={page.storage?.instances || []} stale={!page.storage || Boolean(page.storage.stale)} signal={signal} />
+        <GlassCard style={{ gap: 10 }}><SectionTitle title='Active queries' eyebrow={`${page.querySummary?.longRunningCount ?? page.queries?.filter(query => query.isLongRunning).length ?? 0} long-running`} /><PillButton label='Load active query details' disabled={busy || loading} onPress={() => void showQueries()} />{queries && (page.queries || []).map((query, index) => <GlassCard key={index}><Text style={meta}>{query.database || 'Unknown database'} · {query.user || 'Unknown user'} · {query.state || 'Unknown state'} · {query.durationSeconds ?? '?'} seconds</Text><Text selectable style={{ color: theme.text }}>{query.query || 'Query text unavailable'}</Text></GlassCard>)}</GlassCard>
+        {!access?.canWrite && <Text style={meta}>SQL is read-only for this session. Active Hanasand editing access must be verified, and impersonation must be off.</Text>}
+        <DatabaseQuery disabled={!active.current || !access?.canWrite || busy || loading || reviewRequired} readDisabled={!active.current || busy || loading || reviewRequired} reviewEpoch={reviewEpoch} onRun={runSql} onInspect={inspect} />
         </>}
     </Screen>
 }

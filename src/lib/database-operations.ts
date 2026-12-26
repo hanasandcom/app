@@ -59,9 +59,13 @@ export async function loadDatabaseOverview(settings: AppSettings, signal?: Abort
     return result
 }
 export const loadDatabaseHealth = (settings: AppSettings, signal?: AbortSignal) => request<{ ok: boolean; database?: string; checked_at?: string }>(settings, 'db/health', signal)
-export function browseDatabase(settings: AppSettings, selection: { instance: string; database: string; mode: 'contents' | 'rows' | 'count'; schema?: string; table?: string; cursor?: string }, signal?: AbortSignal) {
+export async function browseDatabase(settings: AppSettings, selection: { instance: string; database: string; mode: 'contents' | 'rows' | 'count'; schema?: string; table?: string; cursor?: string }, signal?: AbortSignal) {
     if (!selection.instance || !selection.database || !['contents', 'rows', 'count'].includes(selection.mode)) throw new DatabaseError('Choose a database from the current inventory.')
-    return request<DatabasePage>(settings, `db/browse?${new URLSearchParams(selection)}`, signal)
+    const page = await request<DatabasePage>(settings, `db/browse?${new URLSearchParams(selection)}`, signal)
+    if (page.nextCursor != null && (typeof page.nextCursor !== 'string' || !page.nextCursor || page.nextCursor === selection.cursor)) {
+        throw new DatabaseError('Invalid database cursor.')
+    }
+    return page
 }
 export function loadCoreDatabaseRows(settings: AppSettings, schema: string, table: string, limit: number, signal?: AbortSignal) {
     if (![schema, table].every(value => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) || !Number.isInteger(limit) || limit < 1 || limit > 500) throw new DatabaseError('Enter valid Core schema and table identifiers and a row limit from 1 to 500.')
@@ -103,3 +107,9 @@ export async function performBackupAction(settings: AppSettings, access: Databas
 }
 export function databaseCell(value: unknown) { return value == null ? 'null' : typeof value === 'object' ? JSON.stringify(value) : String(value) }
 export function databaseBytes(value?: number | null) { return value == null ? 'Unavailable' : value < 1024 ? `${value} B` : value < 1048576 ? `${(value / 1024).toFixed(1)} KB` : value < 1073741824 ? `${(value / 1048576).toFixed(1)} MB` : `${(value / 1073741824).toFixed(1)} GB` }
+
+export function currentBackupError(service: Pick<BackupService, 'status' | 'error' | 'lastError' | 'lastFailure' | 'lastSuccess'>) {
+    if (service.error) return service.error
+    if (service.status === 'healthy' && Date.parse(service.lastSuccess || '') > Date.parse(service.lastFailure || '')) return null
+    return service.lastError
+}

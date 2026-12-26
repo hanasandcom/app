@@ -75,6 +75,13 @@ export const deliveryStatuses = [
 ] as const
 export type DeliveryStatus = typeof deliveryStatuses[number]['value']
 export type DeliveryFilter = { scope: 'global' | 'tenant'; tenantId: string; status: DeliveryStatus; query: string }
+export function deliveryIssueLabel(code: string) {
+    const [issue, stage] = code.split(':')
+    const field = stage?.replaceAll('_', ' ')
+    if (issue === 'timezone_missing') return field ? 'Missing time zone for ' + field : 'Missing time zone'
+    return code.replaceAll('_', ' ').replaceAll(':', ' · ')
+}
+
 export const deliveryStages = ['observed', 'first_report', 'publication', 'collection', 'processing', 'first_visible', 'reviewed', 'alert_created', 'delivery_attempt', 'delivered'] as const
 function deliveryUrl(settings: AppSettings, filter: DeliveryFilter) {
     // Timeliness workbench is a website proxy route. Calling it on api.hanasand.com
@@ -170,12 +177,13 @@ export function sortActorActivity<T extends { lastSeenAt: string }>(items: T[]) 
 
 export function formatActorActivityTime(value: string, locale?: string, timeZone?: string) {
     const parsed = new Date(value)
-    if (!Number.isFinite(parsed.getTime())) return value || 'Not reported'
-    return parsed.toLocaleString(locale, {
-        year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
-        ...(timeZone ? { timeZone } : {}),
-    })
+    if (!Number.isFinite(parsed.getTime())) return ''
+    const parts = new Intl.DateTimeFormat(locale || 'en-GB', {
+        day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit',
+        hourCycle: 'h23', timeZone,
+    }).formatToParts(parsed)
+    const fields = Object.fromEntries(parts.map(part => [part.type, part.value]))
+    return `${fields.day}.${fields.month}.${fields.year} ${fields.hour}:${fields.minute}`
 }
 
 export class IntelligenceAccessError extends Error {

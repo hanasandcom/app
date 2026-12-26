@@ -1,8 +1,9 @@
+import { CompactTabs } from './CompactControls'
 import { useRef, useState } from 'react'
 import { VoiceTextInput } from './VoiceTextInput'
 import { Alert, ScrollView, View, type TextInputProps } from 'react-native'
 import { Text } from './LocalizedText'
-import { GlassCard, PillButton, SectionTitle } from './ui'
+import { GlassCard, PillButton } from './ui'
 import { useAppTheme } from '../theme/context'
 import { databaseCell, type SqlResult } from '../lib/database-operations'
 
@@ -17,14 +18,31 @@ export function DatabaseRows({ rows, fields }: { rows: Record<string, unknown>[]
 export function DatabaseQuery({ disabled, readDisabled, reviewEpoch, onRun, onInspect }: { disabled: boolean; readDisabled: boolean; reviewEpoch: number; onRun: (sql: string, epoch: number) => Promise<SqlResult | null>; onInspect: (schema: string, table: string, limit: number, epoch: number) => Promise<SqlResult | null> }) {
     const theme = useAppTheme(), [sql, setSql] = useState(''), [result, setResult] = useState<SqlResult | null>(null)
     const [schema, setSchema] = useState('public'), [table, setTable] = useState(''), [limit, setLimit] = useState('50')
-    const latest = useRef({ sql, disabled, reviewEpoch, schema, table, limit }); latest.current = { sql, disabled, reviewEpoch, schema, table, limit }
+    const [mode, setMode] = useState(0)
+    const latest = useRef({ mode, sql, disabled, reviewEpoch, schema, table, limit }); latest.current = { mode, sql, disabled, reviewEpoch, schema, table, limit }
     function review() {
         if (disabled || !sql.trim()) return
         const snapshot = { ...latest.current }
         Alert.alert('Execute SQL on Core?', `Target: configured Core database. The inventory selection does not change this target. SQL can modify or delete data.\n\n${snapshot.sql}`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Execute statement', style: 'destructive', onPress: () => {
-            if (latest.current.disabled || latest.current.sql !== snapshot.sql || latest.current.reviewEpoch !== snapshot.reviewEpoch) return
-            void onRun(snapshot.sql, snapshot.reviewEpoch).then(value => { if (latest.current.reviewEpoch === snapshot.reviewEpoch && value) setResult(value) })
+            if (latest.current.mode !== 1 || latest.current.disabled || latest.current.sql !== snapshot.sql || latest.current.reviewEpoch !== snapshot.reviewEpoch) return
+            void onRun(snapshot.sql, snapshot.reviewEpoch).then(value => { if (latest.current.mode === 1 && latest.current.sql === snapshot.sql && latest.current.reviewEpoch === snapshot.reviewEpoch && value) setResult(value) })
         } }])
     }
-    return <GlassCard style={{ gap: 12 }}><SectionTitle title='Core table rows' eyebrow='Fixed Core target' body='These schema and table names refer to the configured Core database. Inventory selection does not change this target.' /><DatabaseInput label='Core schema' value={schema} onChangeText={setSchema} editable={!readDisabled} /><DatabaseInput label='Core table' value={table} onChangeText={setTable} editable={!readDisabled} /><DatabaseInput label='Core row limit (1–500)' value={limit} onChangeText={setLimit} keyboardType='number-pad' editable={!readDisabled} /><PillButton label='Inspect Core table rows' disabled={readDisabled || !table} onPress={() => { const current = reviewEpoch, selection = { schema, table, limit }; void onInspect(schema, table, Number(limit), current).then(value => { if (latest.current.reviewEpoch === current && latest.current.schema === selection.schema && latest.current.table === selection.table && latest.current.limit === selection.limit && value) setResult(value) }) }} /><SectionTitle title='SQL editor' eyebrow='Fixed Core target' body='Every statement runs against the configured Core database, not the inventory database selected above. Statements can change data; SELECT text is not treated as a safety guarantee.' /><DatabaseInput label='SQL statement' value={sql} multiline editable={!disabled} onChangeText={setSql} /><PillButton label='Review SQL statement' disabled={disabled || !sql.trim()} onPress={review} />{result && <><Text style={{ color: theme.textMuted }}>{result.rowCount} returned rows</Text><DatabaseRows rows={result.rows} fields={result.fields} /></>}</GlassCard>
+    return <GlassCard style={{ gap: 12 }}>
+        <CompactTabs labels={['Core tables', 'Core SQL']} selected={mode} onSelect={next => {
+            if (next !== mode) { setMode(next); setResult(null) }
+        }} />
+        {mode === 0 ? <>
+            <DatabaseInput label='Table' value={table} onChangeText={setTable} editable={!readDisabled} />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}><DatabaseInput label='Schema' value={schema} onChangeText={setSchema} editable={!readDisabled} /></View>
+                <View style={{ flex: 1 }}><DatabaseInput label='Rows (1–500)' value={limit} onChangeText={setLimit} keyboardType='number-pad' editable={!readDisabled} /></View>
+            </View>
+            <PillButton label='Inspect rows' disabled={readDisabled || !table} onPress={() => { const current = reviewEpoch, selection = { schema, table, limit }; void onInspect(schema, table, Number(limit), current).then(value => { if (latest.current.mode === 0 && latest.current.reviewEpoch === current && latest.current.schema === selection.schema && latest.current.table === selection.table && latest.current.limit === selection.limit && value) setResult(value) }) }} />
+        </> : <>
+            <Text style={{ color: theme.textMuted }}>SQL can change or delete data in Core.</Text>
+            <DatabaseInput label='Statement' value={sql} multiline editable={!disabled} onChangeText={setSql} />
+            <PillButton label='Review SQL' disabled={disabled || !sql.trim()} onPress={review} />
+        </>}
+        {result && <><Text style={{ color: theme.textMuted }}>{result.rowCount} returned rows</Text><DatabaseRows rows={result.rows} fields={result.fields} /></>}</GlassCard>
 }

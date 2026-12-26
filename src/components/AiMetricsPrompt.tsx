@@ -1,8 +1,10 @@
+import { X, Square, ArrowUp } from 'lucide-react-native'
+import { IconAction } from './CompactControls'
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from './VoiceTextInput'
 import { Alert, View } from 'react-native'
 import { Text } from './LocalizedText'
-import { GlassCard, InlineNotice, PillButton, SectionTitle } from './ui'
+import { GlassCard, InlineNotice } from './ui'
 import { AiMetricsText } from './AiMetricsClients'
 import { useAppTheme } from '../theme/context'
 import { aiPromptDraftAfterAcceptance, canEditAiPrompt, type AiTestMessage } from '../lib/ai-metrics-live'
@@ -68,24 +70,27 @@ export function AiMetricsPrompt({ clientName, epoch, disabled, busy, status, mes
         ])
     }
     return <GlassCard style={{ gap: 12 }}>
-        <SectionTitle title={`Test ${clientName}`} eyebrow='Targeted model conversation' body='Responses stay in memory and clear when this screen hides, the target changes, or the test closes.' />
-        <AiMetricsText>{status}</AiMetricsText>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text style={{ flex: 1, color: theme.text, fontSize: 17, fontWeight: '600' }}>{clientName}</Text>
+            <IconAction icon={X} label='Close test' onPress={onClose} />
+        </View>
+        {busy ? <AiMetricsText>{partial ? 'Generating…' : 'Waiting for model…'}</AiMetricsText>
+            : !!status && !['Ready for a reviewed test.', 'Completed.'].includes(status) && <AiMetricsText>{status}</AiMetricsText>}
         <InlineNotice message={error} />
         {messages.map((message, index) => <View key={index} style={{ gap: 4 }}>
             <Text style={{ color: theme.textMuted, fontWeight: '600' }}>{message.role === 'user' ? 'You' : clientName}</Text>
             <Text selectable style={{ color: theme.text, lineHeight: 21 }}>{message.content}</Text>
         </View>)}
         {!!partial && <View style={{ gap: 4 }}>
-            <AiMetricsText>Model output · In progress</AiMetricsText>
+
             <Text selectable style={{ color: theme.text, lineHeight: 21 }}>{partial}</Text>
         </View>}
-        <VoiceTextInput key={inputGeneration} accessibilityLabel={`Prompt for ${clientName}`} value={prompt} onChangeText={value => edit(value, inputGeneration)} multiline maxLength={8000} editable={!disabled && !busy && !sending}
-            autoCapitalize='sentences' autoCorrect={false} autoComplete='off' spellCheck={false} placeholder='Enter a model test prompt'
-            placeholderTextColor={theme.textSoft} style={{ color: theme.text, borderColor: theme.surfaceBorderSoft, borderWidth: 1, borderRadius: 12, padding: 12, minHeight: 100 }} />
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <PillButton label='Review model test' disabled={disabled || busy || sending || !prompt.trim()} tone='accent' onPress={review} />
-            {busy && <PillButton label='Stop listening' tone='danger' onPress={onStop} />}
-            <PillButton label='Close test' onPress={onClose} />
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
+            <View style={{ flex: 1 }}><VoiceTextInput key={inputGeneration} accessibilityLabel={`Prompt for ${clientName}`} value={prompt} onChangeText={value => edit(value, inputGeneration)} multiline maxLength={8000} editable={!disabled && !busy && !sending}
+                autoCapitalize='sentences' autoCorrect={false} autoComplete='off' spellCheck={false} placeholder='Test prompt'
+                placeholderTextColor={theme.textSoft} style={{ color: theme.text, borderColor: theme.surfaceBorderSoft, borderWidth: 1, borderRadius: 12, padding: 12, minHeight: 48, maxHeight: 180 }} /></View>
+            {busy ? <IconAction icon={Square} label='Stop listening' danger onPress={onStop} />
+                : <IconAction icon={ArrowUp} label='Review model test' disabled={disabled || sending || !prompt.trim()} onPress={review} />}
         </View>
     </GlassCard>
 }

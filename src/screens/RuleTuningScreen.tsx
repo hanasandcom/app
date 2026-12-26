@@ -1,12 +1,17 @@
+import { nearEnd } from '../lib/near-end'
+import { CompactTabs } from '../components/CompactControls'
+import { Text } from '../components/LocalizedText'
+import { useAppTheme } from '../theme/context'
+import { ArrowUpDown, ChartPie } from 'lucide-react-native'
 import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AppState, ScrollView, View } from 'react-native'
+import { ActivityIndicator, AppState, Pressable, ScrollView, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
 import type { OrganizationRule, RuleDraft } from '../lib/organization-rules'
 import { acknowledgeTuningRead, initialTuningReadState, invalidateTuningReconciliation, prepareTuningRead, requestTuningReconciliation, loadTuningAccess, loadTuningSnapshot, listTuningRules, loadSavedTuningRule, refreshTuningSummary, sortTuningLogs, tuningPreset, tuningScope, TuningError, type TuningAccess, type TuningSnapshot, type TuningSort } from '../lib/rule-tuning'
-import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
-import { RuleTuningEditor, TuningChoices, TuningInput, TuningText } from '../components/RuleTuningEditor'
+import { DropdownMenu, GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
+import { RuleTuningEditor, TuningInput, TuningText } from '../components/RuleTuningEditor'
 import { RuleReprocessPanel } from '../components/RuleReprocessPanel'
 
 export function RuleTuningScreen({ settings }: { settings: AppSettings }) {
@@ -18,6 +23,8 @@ function TuningWorkspace({ settings }: { settings: AppSettings }) {
     const [access, setAccess] = useState<TuningAccess | null>(null), [snapshot, setSnapshot] = useState<TuningSnapshot | null>(null)
     const [savedRules, setSavedRules] = useState<Array<{ id: string; name: string; enabled: boolean }>>([]), [rule, setRule] = useState<OrganizationRule | null>(null)
     const [initial, setInitial] = useState<RuleDraft | null>(null), [editorKey, setEditorKey] = useState(0)
+    const theme = useAppTheme()
+    const [tab, setTab] = useState(0)
     const [sort, setSort] = useState<TuningSort>('event_count'), [descending, setDescending] = useState(true), [page, setPage] = useState(0)
     const [ruleQuery, setRuleQuery] = useState(''), [rulePage, setRulePage] = useState(0)
     const [error, setError] = useState(''), [notice, setNotice] = useState(''), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [blocked, setBlocked] = useState(false)
@@ -30,7 +37,7 @@ function TuningWorkspace({ settings }: { settings: AppSettings }) {
             if (state !== 'active') {
                 active.current = false; epoch.current++; controller.current?.abort(); mutation.current?.abort()
                 reconciliation.current = invalidateTuningReconciliation(reconciliation.current); snapshotRef.current = null
-                setInitial(null); setRule(null); setSavedRules([]); setSnapshot(null); setAccess(null)
+                setInitial(null); setRule(null); setAccess(null)
                 if (pending.current) setBlocked(true)
                 setLoading(false); setBusy(false)
             }
@@ -44,7 +51,7 @@ function TuningWorkspace({ settings }: { settings: AppSettings }) {
             if (pending.current) setBlocked(true)
             setLoading(false); setBusy(false)
             reconciliation.current = invalidateTuningReconciliation(reconciliation.current); snapshotRef.current = null
-            setInitial(null); setRule(null); setSnapshot(null); setSavedRules([]); setAccess(null)
+            setInitial(null); setRule(null); setAccess(null)
             return
         }
         if (authBlocked.current && !reconciliation.current.pending) return
@@ -63,7 +70,7 @@ function TuningWorkspace({ settings }: { settings: AppSettings }) {
                 const [data, rules] = await Promise.all([loadTuningSnapshot(settings, verified, abort.signal), listTuningRules(settings, verified, abort.signal)])
                 if (abort.signal.aborted || !active.current || current !== epoch.current) return
                 snapshotRef.current = data
-                setAccess(verified); setSnapshot(data); setSavedRules(rules); setError('')
+                setAccess(verified); setSnapshot(previous => data.pending && previous?.logs.length ? { ...previous, refreshing: true } : data); setSavedRules(rules); setError('')
                 const acknowledgement = acknowledgeTuningRead(reconciliation.current, readPlan.ticket)
                 reconciliation.current = acknowledgement.state
                 if (acknowledgement.accepted) { setBlocked(false); authBlocked.current = false }
@@ -72,7 +79,7 @@ function TuningWorkspace({ settings }: { settings: AppSettings }) {
                 if (!abort.signal.aborted && active.current && current === epoch.current) {
                     setError(message(cause)); setBlocked(true)
                     reconciliation.current = invalidateTuningReconciliation(reconciliation.current)
-                    if (cause instanceof TuningError && [401, 403].includes(cause.status)) { authBlocked.current = true; setBlocked(true) }
+                    if (cause instanceof TuningError && [401, 403].includes(cause.status)) { authBlocked.current = true; setSnapshot(null); setSavedRules([]); setBlocked(true) }
                 }
             } finally { if (current === epoch.current && !abort.signal.aborted) setLoading(false) }
         }
@@ -84,7 +91,7 @@ function TuningWorkspace({ settings }: { settings: AppSettings }) {
         reconciliation.current = requestTuningReconciliation(reconciliation.current)
         controller.current?.abort(); epoch.current++; setRevision(value => value + 1)
     }
-    function denied() { reconciliation.current = invalidateTuningReconciliation(reconciliation.current); authBlocked.current = true; setBlocked(true); setError('Access could not be verified. Refresh manually before continuing.') }
+    function denied() { reconciliation.current = invalidateTuningReconciliation(reconciliation.current); authBlocked.current = true; setSnapshot(null); setSavedRules([]); setBlocked(true); setError('Access could not be verified. Refresh manually before continuing.') }
     function uncertain() { reconciliation.current = invalidateTuningReconciliation(reconciliation.current); setBlocked(true); setNotice('An operation may already have been saved. Refresh and review saved rules and job status before any further action.') }
     function childBusy(value: boolean) {
         if (value) reconciliation.current = invalidateTuningReconciliation(reconciliation.current)
@@ -120,10 +127,25 @@ function TuningWorkspace({ settings }: { settings: AppSettings }) {
     }
     const disabled = !access?.canWrite || blocked || busy || loading || !active.current
     const filteredRules = savedRules.filter(item => item.name.toLowerCase().includes(ruleQuery.trim().toLowerCase()))
-    const currentRulePage = Math.min(rulePage, Math.max(0, Math.ceil(filteredRules.length / 10) - 1))
-    const patterns = sortTuningLogs(snapshot?.logs || [], sort, descending), currentPage = Math.min(page, Math.max(0, Math.ceil(patterns.length / 10) - 1))
+    const sorts = { event_count: 'Events', storage_bytes: 'Storage', message: 'Message', ip: 'IP', user_agent: 'User agent' }
+    const patterns = sortTuningLogs(snapshot?.logs || [], sort, descending)
     const pullRefresh = useScreenRefresh(loading, busy, refresh)
-    return <Screen title='Rule tuning' subtitle='Stored logs · fixed workspace Hanasand' scrollViewRef={scroll}
+    return <Screen title='Rule tuning' scrollViewRef={scroll}
+        onScroll={event => {
+            if (!nearEnd(event)) return
+            if (!tab && patterns.length > (page + 1) * 20) setPage(page + 1)
+            if (tab && filteredRules.length > (rulePage + 1) * 20) setRulePage(rulePage + 1)
+        }}
+        right={!tab && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            {!!patterns.length && <View accessible accessibilityLabel='1% sample' style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <ChartPie size={15} color={theme.textMuted} />
+                <Text style={{ fontSize: 13, color: theme.textMuted }}>1%</Text>
+            </View>}
+            <DropdownMenu iconOnly outlined label='Sort patterns' title='Sort patterns' icon={<ArrowUpDown size={19} color={theme.text} />}
+            items={[...(Object.keys(sorts) as TuningSort[]).map(key => ({ label: sorts[key], selected: sort === key, onPress: () => { setSort(key); setPage(0) } })),
+                { label: descending ? 'Sort ascending' : 'Sort descending', onPress: () => setDescending(!descending) },
+                { label: 'Recalculate estimates', disabled: disabled || snapshot?.refreshing, onPress: () => void refreshSummary() }]} />
+        </View>}
         {...pullRefresh}>
         <InlineNotice message={error} /><InlineNotice message={notice} />
         {blocked && <InlineNotice message='Changes are locked. Refresh manually and review saved rules and job status. No operation is retried automatically.' />}
@@ -139,39 +161,29 @@ function TuningWorkspace({ settings }: { settings: AppSettings }) {
             </GlassCard>
             {rule.enabled && rule.definition.stage === 'analyze' && rule.definition.action === 'drop' && <RuleReprocessPanel key={`${rule.id}:${rule.version}`} settings={settings} access={access} rule={rule} signal={sessionSignal} disabled={disabled} onBusy={childBusy} onDenied={denied} onUncertain={uncertain} onComplete={complete} />}
         </>}
-        <GlassCard style={{ gap: 12 }}>
-            <SectionTitle title='Stored log patterns' eyebrow='Sampled summary' body='The 100 largest patterns grouped by message, IP and user agent. Counts and row sizes are estimates from a 1% page sample.' />
-            <TuningText>{loading ? 'Loading summary…' : snapshot?.pending ? 'Preparing the summary in the background…' : snapshot?.refreshing ? 'Refreshing in the background…' : 'Stored snapshot'}{snapshot?.generatedAt ? `\nSnapshot: ${new Date(snapshot.generatedAt).toLocaleString()}` : ''}</TuningText>
-            <TuningText>{snapshot ? `${snapshot.logs.reduce((total, row) => total + Number(row.storage_bytes), 0).toLocaleString()} estimated row bytes across these patterns. Indexes and free space are excluded.` : 'Pattern estimates are unavailable.'}</TuningText>
-            <PillButton label='Refresh summary' disabled={disabled} onPress={() => void refreshSummary()} />
-            <TuningChoices label='Sort by' options={['message', 'ip', 'user_agent', 'event_count', 'storage_bytes'] as const} value={sort} disabled={busy} onChange={value => { setSort(value); setPage(0) }} />
-            <PillButton label={descending ? 'Descending' : 'Ascending'} disabled={busy} onPress={() => setDescending(value => !value)} />
-            {patterns.slice(currentPage * 10, currentPage * 10 + 10).map((row, index) => <View key={JSON.stringify([row.message, row.ip, row.user_agent])} style={{ gap: 8 }}>
-                <TuningText>{currentPage * 10 + index + 1}. {row.message}</TuningText>
-                <TuningText>IP: {row.ip || 'Not recorded'}{'\n'}User agent: {row.user_agent || 'Not recorded'}{'\n'}Estimated count: {row.event_count} · 24h: {row.last_24h_count}{'\n'}Last seen in sample: {row.last_triggered ? new Date(row.last_triggered).toLocaleString() : 'Not recorded'}{'\n'}Estimated row bytes: {row.storage_bytes}</TuningText>
-                <PillButton label='Tune this pattern' disabled={disabled || !tunable(row)} onPress={() => {
+        <CompactTabs labels={['Patterns', 'Saved rules']} selected={tab} onSelect={setTab} />
+        {tab === 0 ? <>
+            {(loading || snapshot?.pending) && !patterns.length && !pullRefresh.refreshing && <ActivityIndicator accessibilityLabel='Loading patterns' />}
+            {patterns.slice(0, 20 * (page + 1)).map(row => <Pressable key={JSON.stringify([row.message, row.ip, row.user_agent])}
+                accessibilityRole='button' disabled={disabled || !tunable(row)} onPress={() => {
                     if (disabled || pending.current || !active.current || controller.current?.signal.aborted) return
                     try { setInitial(tuningPreset(row)); setEditorKey(value => value + 1); setRule(null); scroll.current?.scrollTo({ y: 0, animated: false }) }
                     catch (cause) { setError(message(cause)) }
-                }} />
-            </View>)}
-            {!patterns.length && snapshot && <TuningText>No stored log patterns.</TuningText>}
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-                <PillButton small label='Previous patterns' disabled={!currentPage} onPress={() => setPage(value => Math.max(0, value - 1))} />
-                <TuningText>Page {currentPage + 1} of {Math.max(1, Math.ceil(patterns.length / 10))}</TuningText>
-                <PillButton small label='Next patterns' disabled={(currentPage + 1) * 10 >= patterns.length} onPress={() => setPage(currentPage + 1)} />
-            </View>
-        </GlassCard>
-        <GlassCard style={{ gap: 10 }}>
-            <SectionTitle title='Saved custom rules' eyebrow='Reconcile saved state' body='Review saved custom rules before recreating a rule whose save outcome was uncertain. Enabled Analyze drop rules can reprocess stored logs.' />
+                }}>
+                <GlassCard style={{ gap: 6 }}>
+                    <Text numberOfLines={3} style={{ color: theme.text, fontWeight: '600' }}>{row.message}</Text>
+                    <Text numberOfLines={1} style={{ color: theme.textMuted }}>{[row.ip, row.user_agent].filter(Boolean).join(' · ')}</Text>
+                    <TuningText>{Number(row.event_count).toLocaleString()} events · {row.last_24h_count} in 24h · {(Number(row.storage_bytes) / 1048576).toLocaleString(undefined, { maximumFractionDigits: 2 })} MiB</TuningText>
+                </GlassCard>
+            </Pressable>)}
+            {!patterns.length && snapshot && !snapshot.pending && !loading && <TuningText>No patterns yet</TuningText>}
+        </> : <>
             <TuningInput label='Search saved rules' value={ruleQuery} onChange={value => { setRuleQuery(value); setRulePage(0) }} disabled={busy} />
-            {filteredRules.slice(currentRulePage * 10, currentRulePage * 10 + 10).map(item => <PillButton key={item.id} label={`${item.name}${item.enabled ? '' : ' · Disabled'}`} disabled={busy || loading} onPress={() => void selectSaved(item.id)} />)}
-            {!filteredRules.length && <TuningText>No matching saved rules loaded.</TuningText>}
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-                <PillButton small label='Previous saved rules' disabled={!currentRulePage} onPress={() => setRulePage(currentRulePage - 1)} />
-                <PillButton small label='Next saved rules' disabled={(currentRulePage + 1) * 10 >= filteredRules.length} onPress={() => setRulePage(currentRulePage + 1)} />
-            </View>
-        </GlassCard>
+            {filteredRules.slice(0, (rulePage + 1) * 20).map(item => <Pressable accessibilityRole='button' key={item.id} disabled={busy || loading} onPress={() => void selectSaved(item.id)}>
+                <Text style={{ color: item.enabled ? theme.text : theme.textMuted, paddingVertical: 10 }}>{item.name}{item.enabled ? '' : ' · Disabled'}</Text>
+            </Pressable>)}
+            {!filteredRules.length && !loading && <TuningText>No saved rules found</TuningText>}
+        </>}
     </Screen>
 }
 function tunable(row: Parameters<typeof tuningPreset>[0]) { try { tuningPreset(row); return true } catch { return false } }

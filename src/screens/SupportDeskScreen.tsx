@@ -1,15 +1,17 @@
+import { IconAction } from '../components/CompactControls'
+import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
 import { Image, Alert, AppState, Pressable, View, type ScrollView } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
-import { History, Inbox, MessageSquare, Search, X } from 'lucide-react-native'
+import { ChevronLeft, CircleCheck, Undo2, UserCog, Send, History, Inbox, MessageSquare, Search, X } from 'lucide-react-native'
 import { randomUUID } from 'expo-crypto'
 import type { AppSettings } from '../types'
 import type { SupportMessage } from '../lib/profile-api'
 import { ProfileSupportPanel } from '../components/ProfileSupportPanel'
 import { SupportAccountEditor } from '../components/SupportAccountEditor'
 import { SupportDeskFilters, SupportDeskInput } from '../components/SupportDeskFilters'
-import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
+import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 import {
     canEditDeskInput, deskInputKey, changeDeskAccount, deskFilterQuery, emptyDeskFilters, loadDeskMessages, loadSupportDesk,
@@ -205,9 +207,10 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
             {historyOpen ? <Inbox size={20} color={theme.text} /> : <History size={20} color={theme.text} />}
         </Pressable>}
     </View>
-    return <Screen title='Support' scrollViewRef={scroll} right={actions} contentStyle={{ flexGrow: 1 }}>
+    const pull = useScreenRefresh(loading, busy, () => void load(true))
+    return <Screen title='Support' {...(ticket || uncertain ? pull : {})} scrollViewRef={scroll} right={actions} contentStyle={{ flexGrow: 1 }}>
         <InlineNotice message={error} /><InlineNotice message={notice} tone='success' />
-        {uncertain && <InlineNotice message='Refresh and review the conversation before another change. Server work may continue after this screen closes.' />}
+        {uncertain && <InlineNotice message='Pull down to verify the last change before trying again.' />}
         {desk?.isSupport === false && <ProfileSupportPanel settings={settings} revision={customerRevision} active={focused && foreground} />}
         {desk?.isSupport && <>
             {filterOpen && <SupportDeskFilters filters={filters} disabled={busy || loading}
@@ -216,37 +219,48 @@ function SupportDeskWorkspace({ settings, liveAdapter }: { settings: AppSettings
                     catch (cause) { setError(message(cause)) }
                 }} />}
             {ticket && <GlassCard style={{ gap: 12 }}>
-                <PillButton small label='Back to queue' disabled={busy || loading} onPress={() => { review.current++; setSelected(''); selectedId.current = ''; setAccountOpen(false) }} />
-                <SectionTitle eyebrow={ticket.status === 'closed' ? 'Resolved' : 'Open'} title={ticket.subject} body={ticket.user_name || ticket.user_id || 'Visitor'} />
-                <Text style={meta}>Updated {date(ticket.updated_at)} · Channel: {ticket.channel || 'Not supplied'}</Text>
-                {ticket.feedback_rating != null && <Text style={meta}>Customer feedback: {ticket.feedback_rating}/5{ticket.feedback_comment ? ` · ${ticket.feedback_comment}` : ''}</Text>}
-                <PillButton label={ticket.status === 'closed' ? 'Reopen' : 'Resolve conversation'} disabled={!writable} onPress={status} />
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <IconAction icon={ChevronLeft} label='Back to queue' disabled={busy || loading} onPress={() => {
+                        review.current++; setSelected(''); selectedId.current = ''; setAccountOpen(false)
+                    }} />
+                    <View style={{ flex: 1 }}>
+                        <Text style={{ color: theme.text, fontWeight: '600' }}>{ticket.user_name || ticket.user_id || 'Visitor'}</Text>
+                        <Text style={meta}>{ticket.status === 'closed' ? 'Resolved' : 'Open'}{ticket.channel && ' · ' + ticket.channel}</Text>
+                    </View>
+                    {ticket.user_id && ticket.channel === 'human' && <IconAction icon={accountOpen ? X : UserCog} label={accountOpen ? 'Close account changes' : 'Customer account changes'} disabled={!writable}
+                        onPress={() => { review.current++; setAccountOpen(value => !value) }} />}
+                    <IconAction icon={ticket.status === 'closed' ? Undo2 : CircleCheck} label={ticket.status === 'closed' ? 'Reopen' : 'Resolve conversation'} disabled={!writable} onPress={status} />
+                </View>
+                <Text style={{ color: theme.text, fontSize: 18, fontWeight: '600' }}>{ticket.subject}</Text>
+                {ticket.feedback_rating != null && <Text style={meta}>★ {ticket.feedback_rating}/5{ticket.feedback_comment ? ' · ' + ticket.feedback_comment : ''}</Text>}
+                {accountOpen && ticket?.user_id && <SupportAccountEditor key={deskInputKey(ticket.id, accountClear)} active={visible.current}
+                    disabled={!writable} clearRevision={accountClear} onDirty={() => {
+                        if (!editAllowed(ticket.id)) return false
+                        review.current++; return true
+                    }} onReview={account} />}
                 {messages.map(item => <View key={item.id} style={{ gap: 5, paddingVertical: 8, borderTopWidth: 1, borderColor: theme.surfaceBorderSoft }}>
                     <Text style={{ color: theme.text, fontWeight: '700' }}>{item.sender_name}</Text>
                     <Text selectable style={{ color: theme.text, lineHeight: 22 }}>{item.body}</Text>{!!item.screenshot_jpeg && <Image resizeMode='contain' source={{ uri: 'data:image/jpeg;base64,' + item.screenshot_jpeg }} style={{ width: '100%', height: 360 }} />}
                     <Text style={meta}>{date(item.created_at)}</Text>
                 </View>)}
                 {!messages.length && !loading && <Text style={meta}>No messages returned.</Text>}
-                <SupportDeskInput key={deskInputKey(ticket.id, accountClear)} label='Reply to customer' value={draft} multiline maxLength={10000}
-                    editable={writable && ticket.status !== 'closed'} onChangeText={value => {
-                        if (!editAllowed(ticket.id) || ticket.status === 'closed') return
-                        review.current++; drafts.current[ticket.id] = value; setDraft(value)
-                    }} />
-                <PillButton label='Review and send reply' tone='accent' disabled={!writable || ticket.status === 'closed' || !draft.trim()} onPress={reply} />
-                {ticket.user_id && ticket.channel === 'human' && <PillButton label='Customer account changes' disabled={!writable}
-                    onPress={() => { review.current++; setAccountOpen(value => !value) }} />}
+                {ticket.status !== 'closed' && <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
+                    <View style={{ flex: 1 }}><SupportDeskInput key={deskInputKey(ticket.id, accountClear)} label='Reply to customer' value={draft} multiline maxLength={10000}
+                        editable={writable} onChangeText={value => {
+                            if (!editAllowed(ticket.id) || ticket.status === 'closed') return
+                            review.current++; drafts.current[ticket.id] = value; setDraft(value)
+                        }} />
+                    </View>
+                    <IconAction icon={Send} label='Review and send reply' disabled={!writable || !draft.trim()} onPress={reply} />
+                </View>}
             </GlassCard>}
-            {accountOpen && ticket?.user_id && <SupportAccountEditor key={deskInputKey(ticket.id, accountClear)} active={visible.current}
-                disabled={!writable} clearRevision={accountClear} onDirty={() => {
-                    if (!editAllowed(ticket.id)) return false
-                    review.current++; return true
-                }} onReview={account} />}
-            {queue.map(item => <GlassCard key={item.id} style={{ gap: 8 }}>
+            {queue.map(item => <Pressable key={item.id} accessibilityRole='button' disabled={busy || loading} onPress={() => select(item)}>
+                <GlassCard style={{ gap: 8 }}>
                 <Text style={{ color: theme.text, fontWeight: '700' }}>{item.subject}</Text>
                 <Text style={meta}>{item.user_name || item.user_id || 'Visitor'} · {item.status} · {date(item.updated_at)}</Text>
                 {!!item.last_message && <Text numberOfLines={2} style={meta}>{item.last_message}</Text>}
-                <PillButton small label={item.status === 'closed' ? 'Reopen' : 'Open'} disabled={busy || loading} onPress={() => select(item)} />
-            </GlassCard>)}
+                </GlassCard>
+            </Pressable>)}
             {!ticket && !queue.length && !error && (emptyInbox
                 ? <EmptySupportInbox />
                 : <Text style={meta}>No conversations match these filters.</Text>)}

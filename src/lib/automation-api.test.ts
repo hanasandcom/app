@@ -15,7 +15,7 @@ test('health list retains permissions, personal scope is explicit and requests k
     const all = await api.fetchAutomationOverview(settings)
     expect(all.canManageSystem).toBe(true)
     expect(all.automations[0].actionType).toBe('mail_health_check')
-    expect(calls[0].url).toBe('https://api.hanasand.com/api/automations')
+    expect(calls[0].url).toBe('https://api.hanasand.com/api/automations?view=list')
     await api.fetchAutomationOverview(settings, 'personal')
     expect(new URL(calls[1].url).searchParams.get('scope')).toBe('personal')
     const headers = new Headers(calls[0].init.headers)

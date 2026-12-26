@@ -1,13 +1,15 @@
+import { ReadRetry } from '../components/ReadRetry'
+import { ScrollMore } from '../components/ScrollMore'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useFocusEffect } from '@react-navigation/native'
-import { Activity, LockKeyhole, Search, SearchX, WifiOff, X } from 'lucide-react-native'
+import { Activity, ChevronDown, ChevronRight, LockKeyhole, Search, SearchX, WifiOff, X } from 'lucide-react-native'
 import { ActivityIndicator, Alert, AppState, Keyboard, Linking, Pressable, type ScrollView, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
-import { IntelligenceAccessError, refreshDeliveryPages, deliveryStages, deliveryStatuses, formatActorActivityTime, intelligenceAccountKey, loadActorProfiles, loadDeliveryHealth, mergeIntelligencePage, recordDeliveryEvidence, refreshActorPages, sortActorActivity, validateReportEvidence } from '../lib/intelligence'
+import { IntelligenceAccessError, refreshDeliveryPages, deliveryIssueLabel, deliveryStages, deliveryStatuses, formatActorActivityTime, intelligenceAccountKey, loadActorProfiles, loadDeliveryHealth, mergeIntelligencePage, recordDeliveryEvidence, refreshActorPages, sortActorActivity, validateReportEvidence } from '../lib/intelligence'
 import type { DeliveryFilter, DeliveryRecord, DeliverySnapshot, ReportEvidence } from '../lib/intelligence'
 
 export type IntelligenceMode = 'profiles' | 'activity' | 'timeliness'
@@ -121,19 +123,21 @@ function Profiles({ settings, title, activity = false }: { settings: AppSettings
     >
         {!result && pending === 'initial' && <Body>Loading…</Body>}
         {!!error && <InlineNotice message={error} />}
-        {result && <Body>{items.length} of {result.total} {activity ? 'actors' : 'matching profiles'}</Body>}
         {!pending && !error && !items.length && <Body>{activity ? 'No recent actor activity was found.' : 'No actor profiles match this search.'}</Body>}
-        {items.map(profile => <GlassCard key={profile.id} style={{ gap: 10 }}>
-            <Heading>{profile.name || profile.normalizedName || profile.id}</Heading>
-            {activity && <Body>Last observed: {formatActorActivityTime(profile.lastSeenAt)}</Body>}
-            <Body>{profile.actorType || 'Type not reported'} · {profile.reviewState || 'Review state not reported'}</Body>
-            <Body>{profile.evidenceCount === null ? 'Evidence count not reported' : `${profile.evidenceCount} evidence records`}{profile.confidence === null ? '' : ` · ${Math.round(profile.confidence * 100)}% confidence`}</Body>
-            <PillButton small label={selected === profile.id ? 'Close profile' : 'View profile'} onPress={() => setSelected(current => current === profile.id ? '' : profile.id)} />
-            {selected === profile.id && <>
-                <Body>Aliases: {profile.aliases.join(', ') || 'None reported'}</Body><Body>First seen: {date(profile.firstSeenAt)}</Body><Body>Last seen: {formatActorActivityTime(profile.lastSeenAt)}</Body><Body>Updated: {date(profile.updatedAt)}</Body>
-                <Body>Profile ID: {profile.id}</Body><Body>Source IDs: {profile.sourceIds.join(', ') || 'None reported'}</Body><Body>Capture IDs: {profile.captureIds.join(', ') || 'None reported'}</Body>
-            </>}
-        </GlassCard>)}
+        {items.map(profile => <Pressable key={profile.id} accessibilityRole='button' accessibilityState={{ expanded: selected === profile.id }}
+            onPress={() => setSelected(current => current === profile.id ? '' : profile.id)}>
+            <GlassCard style={{ gap: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+                    <View style={{ flex: 1 }}><Heading>{profile.name || profile.normalizedName || profile.id}</Heading></View>
+                    <Text style={{ color: theme.textMuted, fontSize: 13, fontVariant: ['tabular-nums'] }}>{formatActorActivityTime(profile.lastSeenAt)}</Text>
+                </View>
+                <Body>{[profile.actorType, profile.evidenceCount === null ? '' : `${profile.evidenceCount} evidence record${profile.evidenceCount === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</Body>
+                {selected === profile.id && <>
+                    <Body>Aliases: {profile.aliases.join(', ') || 'None reported'}</Body><Body>First seen: {date(profile.firstSeenAt)}</Body><Body>Updated: {date(profile.updatedAt)}</Body>
+                    <Body>Profile ID: {profile.id}</Body><Body>Source IDs: {profile.sourceIds.join(', ') || 'None reported'}</Body><Body>Capture IDs: {profile.captureIds.join(', ') || 'None reported'}</Body>
+                </>}
+            </GlassCard>
+        </Pressable>)}
         {nextPage != null && <PillButton label={pending === 'more' ? 'Loading…' : 'Load next 50 profiles'}
             disabled={!!pending} onPress={() => void load('more', nextPage)} />}
     </Screen>
@@ -172,7 +176,7 @@ function DeliveryResults({ settings, filter, controls, toggle }: {
     const [access, setAccess] = useState(0)
     const read = useRef<AbortController | null>(null), pages = useRef(1)
     const load = useCallback(async (mode: 'manual' | 'background' | 'more', cursor: string | null = null) => {
-        if (read.current && mode === 'background') return
+        if (read.current && mode !== 'manual') return
         read.current?.abort()
         const controller = new AbortController()
         read.current = controller
@@ -221,7 +225,8 @@ function DeliveryResults({ settings, filter, controls, toggle }: {
     }
     const summary = snapshot?.summary
     const summaryLabels = [['recordCount', 'Retained'], ['unresolvedReferenceCount', 'Needs first report'], ['anomalyCount', 'Anomalies'], ['awaitingAlertCount', 'Awaiting alert'], ['awaitingDeliveryCount', 'Awaiting delivery'], ['completeCount', 'Complete'], ['excludedMetricRecordCount', 'Excluded from metrics']]
-    return <Screen title='Delivery Health' scrollViewRef={scroll} refreshing={pending === 'manual'} onRefresh={() => void load('manual')}
+    return <Screen title='Delivery Health' scrollViewRef={scroll}
+        refreshing={pending === 'manual'} onRefresh={() => void load('manual')}
         right={<Pressable accessibilityRole='button' accessibilityLabel={controls ? 'Close filters' : 'Search delivery records'}
             accessibilityState={{ expanded: !!controls }} onPress={toggleSearch} hitSlop={5}
             style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: filtered ? theme.accent : theme.surfaceBorder, alignItems: 'center', justifyContent: 'center' }}>
@@ -234,19 +239,36 @@ function DeliveryResults({ settings, filter, controls, toggle }: {
         {!!snapshot && !!error && <InlineNotice message={error} />}
         {(!snapshot && !!error || snapshot && !error && !snapshot.items.length) && <DeliveryState error={error} access={access} filtered={filtered} onSearch={controls ? undefined : toggleSearch} />}
         {!!snapshot?.items.length && <>
-            <GlassCard style={{ gap: 10 }}><Heading>Delivery overview</Heading><Body>Snapshot: {date(snapshot.generatedAt)}</Body><Body>{snapshot.items.length} of {snapshot.total} matching records</Body>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>{summaryLabels.map(([key, title]) => <View key={key} style={{ minWidth: '44%', gap: 2 }}><Body>{title}: {summary?.[key] ?? '—'}</Body></View>)}</View>
+            <Pressable accessibilityRole='button' accessibilityState={{ expanded: metrics }} accessibilityLabel='Delivery metrics'
+                onPress={() => setMetrics(value => !value)} style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+                <Text style={{ flex: 1, color: theme.text }}>{snapshot.total.toLocaleString()} {snapshot.total === 1 ? 'record' : 'records'}</Text>
+                {!!summary?.anomalyCount && <Text style={{ color: theme.danger }}>{summary.anomalyCount} {summary.anomalyCount === 1 ? 'anomaly' : 'anomalies'}</Text>}
+                <Activity color={theme.textMuted} size={17} />
+                {metrics ? <ChevronDown size={16} color={theme.textMuted} /> : <ChevronRight size={16} color={theme.textMuted} />}
+            </Pressable>
+            {metrics && <GlassCard style={{ gap: 10 }}>
+                <Body>{formatActorActivityTime(snapshot.generatedAt)}</Body>
+                {summaryLabels.map(([key, title]) => summary?.[key] !== undefined && <Body key={key}>{title} · {summary[key]}</Body>)}
                 {[['observedCoverage', 'Observed'], ['reviewedCoverage', 'Reviewed'], ['reportToAlertCoverage', 'Report → alert'], ['reportToDeliveredCoverage', 'Report → delivered']].map(([key, title]) => <Body key={key}>{title}: {summary?.[key] === undefined ? '—' : `${Math.round(summary[key] * 100)}%`}</Body>)}
-                <PillButton small label={metrics ? 'Hide metrics and quality' : 'View metrics and quality'} onPress={() => setMetrics(value => !value)} />
-                {metrics && <DeliveryMetrics snapshot={snapshot} />}
-            </GlassCard>
+                <DeliveryMetrics snapshot={snapshot} />
+            </GlassCard>}
             {snapshot.items.map(item => <GlassCard key={item.id} style={{ gap: 10 }}>
-                <Heading>{item.actorName || item.title || item.incidentId}</Heading><Body>{item.title || item.incidentId}</Body><Body>{item.sourceName || item.sourceId} · {deliveryStatuses.find(status => status.value === item.status)?.label}</Body>
-                {!!item.anomalies.length && <InlineNotice message={item.anomalies.join(', ')} />}
-                <PillButton small label={selected === item.id ? 'Close evidence path' : 'Inspect evidence path'} onPress={() => setSelected(value => value === item.id ? '' : item.id)} />
+                <Pressable accessibilityRole='button' accessibilityState={{ expanded: selected === item.id }}
+                    onPress={() => setSelected(value => value === item.id ? '' : item.id)} style={{ gap: 6 }}>
+                    <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                        <Text style={{ flex: 1, color: theme.text, fontSize: 16, fontWeight: '600' }}>{item.actorName || item.title || item.incidentId}</Text>
+                        <Text style={{ color: theme.textMuted, fontSize: 12 }}>{formatActorActivityTime(item.updatedAt)}</Text>
+                        {selected === item.id ? <ChevronDown size={16} color={theme.textMuted} /> : <ChevronRight size={16} color={theme.textMuted} />}
+                    </View>
+                    {!!item.actorName && !!item.title && item.actorName !== item.title && <Text style={{ color: theme.text }}>{item.title}</Text>}
+                    <Text style={{ color: theme.textMuted }}>{[item.sourceName || item.sourceId, deliveryStatuses.find(status => status.value === item.status)?.label].filter(Boolean).join(' · ')}</Text>
+                </Pressable>
+                {!!item.anomalies.length && <InlineNotice message={item.anomalies.map(deliveryIssueLabel).join(', ')} />}
                 {selected === item.id && <RecordDetail key={item.id} item={item} settings={settings} filter={filter} onSaved={created => { setNotice(created ? 'Public first-report evidence recorded.' : 'This evidence was already recorded.'); void load('background') }} />}
             </GlassCard>)}
-            {snapshot.nextCursor !== null && <PillButton label={pending === 'more' ? 'Loading…' : 'Load next 50 records'} disabled={loading} onPress={() => void load('more', snapshot.nextCursor)} />}
+            {!!snapshot.nextCursor && !error && <ScrollMore remote disabled={loading} load={() => void load('more', snapshot.nextCursor)} />}
+            {pending === 'more' && <ActivityIndicator color={theme.accent} />}
+            {!!error && !!snapshot.nextCursor && <ReadRetry disabled={loading} read={() => void load('more', snapshot.nextCursor)} />}
         </>}
     </Screen>
 }
@@ -267,12 +289,12 @@ function DeliveryState({ error, access, filtered, onSearch }: { error: string; a
 }
 function DeliveryMetrics({ snapshot }: { snapshot: DeliverySnapshot }) {
     return <View style={{ gap: 14 }}>
-        <Heading>Measured intervals</Heading><Body>Median · p95 · p99 · sample size. Unproven or anomalous timestamps are excluded from distributions.</Body>
+        <Heading>Measured intervals</Heading><Body>Median · p95 · p99 · samples</Body>
         {snapshot.metrics.stages.map(metric => <Body key={metric.name}>{label(metric.name)}: {duration(metric.medianSeconds)} · {duration(metric.p95Seconds)} · {duration(metric.p99Seconds)} · n={metric.sampleSize ?? '—'}</Body>)}
         {(['sources', 'actors'] as const).map(group => <View key={group} style={{ gap: 6 }}><Heading>{group === 'sources' ? 'Source families' : 'Actors'} · report → delivered</Heading>{snapshot.metrics[group].length ? snapshot.metrics[group].map(row => <Body key={row.name}>{row.name}: {duration(row.delivered.medianSeconds)} · {duration(row.delivered.p95Seconds)} · {duration(row.delivered.p99Seconds)} · n={row.delivered.sampleSize ?? '—'}</Body>) : <Body>No eligible measurements.</Body>}</View>)}
         <Heading>Measured data quality</Heading>{snapshot.quality.fields.map(field => <Body key={field.name}>{label(field.name)}: {field.coverage === null ? '—' : `${Math.round(field.coverage * 100)}%`} · {field.missingCount ?? '—'} missing</Body>)}
-        {snapshot.quality.issues.map(issue => <Body key={issue.name}>{issue.name}: {issue.count ?? '—'}</Body>)}
-        {snapshot.quality.sourceClasses.map(group => <View key={group.name} style={{ gap: 4 }}><Body>{group.name}: {group.recordCount ?? '—'} records</Body><Body>Missing: {Object.entries(group.missing).map(([name, count]) => `${label(name)} ${count}`).join(', ') || 'None reported'}</Body><Body>Issues: {Object.entries(group.issues).map(([name, count]) => `${name} ${count}`).join(', ') || 'None reported'}</Body></View>)}
+        {snapshot.quality.issues.map(issue => <Body key={issue.name}>{deliveryIssueLabel(issue.name)}: {issue.count ?? '—'}</Body>)}
+        {snapshot.quality.sourceClasses.map(group => <View key={group.name} style={{ gap: 4 }}><Body>{group.name}: {group.recordCount ?? '—'} records</Body><Body>Missing: {Object.entries(group.missing).map(([name, count]) => `${label(name)} ${count}`).join(', ') || 'None reported'}</Body><Body>Issues: {Object.entries(group.issues).map(([name, count]) => `${deliveryIssueLabel(name)} ${count}`).join(', ') || 'None reported'}</Body></View>)}
     </View>
 }
 function RecordDetail({ item, settings, filter, onSaved }: { item: DeliveryRecord; settings: AppSettings; filter: DeliveryFilter; onSaved: (created: boolean) => void }) {
@@ -294,13 +316,13 @@ function RecordDetail({ item, settings, filter, onSaved }: { item: DeliveryRecor
         {!!item.summary && <Body>{item.summary}</Body>}{item.sources.map((source, index) => <SourceLink key={index} url={source.url} title={source.title || 'Open source'} />)}
         {item.exclusion && <InlineNotice message={`Rejected: ${item.exclusion.reason} · ${item.exclusion.reviewedBy} · ${date(item.exclusion.reviewedAt)}`} />}
         {!item.stages.first_report && <Body>Report lookup: {item.recovery.status || 'Queued'}{item.recovery.attempts === null ? '' : ` · ${item.recovery.attempts} attempts`}{item.recovery.reason ? ` · ${item.recovery.reason}` : ''}{item.recovery.nextAttemptAt ? ` · Next: ${date(item.recovery.nextAttemptAt)}` : ''}</Body>}
-        <Heading>Persisted event path</Heading>
-        {deliveryStages.map(stage => <View key={stage} style={{ gap: 3 }}><Body>{item.provenance[stage].event === 'server_first_seen' ? 'First seen on Hanasand' : label(stage)}: {item.stages[stage] ? date(item.stages[stage]) : 'Not recorded'}</Body>{!!item.provenance[stage].evidencePath && <Body>Source field: {item.provenance[stage].evidencePath}</Body>}<SourceLink url={item.provenance[stage].referenceUrl} title='Open stage reference' /></View>)}
+        <Heading>Timeline</Heading>
+        {deliveryStages.filter(stage => item.stages[stage] || item.provenance[stage].referenceUrl || item.provenance[stage].evidencePath).map(stage => <View key={stage} style={{ gap: 3 }}><Body>{item.provenance[stage].event === 'server_first_seen' ? 'First seen on Hanasand' : label(stage)}: {item.stages[stage] ? date(item.stages[stage]) : 'Not recorded'}</Body>{!!item.provenance[stage].evidencePath && <Body>Source field: {item.provenance[stage].evidencePath}</Body>}<SourceLink url={item.provenance[stage].referenceUrl} title='Open stage reference' /></View>)}
         <Heading>Measured intervals</Heading>{Object.entries(item.latencies).map(([name, value]) => <Body key={name}>{label(name)}: {duration(value)}</Body>)}
         <Body>Incident: {item.incidentId} · Capture: {item.captureId} · Source: {item.sourceId}</Body>
-        <Heading>First-report references</Heading>{!item.references.length && <Body>No verified public first-report evidence recorded.</Body>}
+        {!!item.references.length && <Heading>Sources</Heading>}
         {item.references.map((reference, index) => <View key={index} style={{ gap: 4 }}><Body>{reference.role}: {date(reference.timestamp)} · {reference.evidencePath}</Body><Body>{reference.referenceTitle}</Body><SourceLink url={reference.referenceUrl} title='Open public reference' /></View>)}
-        <PillButton small label={open ? 'Close evidence form' : 'Add public first-report evidence'} disabled={busy} onPress={() => setOpen(value => !value)} />
+        <PillButton small label={open ? 'Close evidence form' : 'Add first report'} disabled={busy} onPress={() => setOpen(value => !value)} />
         {open && <View style={{ gap: 12 }}>
             <Body>Use the timestamp exactly as published by the actor, victim, or publisher and identify the source field.</Body>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{(['actor', 'victim', 'publisher'] as const).map(role => <PillButton small key={role} label={role} tone={form.role === role ? 'accent' : 'default'} disabled={busy} onPress={() => setForm(value => ({ ...value, role }))} />)}</View>

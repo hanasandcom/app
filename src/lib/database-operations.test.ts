@@ -123,3 +123,39 @@ test('legacy Core table row job keeps fixed target and identifier/limit contract
     for (const [schema, table, limit] of [['public', 'x;drop', 50], ['bad-schema', 'x', 50], ['public', 'x', 501], ['public', 'x', 0]] as const) expect(() => api.loadCoreDatabaseRows(settings, schema, table, limit)).toThrow()
     expect(calls).toHaveLength(1)
 })
+
+test('a recovered backup keeps its historical failure separate from current errors', () => {
+    const service = { status: 'healthy', lastError: 'October failure', lastFailure: '2026-10-03', lastSuccess: '2026-12-25' }
+    expect(api.currentBackupError(service)).toBeNull()
+    expect(api.currentBackupError({ ...service, lastFailure: '2026-12-26' })).toBe(service.lastError)
+    expect(api.currentBackupError({ ...service, error: 'Unavailable' })).toBe('Unavailable')
+})
+
+test('table and key pagination stops at the last page and rejects stalled cursors', async () => {
+    for (const mode of ['contents', 'rows'] as const) {
+        const selection = { instance: 'example', database: 'sample', mode, cursor: 'prior' }
+        handle = () => Response.json({ nextCursor: 'prior' })
+        await expect(api.browseDatabase(settings, selection)).rejects.toThrow('Invalid database cursor')
+        handle = () => Response.json({ nextCursor: null })
+        expect((await api.browseDatabase(settings, selection)).nextCursor).toBeNull()
+    }
+})
+
+test('focus cancellation preserves browser state and retries only the interrupted read', async () => {
+    const browser = await Bun.file(import.meta.dir + '/../components/DatabaseBrowser.tsx').text()
+    const cancel = browser.slice(browser.indexOf('const cancel ='), browser.indexOf('signal.addEventListener(\'abort\''))
+    expect(cancel).toContain('pending.current?.abort()')
+    expect(cancel).not.toMatch(/set(Selection|Page|Items?|Search|Count|ContentsCursor)\(/)
+    expect(browser).toContain('load(selection, item, interrupted.mode, interrupted.cursor)')
+    expect(browser).toContain('if (current === epoch.current) { resume.current = null')
+    expect(browser).toContain('cause.status === 401 || cause.status === 403')
+})
+
+test('a transient backup refresh failure retains the dashboard with writes disabled', async () => {
+    const source = await Bun.file(import.meta.dir + '/../screens/BackupsScreen.tsx').text()
+    const refresh = source.slice(source.indexOf('active.current = true'), source.indexOf('function refresh()'))
+    expect(refresh).toContain('setAccess(null)')
+    expect(refresh).toMatch(/if \(cause instanceof DatabaseError && \(cause.status === 401 \|\| cause.status === 403\)\) \{\s*setPage\(null\)/)
+    expect(refresh.match(/setPage\(null\)/g)).toHaveLength(1)
+    expect(source).toContain('const disabled = !active.current || !access?.canWrite')
+})

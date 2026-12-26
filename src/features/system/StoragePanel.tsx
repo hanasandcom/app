@@ -1,29 +1,53 @@
 import { useState } from 'react'
-import { View } from 'react-native'
+import { Pressable, View } from 'react-native'
+import { ChevronDown, ChevronRight } from 'lucide-react-native'
 import { GlassCard, InlineNotice, PillButton } from '../../components/ui'
-import { bytes, type Storage } from './model'
-import { SystemText } from './ui'
-export function StoragePanel({ value, canWrite, host, onCleanup }: { value: Storage; canWrite: boolean; host: number; onCleanup: () => void }) {
-    const [showImages, setShowImages] = useState(false), [limit, setLimit] = useState(30)
+import { useAppTheme } from '../../theme/context'
+import { bytes, systemTime, usage, type Storage } from './model'
+import { Fact, Meter, SystemText } from './ui'
+
+export function StoragePanel({ limit, showImages, setShowImages, value, canWrite, host, onCleanup }: { limit: number; showImages: boolean; setShowImages: (open: boolean) => void; value: Storage; canWrite: boolean; host: number; onCleanup: () => void }) {
+    const [expanded, setExpanded] = useState('')
+    const theme = useAppTheme()
     const busy = value.running || value.queued
-    return <GlassCard>
-        <View style={{ gap: 12 }}>
+    const percent = usage(value.cache, value.budget)
+    return <>
+        <GlassCard style={{ gap: 12 }}>
             <SystemText heading>Docker storage · Inspur</SystemText>
-            {value.stale && <InlineNotice message='Storage figures are out of date. Refresh before cleanup.' />}
+            {value.stale && <InlineNotice message='Storage figures are out of date.' />}
             {!!value.error && <InlineNotice message={value.error} />}
-            <SystemText>Build cache {bytes(value.cache)} · Reclaimable {bytes(value.reclaimable)}{ '\n' }Cache budget {bytes(value.budget)}</SystemText>
-            <SystemText>Nightly cleanup: {value.schedule || 'Unavailable'} · {value.timezone || 'Timezone unavailable'}{ '\n' }Last successful cleanup: {value.lastSuccessAt || 'Not recorded'}{ '\n' }Last reclaimed: {bytes(value.lastFreed)}</SystemText>
-            <SystemText>{value.running ? `Running · ${value.phase || 'phase unavailable'} · ${bytes(value.freed)} freed (estimated)` : value.queued ? 'Cleanup queued' : 'Cleanup idle'}{ '\n' }Progress: {value.progressAt || 'Not recorded'}{ '\n' }Checked: {value.checkedAt}</SystemText>
-            <PillButton key={`cleanup:${host}`} label={busy ? 'Cleanup in progress' : 'Review storage cleanup'} disabled={!canWrite || busy || value.stale || !!value.error} onPress={onCleanup} />
-            <PillButton label={`${showImages ? 'Hide' : 'Show'} unused images (${value.images.length})`} onPress={() => setShowImages(!showImages)} />
+            <Fact label='Build cache' value={bytes(value.cache) + (percent === null ? '' : ` · ${percent}%`)} />
+            <Meter percent={percent} />
+            <Fact label='Budget' value={bytes(value.budget)} />
+            <Fact label='Reclaimable' value={bytes(value.reclaimable)} />
+            <Fact label='Checked' value={systemTime(value.checkedAt)} />
+        </GlassCard>
+        <GlassCard style={{ gap: 12 }}>
+            <SystemText heading>Cleanup</SystemText>
+            {busy && <Fact label='Status' value={value.running ? value.phase || 'Running' : 'Queued'} />}
+            {value.running && <Fact label='Estimated recovery' value={bytes(value.freed)} />}
+            {value.running && value.progressAt && <Fact label='Updated' value={systemTime(value.progressAt)} />}
+            {value.schedule && <Fact label='Nightly' value={[value.schedule, value.timezone].filter(Boolean).join(' · ')} />}
+            <Fact label='Last cleanup' value={systemTime(value.lastSuccessAt)} />
+            <Fact label='Recovered' value={bytes(value.lastFreed)} />
+            {canWrite && !busy && <PillButton key={host} label='Review cleanup' disabled={value.stale || !!value.error} onPress={onCleanup} />}
+        </GlassCard>
+        <GlassCard style={{ gap: 10 }}>
+            <Pressable accessibilityRole='button' accessibilityState={{ expanded: showImages }} onPress={() => setShowImages(!showImages)}
+                style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}>
+                <SystemText heading>Unused images ({value.images.length})</SystemText>
+                {showImages ? <ChevronDown color={theme.textMuted} size={18} /> : <ChevronRight color={theme.textMuted} size={18} />}
+            </Pressable>
             {showImages && <>
                 <SystemText>Recent images and two releases per image are kept for rollback. Sizes may include shared layers.</SystemText>
-                {value.images.slice(0, limit).map(image => <View key={image.id} style={{ gap: 4 }}>
-                    <SystemText>{image.names.join(', ') || image.id}{ '\n' }{bytes(image.bytes)} · {image.reason || (image.eligible ? 'Eligible for cleanup' : 'Retained')}{ '\n' }{image.id}</SystemText>
+                {value.images.slice(0, limit).map(image => <View key={image.id} style={{ borderTopWidth: 1, borderColor: theme.surfaceBorderSoft, paddingTop: 10 }}>
+                    <Pressable accessibilityRole='button' accessibilityState={{ expanded: expanded === image.id }} onPress={() => setExpanded(expanded === image.id ? '' : image.id)}>
+                        <SystemText>{image.names[0] || image.id.replace(/^sha256:/, '').slice(0, 12)}</SystemText>
+                        <Fact label={bytes(image.bytes)} value={image.reason || (image.eligible ? 'Eligible' : 'Retained')} />
+                    </Pressable>
+                    {expanded === image.id && <SystemText>{[...image.names.slice(1), image.id].join('\n')}</SystemText>}
                 </View>)}
-                {!value.images.length && <SystemText>No unused images returned.</SystemText>}
-                {value.images.length > limit && <PillButton label='Show more unused images' onPress={() => setLimit(n => n + 30)} />}
             </>}
-        </View>
-    </GlassCard>
+        </GlassCard>
+    </>
 }

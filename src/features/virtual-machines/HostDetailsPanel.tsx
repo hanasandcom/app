@@ -1,7 +1,8 @@
 import { HostPowerControls } from './HostPowerControls'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, Clock, Cpu, FileText, HardDrive, KeyRound, LayoutDashboard, MemoryStick, RefreshCw, Server, Terminal, X, type LucideIcon } from 'lucide-react-native'
-import { ActivityIndicator, View } from 'react-native'
+import { CompactTabs, Metric } from '../../components/CompactControls'
+import { ActivityIndicator, Pressable, View } from 'react-native'
 import { Text } from '../../components/LocalizedText'
 import { GlassCard, InlineNotice, PillButton } from '../../components/ui'
 import { useAppTheme } from '../../theme/context'
@@ -123,38 +124,45 @@ export function HostDetailsPanel({ hostId, settings, initialTab = 'overview', on
     return <View style={{ gap: 12 }}>
         {!!error && <InlineNotice message={error} tone='error' />}
         {!!powerNotice && <InlineNotice message={powerNotice} />}
-        {busy && !host && <GlassCard><ActivityIndicator color={theme.accent} /></GlassCard>}
-        <GlassCard style={{ gap: 12 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: alertColor }} /><Text accessibilityRole='header' style={{ color: theme.text, fontSize: 20, fontWeight: '700' }}>{label}</Text></View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Clock size={14} color={theme.textMuted} /><Text style={muted}>{impact?.checkedAt ? formatDate(impact.checkedAt) : 'Not checked'}</Text></View>
-            </View>
-            <Text style={{ ...muted, color: alertColor, textTransform: 'capitalize' }}>{impact?.hostStatus || host?.status || 'Status unknown'}</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{tabInfo.map(({ id, title, Icon }) => <PillButton key={id} small icon={<Icon size={14} color={tab === id ? theme.accent : theme.textMuted} />} label={tab === id ? `✓ ${title}` : title} onPress={() => setTab(id)} />)}</View>
-        </GlassCard>
-        {tab === 'overview' && <>
-            <GlassCard style={{ gap: 10 }}><Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Host overview</Text><Text style={muted}>Last verified {impact?.checkedAt ? formatDate(impact.checkedAt) : 'Not reported'}{busy ? ' · Refreshing in background' : ''}</Text>
-                <Text style={{ color: theme.text, fontSize: 15 }}>{impact ? `${impact.runningVmCount} running ${impact.runningVmCount === 1 ? 'VM' : 'VMs'} on this host` : 'Running VM count unavailable'}{impact?.unverifiedVmCount ? ` · ${impact.unverifiedVmCount} VM status${impact.unverifiedVmCount === 1 ? '' : 'es'} unverified` : ''}</Text>
-                {impact?.unverifiedVmCount ? <InlineNotice message='Some VM statuses could not be verified. Power actions need a verified status.' /> : null}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: alertColor }} />
+            <Text style={{ ...muted, color: alertColor, textTransform: 'capitalize', marginRight: 'auto' }}>{impact?.hostStatus || host?.status || 'Unknown'}</Text>
+            {busy && <ActivityIndicator size='small' color={theme.textMuted} />}
+            {!!impact?.checkedAt && <Metric icon={Clock} label='Last verified' value={formatDate(impact.checkedAt)} />}
+        </View>
+        <View accessibilityRole='tablist' style={{ flexDirection: 'row', backgroundColor: theme.backgroundRaised, borderRadius: 24, padding: 3 }}>
+            {tabInfo.map(({ id, title, Icon }) => <Pressable key={id} accessibilityRole='tab' accessibilityLabel={title}
+                accessibilityState={{ selected: tab === id }} onPress={() => setTab(id)}
+                style={{ flex: 1, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: tab === id ? theme.surfaceStrong : 'transparent' }}>
+                <Icon size={19} color={tab === id ? theme.text : theme.textMuted} />
+            </Pressable>)}
+        </View>
+        {tab === 'overview' && (impact || metrics || !busy) && <>
+            <GlassCard style={{ gap: 12 }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
+                    {impact && <Metric icon={Server} label='Running virtual machines' value={`${impact.runningVmCount} running`} />}
+                    {metrics?.cpuPercent != null && <Metric icon={Cpu} label='CPU' value={`${metrics.cpuPercent.toFixed(1)}%`} />}
+                    {metrics?.memoryPercent != null && <Metric icon={MemoryStick} label='Memory' value={`${metrics.memoryPercent.toFixed(1)}%`} />}
+                </View>
+                {!!impact?.unverifiedVmCount && <InlineNotice message={`Unverified VM statuses · ${impact.unverifiedVmCount}`} />}
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{identity && <HostPowerControls settings={settings} identity={identity} disabled={!canPower || monitoring} onRequested={action => {
                     setPowerNotice(`${action === 'poweroff' ? 'Power off' : 'Reboot'} requested for ${label}. Checking host status…`)
                     setMonitorAction(action)
                     setMonitoring(true)
-                }} />}<PillButton label='Refresh status' disabled={busy} onPress={() => void refresh()} /></View>
-                {!canPower && <Text style={muted}>Power controls require owner or editor access, a verified online host, and your own signed-in account.</Text>}
+                }} />}</View>
+                {!canPower && <Text style={muted}>{impact?.hostStatus === 'online' ? 'Use your own signed-in account for power controls.' : 'Power controls require a verified online host.'}</Text>}
             </GlassCard>
-            {metrics && <GlassCard><Text style={{ color: theme.text, fontWeight: '700' }}>Current resources</Text><Text style={muted}>CPU {metrics.cpuPercent === null ? 'Unavailable' : `${metrics.cpuPercent.toFixed(1)}%`} · Memory {metrics.memoryPercent === null ? 'Unavailable' : `${metrics.memoryPercent.toFixed(1)}%`}</Text><PillButton small label='View metrics' onPress={() => setTab('metrics')} /></GlassCard>}
         </>}
         {tab === 'details' && <GlassCard style={{ gap: 14 }}>
             <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Connection details</Text>
             <View style={{ flexDirection: 'row', gap: 14 }}>{value('Address', host?.address || '')}{value('SSH user', host?.username || '')}</View>
             <View style={{ flexDirection: 'row', gap: 14 }}>{value('Hostname', host?.hostname || '')}{value('Operating system', host?.operatingSystem || '')}</View>
-            <Text style={muted}>Connection fields are supplied by the configured host inventory.</Text>
         </GlassCard>}
         {tab === 'metrics' && renderMetrics()}
         {tab === 'updates' && <>
             <GlassCard style={{ gap: 10 }}><Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Host updates</Text><Text style={muted}>Last checked {updates?.checkedAt ? formatDate(updates.checkedAt) : 'Not reported'} · {updates?.status || 'Unavailable'}</Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{(['pending', 'history', 'installed'] as const).map(group => <PillButton key={group} small label={`${updateGroup === group ? '✓ ' : ''}${group === 'pending' ? `Pending${updates ? ` · ${updates.pending.length}` : ''}` : group === 'history' ? `History${updates ? ` · ${updates.history.length}` : ''}` : `Installed${updates ? ` · ${updates.installed.length}` : ''}`}`} onPress={() => setUpdateGroup(group)} />)}</View>
+                <CompactTabs labels={updates ? [`Pending · ${updates.pending.length}`, `History · ${updates.history.length}`, `Installed · ${updates.installed.length}`] : ['Pending', 'History', 'Installed']} selected={['pending', 'history', 'installed'].indexOf(updateGroup)}
+                    onSelect={index => setUpdateGroup((['pending', 'history', 'installed'] as const)[index])} />
             </GlassCard>
             {!updates ? <GlassCard><Text style={muted}>Update information is unavailable.</Text></GlassCard> : updateGroup === 'pending' ? updates.pending.length ? updates.pending.map(item => <GlassCard key={`${item.name}:${item.version}`}><Text style={{ color: theme.text, fontWeight: '700' }}>{item.name} · {item.version}</Text><Text style={muted}>{item.repository || item.origin || 'Repository unavailable'} · {pendingUpdateTiming(item, updates.policy.delayHours)}</Text>{item.security && <Text style={{ color: theme.warning }}>Security update</Text>}</GlassCard>) : <GlassCard><Text style={muted}>No pending updates reported.</Text></GlassCard> : updateGroup === 'history' ? updates.history.length ? updates.history.map(row => <GlassCard key={row.id}><Text style={{ color: theme.text, fontWeight: '700' }}>{row.status} · {formatDate(row.occurredAt)}</Text><Text style={muted}>{row.packages.join(', ') || row.error || 'No package details reported'}</Text></GlassCard>) : <GlassCard><Text style={muted}>No update history reported.</Text></GlassCard> : updates.installed.length ? <GlassCard>{updates.installed.map(item => <Text key={`${item.name}:${item.version}`} style={{ color: theme.text, fontSize: 14 }}>{item.name} · {item.version}</Text>)}</GlassCard> : <GlassCard><Text style={muted}>Installed package details are unavailable.</Text></GlassCard>}
             {!!updates?.error && <InlineNotice message={updates.error} tone='error' />}

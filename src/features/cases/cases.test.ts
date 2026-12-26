@@ -3,7 +3,7 @@ import type { AppSettings } from '../../types'
 mock.module('../../lib/api', () => ({ apiFetch: () => { throw new Error('Tests must inject synthetic transport') } }))
 const { caseServices } = await import('./api')
 import { CaseController, CaseIntents, caseCallbackAllowed, caseReadComplete, type CaseIntent } from './controller'
-import { CaseError, caseId, caseScope, caseWorkspaceKey, changeBody, filterCases, intentScope, mergeIds, own, parseCase, parseRepository, safeUrl } from './model'
+import { CaseError, caseId, caseScope, caseWorkspaceKey, changeBody, filterCases, keepCasesOnError, toggleCaseSelection, intentScope, mergeIds, own, parseCase, parseRepository, safeUrl } from './model'
 const settings = { apiBaseUrl: 'https://cases.invalid/api', siteBaseUrl: 'https://site.invalid', authToken: 'synthetic-token', userId: 'synthetic-user', selectedOrganizationId: 'org.1:@', impersonationToken: '', impersonatingUserId: '' } as AppSettings
 const repoId = '12345678-abcd-1234-abcd-123456789abc'
 const snapshot = '2026-10-23T10:00:00.000Z'
@@ -61,6 +61,23 @@ describe('monitoring contracts', () => {
         await expect(api.detail('HA-1', signal(), 2, snapshot)).rejects.toThrow()
         await expect(api.detail('HA-1', signal(), 1)).rejects.toThrow()
         expect(() => caseId('HA-9223372036854775808')).toThrow()
+    })
+    test('a malformed nested entry does not hide the case or authorize a write', async () => {
+        const payload = fixture('HA-1', { comments: [null, { body: 'valid' }, 'legacy'], notifications: [[], { messageId: '1' }] })
+        const { api, calls } = service(() => json({ case: payload }))
+        const item = await api.detail('HA-1', signal())
+        expect(item.comments).toEqual([{ body: 'valid' }])
+        expect(item.notifications).toEqual([{ messageId: '1' }])
+        expect(item.incomplete).toEqual(['comments', 'notifications'])
+        await expect(api.update('HA-1', { severity: 'low' }, signal(), () => true)).rejects.toThrow('complete case')
+        expect(calls.map(call => call.init.method)).toEqual(['GET', 'GET'])
+    })
+    test('long histories remain readable and event pages stay bounded', () => {
+        const history = Array.from({ length: 10001 }, (_, id) => ({ id }))
+        const item = parseCase(fixture('HA-1', { history, events: history.slice(0, 51) }), settings, true)
+        expect(item.history).toHaveLength(10001)
+        expect(item.events).toHaveLength(50)
+        expect(item.incomplete).toEqual(['events'])
     })
     test('PATCH validates full body, reloads authority first and accepts exact ok receipt', async () => {
         const { api, calls } = service(c => c.init.method === 'PATCH' ? json({ ok: true }) : json({ case: fixture() }))
@@ -190,6 +207,19 @@ describe('monitoring contracts', () => {
             const hanging = service(() => new Promise<Response>(() => {}), settings, 5)
             await expect(hanging.api.list(signal())).rejects.toThrow('interrupted')
         } finally { globalThis.AbortController = previous }
+    })
+    test('retains cases on transient refresh failures but drops unavailable or unauthorized records', () => {
+        for (const status of [0, 408, 429, 502]) expect(keepCasesOnError(new CaseError('retry', status))).toBe(true)
+        for (const status of [400, 401, 403, 404]) expect(keepCasesOnError(new CaseError('denied', status))).toBe(false)
+        expect(keepCasesOnError(new Error('unknown'))).toBe(false)
+    })
+    test('card selection respects case permissions and allows deselection at the merge limit', () => {
+        const item = parseCase(fixture(), settings)
+        expect(toggleCaseSelection([], item)).toEqual(['HA-1'])
+        expect(toggleCaseSelection([], { ...item, canManage: false })).toEqual([])
+        const full = Array.from({ length: 50 }, (_, i) => 'HA-' + (i + 1))
+        expect(toggleCaseSelection(full, { ...item, id: 'HA-51' })).toEqual(full)
+        expect(toggleCaseSelection(full, item)).toEqual(full.slice(1))
     })
     test('status/severity/search/human review filters retain actual rows', () => {
         const a = parseCase(fixture(), settings), b = parseCase(fixture('HA-2', { status: 'resolved', resolution: { id: 'r', type: 'ai' } }), settings)

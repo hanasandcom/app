@@ -1,3 +1,7 @@
+import { PreviewMore } from './PreviewMore'
+import { ScrollMore } from './ScrollMore'
+import { Plus, Trash2, Braces, X } from 'lucide-react-native'
+import { IconAction, CompactTabs } from './CompactControls'
 import { useEffect, useRef, useState } from 'react'
 import { VoiceTextInput } from './VoiceTextInput'
 import { Alert, View } from 'react-native'
@@ -41,27 +45,22 @@ export function TuningChoices<T extends string>({ label, options, value, onChang
             tone={value === option ? 'accent' : 'default'} disabled={disabled} onPress={() => onChange(option)} />)}</View>
     </View>
 }
-export function TuningPreviewResults({ preview, conditions }: { preview: TuningPreview; conditions: RuleCondition[] }) {
-    const [page, setPage] = useState(0)
-    const current = Math.min(page, Math.max(0, Math.ceil(preview.events.length / 20) - 1))
+export function TuningPreviewResults({ preview, conditions, load, disabled }: { load: () => void; disabled: boolean; preview: TuningPreview; conditions: RuleCondition[] }) {
+    const [limit, setLimit] = useState(20)
     const paths = [...new Set([...conditions.map(row => row.path), 'source.ip', 'source.country', 'http.path', 'http.method', 'host', 'user.id', 'device.id', 'outcome'])]
     function field(event: TuningPreview['events'][number], path: string) {
         const value = path.split('.').reduce<unknown>((row, key) => row && typeof row === 'object' && Object.hasOwn(row, key) ? (row as Record<string, unknown>)[key] : undefined, event.normalized)
         return value == null ? '' : typeof value === 'object' ? JSON.stringify(value).slice(0, 500) : String(value).slice(0, 500)
     }
     return <View style={{ gap: 10 }}>
-        <TuningText>{preview.count.toLocaleString()} matching events · {preview.scanned.toLocaleString()} checked · {preview.bytes.toLocaleString()} matching row bytes{preview.cursor ? '\nMore candidates remain; these are results from the checked sample.' : '\nNo further candidates in this fixed time window.'}</TuningText>
-        {preview.events.slice(current * 20, current * 20 + 20).map(event => <View key={event.id} style={{ gap: 3 }}>
+        <TuningText>{preview.count.toLocaleString()} / {preview.scanned.toLocaleString()} matched · {preview.bytes.toLocaleString()} B{preview.cursor ? ' · Partial' : ''}</TuningText>
+        {preview.events.slice(0, limit).map(event => <View key={event.id} style={{ gap: 3 }}>
             <TuningText>{new Date(event.timestamp).toLocaleString()} · {String(event.normalized.service || event.normalized.event_type || 'Stored log')}</TuningText>
             {typeof event.normalized.message === 'string' && <TuningText>{event.normalized.message}</TuningText>}
             {paths.map(path => field(event, path) ? <TuningText key={path}>{path}: {field(event, path)}</TuningText> : null)}
         </View>)}
-        <TuningText>Preview uses a fixed time window. New records may arrive before a reprocessing run starts.</TuningText>
-        <TuningText>Matching event page {current + 1} of {Math.max(1, Math.ceil(preview.events.length / 20))} · {preview.events.length} retained preview rows (maximum 2,000).</TuningText>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-            <PillButton small label='Previous matching events' disabled={!current} onPress={() => setPage(current - 1)} />
-            <PillButton small label='Next matching events' disabled={(current + 1) * 20 >= preview.events.length} onPress={() => setPage(current + 1)} />
-        </View>
+        {preview.events.length > limit ? <ScrollMore load={() => setLimit(limit + 20)} />
+            : !!preview.cursor && <PreviewMore cursor={preview.cursor} count={preview.events.length} disabled={disabled} load={load} />}
     </View>
 }
 export const tuningRanges: readonly TuningRange[] = ['1', '24', '168', 'all']
@@ -152,23 +151,34 @@ export function RuleTuningEditor({ settings, access, initial, signal, disabled, 
             } },
         ])
     }
+    function editorChoice<T extends string>(label: string, options: readonly T[], value: T, disabled: boolean, onChange: (value: T) => void) {
+        return <View key={label + hostKey} style={{ gap: 4, opacity: disabled ? 0.5 : 1 }}>
+            <TuningText>{label}</TuningText>
+            <CompactTabs labels={options.map(v => /^\d+$/.test(v) ? v + 'h' : v.charAt(0).toUpperCase() + v.slice(1))}
+                selected={options.indexOf(value)} onSelect={i => { if (!disabled) onChange(options[i]) }} />
+        </View>
+    }
     return <GlassCard style={{ gap: 12 }}>
-        <SectionTitle title='Create rule' eyebrow='Fixed workspace · Hanasand' body='Review the exact conditions. A Drop rule affects stored-log retention.' />
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><SectionTitle title='Create rule' /><IconAction icon={X} key={'Close editor:' + hostKey} label='Close editor' disabled={busy} onPress={() => {
+            if (mounted.current && !signal.aborted && !pending.current && inputGeneration.current === renderedGeneration) onClose()
+        }} /></View>
         <InlineNotice message={error} />
         <TuningInput nativeKey={hostKey} label='Rule name' value={draft.name} onChange={name => change({ ...draft, name })} disabled={unavailable} maxLength={120} />
         <TuningInput nativeKey={hostKey} label='Description' value={draft.explanation} onChange={explanation => change({ ...draft, explanation })} disabled={unavailable} multiline maxLength={500} />
-        <TuningChoices nativeKey={hostKey} label='Stage' options={['match', 'analyze', 'detect']} value={draft.definition.stage || 'analyze'} disabled={unavailable} onChange={stage => change({ ...draft, definition: { ...draft.definition, stage, action: stage === 'analyze' ? draft.definition.action : 'keep' } })} />
-        <TuningChoices nativeKey={hostKey} label='Action' options={draft.definition.stage === 'analyze' ? ['keep', 'drop'] : ['keep']} value={draft.definition.action || 'keep'} disabled={unavailable} onChange={action => change({ ...draft, definition: { ...draft.definition, action } })} />
-        <TuningChoices nativeKey={hostKey} label='Severity' options={['low', 'medium', 'high', 'critical']} value={draft.definition.action === 'drop' ? 'low' : draft.severity} disabled={unavailable || draft.definition.action === 'drop'} onChange={severity => change({ ...draft, severity })} />
-        {(draft.definition.conditions || []).map((item, index) => <View key={index} style={{ gap: 8 }}>
+        {editorChoice('Stage', ['match', 'analyze', 'detect'], draft.definition.stage || 'analyze', unavailable, stage => change({ ...draft, definition: { ...draft.definition, stage, action: stage === 'analyze' ? draft.definition.action : 'keep' } }))}
+        {editorChoice('Action', draft.definition.stage === 'analyze' ? ['keep', 'drop'] : ['keep'], draft.definition.action || 'keep', unavailable, action => change({ ...draft, definition: { ...draft.definition, action } }))}
+        {editorChoice('Severity', ['low', 'medium', 'high', 'critical'], draft.definition.action === 'drop' ? 'low' : draft.severity, unavailable || draft.definition.action === 'drop', severity => change({ ...draft, severity }))}
+        {draft.definition.action === 'drop' && <InlineNotice tone='info' message='Matching logs will be dropped.' />}
+        {json === null && (draft.definition.conditions || []).map((item, index) => <View key={index} style={{ gap: 8 }}>
             <TuningInput nativeKey={hostKey} label={`Condition ${index + 1} field`} value={item.path} disabled={unavailable || json !== null} onChange={path => condition(index, { path })} maxLength={80} />
-            <TuningChoices nativeKey={hostKey} label='Operator' options={['equals', 'contains', 'regex']} value={item.operator} disabled={unavailable || json !== null} onChange={operator => condition(index, { operator })} />
+            {editorChoice('Operator', ['equals', 'contains', 'regex'], item.operator, unavailable || json !== null, operator => condition(index, { operator }))}
             <TuningInput nativeKey={hostKey} label={`Condition ${index + 1} value`} value={item.value} disabled={unavailable || json !== null} onChange={value => condition(index, { value })} maxLength={200} />
-            <PillButton key={`case:${hostKey}`} small label={`Match case: ${item.caseSensitive ? 'yes' : 'no'}`} disabled={unavailable || json !== null} onPress={() => condition(index, { caseSensitive: !item.caseSensitive })} />
-            <PillButton key={`remove:${hostKey}`} small label={`Remove condition ${index + 1}`} disabled={unavailable || json !== null || draft.definition.conditions!.length <= 1} onPress={() => changeConditions(draft.definition.conditions!.filter((_, i) => i !== index))} />
+            <View style={{ flexDirection: 'row', gap: 8 }}><PillButton key={`case:${hostKey}`} small label={`Match case: ${item.caseSensitive ? 'yes' : 'no'}`} disabled={unavailable || json !== null} onPress={() => condition(index, { caseSensitive: !item.caseSensitive })} />
+                <IconAction danger icon={Trash2} key={`remove:${hostKey}`} label={`Remove condition ${index + 1}`} disabled={unavailable || json !== null || draft.definition.conditions!.length <= 1} onPress={() => changeConditions(draft.definition.conditions!.filter((_, i) => i !== index))} /></View>
         </View>)}
-        <PillButton key={'Add condition:' + hostKey} label='Add condition' disabled={unavailable || json !== null || draft.definition.conditions!.length >= 8} onPress={() => changeConditions([...draft.definition.conditions!, { path: 'event_type', operator: 'equals', value: '' }])} />
-        {json === null ? <PillButton key={'Edit conditions as JSON:' + hostKey} label='Edit conditions as JSON' disabled={unavailable} onPress={() => editJson(JSON.stringify(draft.definition.conditions, null, 2))} /> : <>
+        {json === null && <View style={{ flexDirection: 'row', gap: 8 }}><IconAction icon={Plus} key={'Add condition:' + hostKey} label='Add condition' disabled={unavailable || json !== null || draft.definition.conditions!.length >= 8} onPress={() => changeConditions([...draft.definition.conditions!, { path: 'event_type', operator: 'equals', value: '' }])} />
+            <IconAction icon={Braces} key={'Edit conditions as JSON:' + hostKey} label='Edit conditions as JSON' disabled={unavailable} onPress={() => editJson(JSON.stringify(draft.definition.conditions, null, 2))} /></View>}
+        {json !== null && <>
             <TuningInput nativeKey={hostKey} label='Conditions JSON' value={json} onChange={editJson} disabled={unavailable} multiline />
             <PillButton key={'Apply JSON:' + hostKey} label='Apply JSON' disabled={unavailable} onPress={() => {
                 if (!canEdit()) return
@@ -177,16 +187,13 @@ export function RuleTuningEditor({ settings, access, initial, signal, disabled, 
             }} />
             <PillButton key={'Cancel JSON edits:' + hostKey} label='Cancel JSON edits' disabled={unavailable} onPress={() => editJson(null)} />
         </>}
-        <TuningChoices nativeKey={hostKey} label='Preview range · hours or all stored logs' options={tuningRanges} value={range} disabled={unavailable} onChange={changeRange} />
+        {editorChoice('Preview range', tuningRanges, range, unavailable, changeRange)}
         <PillButton key={'Check matches:' + hostKey} label='Check matches' disabled={unavailable || json !== null} onPress={() => void check()} />
         {preview && <>
-            <TuningPreviewResults preview={preview} conditions={draft.definition.conditions || []} />
-            <PillButton key={'Check more events:' + hostKey} label='Check more events' disabled={unavailable || !preview.cursor} onPress={() => void check(true)} />
+            <TuningPreviewResults disabled={unavailable || !!error} load={() => void check(true)} preview={preview} conditions={draft.definition.conditions || []} />
         </>}
         <PillButton key={`create:${hostKey}`} label={busy ? 'Working…' : 'Review and create rule'} disabled={unavailable || json !== null} onPress={review} />
-        <PillButton key={'Close editor:' + hostKey} label='Close editor' disabled={busy} onPress={() => {
-            if (mounted.current && !signal.aborted && !pending.current && inputGeneration.current === renderedGeneration) onClose()
-        }} />
+
     </GlassCard>
 }
 function message(cause: unknown) { return cause instanceof Error ? cause.message : 'The rule operation failed. Refresh and review before continuing.' }

@@ -43,14 +43,12 @@ function getDashboardNavigation(access: NavigationAccess): NavigationItem[] {
             group('Intelligence', [
                 link('Latest Activity', '/ti/activity', isAdmin),
                 link('Actors', '/findings/actors'),
-                link('Actor Profiles', '/ti/profiles', isAdmin),
             ]),
             group('Monitoring', [
                 link('Watchlists', '/watchlists'),
                 link('Findings', '/findings'),
                 link('Delivery', '/findings/actions'),
                 link('Virtual Machines', '/system/virtual-machines', hasVMs),
-                link('Repositories', '/repositories'),
             ]),
             group('Collection', [
                 link('Feeds', '/ti/sources', isAdmin),
@@ -68,11 +66,10 @@ function getDashboardNavigation(access: NavigationAccess): NavigationItem[] {
             group('Logs', [
                 link('Log Dashboard', '/logs', canManageSystem),
                 link('Realtime', '/logs/realtime', canManageSystem),
-                link('Search', '/logs/search', canManageSystem),
                 link('Errors', '/logs/errors', canManageSystem),
             ]),
             group('Traffic', [
-                link('Overview', '/traffic', canManageSystem),
+                link('Traffic', '/traffic', canManageSystem),
                 link('Recent traffic', '/traffic/recent', canManageSystem),
                 link('Live map', '/traffic/map', canManageSystem),
                 link('Blocklist', '/traffic/blocklist', canManageSystem),
@@ -86,9 +83,8 @@ function getDashboardNavigation(access: NavigationAccess): NavigationItem[] {
         ]),
         group('Infrastructure', [
             group('System', [
-                link('Overview', '/system'),
+                link('System', '/system'),
                 link('Containers', '/system/containers'),
-                link('Hosts', '/system/hosts', isAdmin),
             ]),
             group('Compute', [
                 link('Virtual Machines', '/vms', hasVMs),
@@ -97,7 +93,6 @@ function getDashboardNavigation(access: NavigationAccess): NavigationItem[] {
             group('Health', [
                 link('AI Metrics', '/system/ai', canManageSystem),
                 link('Rate Limits', '/system/rates', isAdmin),
-                link('Load Testing', '/load-testing', canManageSystem),
             ]),
             group('Data management', [
                 link('Database', '/db', isAdmin),
@@ -129,7 +124,6 @@ function getDashboardNavigation(access: NavigationAccess): NavigationItem[] {
         group('Organization', [
             link('Overview', '/organizations'),
             group('Settings & billing', [
-                link('Organization Settings', '/organizations/settings'),
                 link('Privacy & Retention', '/organizations/privacy'),
                 link('Subscription', '/subscription'),
             ]),
@@ -143,7 +137,6 @@ function getDashboardNavigation(access: NavigationAccess): NavigationItem[] {
             ]),
             group('Monitoring & activity', [
                 link('Events & Cases', '/organizations/events'),
-                link('Activity', '/organizations/activity'),
             ]),
         ]),
         group('Administration', [
@@ -190,7 +183,6 @@ export type WorkspaceSection = {
     statusFeed?: boolean
 }
 export type WorkspacePageDefinition = { path: string; requiresOrganization?: boolean; sections: WorkspaceSection[] }
-const vmFields: WorkspaceField[] = [['Status', 'status'], ['Reason', 'status_reason'], ['Host', 'primary_host'], ['System', 'config_image_description|config_image_os'], ['CPU cores', 'limits_cpu'], ['Memory', 'limits_memory'], ['IPv4', 'device_eth0_ipv4_address'], ['Created', 'created', 'date'], ['Last used', 'last_used', 'date']]
 const fileFields: WorkspaceField[] = [['Name', 'path|filename|alias|id'], ['Owner', 'owner'], ['Updated', 'timestamp|updated_at|updated|last_updated', 'date'], ['Content', 'content']]
 const logFields: WorkspaceField[] = [['Service', 'service|normalized.service'], ['Level', 'level|normalized.level|normalized.severity'], ['Message', 'message|normalized.message'], ['Host', 'host|normalized.host'], ['Time', 'created_at|event_timestamp', 'date'], ['Source', 'source']]
 const eventFields: WorkspaceField[] = [['Status', 'status'], ['Severity', 'severity'], ['Summary', 'summary|description'], ['Created', 'createdAt|firstSeenAt|alertedAt', 'date'], ['Updated', 'updatedAt', 'date']]
@@ -203,7 +195,6 @@ const definitions: WorkspacePageDefinition[] = [
         { label: 'Host', endpoint: 'system/snapshot', titlePath: 'systemTelemetry.system.os', fields: [['Operating system', 'systemTelemetry.system.os'], ['Load', 'systemTelemetry.system.load'], ['Memory used', 'systemTelemetry.system.memory.used', 'bytes'], ['Memory total', 'systemTelemetry.system.memory.total', 'bytes'], ['Memory usage', 'systemTelemetry.system.memory.percent', 'percent'], ['Disk', 'systemTelemetry.system.disk'], ['Temperature', 'systemTelemetry.system.temperature'], ['Processes', 'systemTelemetry.system.processes'], ['Updated', 'generated_at', 'date']] },
     ] },
     { path: '/system/containers', sections: [{ label: 'Containers', endpoint: 'docker', listPath: 'containers', titlePath: 'name', fields: [['Image', 'image'], ['State', 'state'], ['Status', 'status'], ['Health', 'health'], ['CPU', 'stats.cpu_percent|cpu', 'percent'], ['Memory', 'stats.memory_bytes|memory', 'bytes'], ['Restarts', 'restart_count'], ['Created', 'created_at', 'date']] }] },
-    ...['/vms', '/system/virtual-machines'].map(path => ({ path, sections: [{ label: 'Virtual machines', endpoint: 'vms/:userId', listPath: '', titlePath: 'name', fields: vmFields }] })),
     { path: '/status', sections: [
         // Use the same standalone monitoring feed as the website; the old API snapshot is retired.
         { label: 'Overview', endpoint: 'api/status?dashboard=true', origin: 'status', statusFeed: true, fields: [['Overall', 'overall'], ['Monitoring', 'monitoring'], ['Last verified', 'last_verified_at|generated_at', 'date'], ['History available', 'history_available']] },
@@ -223,12 +214,12 @@ const definitions: WorkspacePageDefinition[] = [
         const realtime = path === '/logs/realtime'
         const sections: WorkspaceSection[] = [{
             label: realtime ? 'Recent high severity logs' : dashboard ? 'Recent events' : 'Logs',
-            endpoint: `api/backend/logs/search?hours=24&hql=Logs%20%7C%20take%20${realtime ? 100 : 200}${dashboard ? '&stats=1' : '&paginate=1'}${realtime ? '&realtime=1&severity=high,critical' : ''}`,
-            origin: 'site' as const, listPath: 'rows', titlePath: 'normalized.message|id', fields: logFields, searchParam: 'search',
-            cursorPath: dashboard ? undefined : 'next_cursor', cursorParam: dashboard ? undefined : 'cursor',
+            endpoint: `logs/search?hours=24&hql=Logs%20%7C%20take%20${realtime ? 100 : 200}&paginate=1${realtime ? '&realtime=1&severity=high,critical' : ''}`,
+            listPath: 'rows', titlePath: 'normalized.message|id', fields: logFields, searchParam: 'search',
+            cursorPath: 'next_cursor', cursorParam: 'cursor',
         }]
         if (dashboard) {
-            const shared = { endpoint: sections[0].endpoint, origin: 'site' as const, searchParam: 'search' }
+            const shared = { endpoint: sections[0].endpoint.replace('&paginate=1', '&stats=1'), searchParam: 'search' }
             sections.unshift(
                 { ...shared, label: 'Overview', fields: [['Window (hours)', 'hours'], ['Generated', 'generated_at', 'date'], ['Processor updated', 'processing.updated_at', 'date'], ['Processing delay', 'processing.last_error'], ['Excluded from detection', 'processing.skipped_events'], ['Pending commands', 'processing.pending_commands.count'], ['Catchup remaining', 'processing.catchup.remaining'], ['Catchup processed', 'processing.catchup.processed'], ['Catchup updated', 'processing.catchup.updated_at', 'date'], ['Catchup error', 'processing.catchup.last_error']] },
                 { ...shared, label: 'Severity counts', listPath: 'counts', titlePath: 'severity', fields: [['Severity', 'severity'], ['Events', 'count']] },
@@ -237,7 +228,7 @@ const definitions: WorkspacePageDefinition[] = [
         }
         return { path, sections }
     }),
-    { path: '/logs/errors', sections: [{ label: 'Errors', endpoint: 'api/backend/logs/errors?limit=150', origin: 'site', listPath: 'errors', titlePath: 'message|error_code', fields: [...logFields, ['Status code', 'status_code'], ['Path', 'path'], ['Error code', 'error_code']] }] },
+    { path: '/logs/errors', sections: [{ label: 'Errors', endpoint: 'logs/errors?limit=150', listPath: 'errors', titlePath: 'message|error_code', fields: [...logFields, ['Status code', 'status_code'], ['Path', 'path'], ['Error code', 'error_code']] }] },
     ...['match', 'analysis', 'detection'].map(category => ({ path: `/rules/${category}`, requiresOrganization: true, sections: [{ label: `${category[0].toUpperCase()}${category.slice(1)} rules`, endpoint: `rules?view=list&category=${category}`, listPath: 'rules', titlePath: 'name|id', fields: [['Description', 'description'], ['Enabled', 'enabled'], ['Matches', 'hitCount'], ['Updated', 'updatedAt|updated_at', 'date']] as WorkspaceField[], detailEndpoint: 'rules/:id', detailKey: 'id', detailObjectPath: 'rule', detailFields: [['Name', 'name'], ['Description', 'description'], ['Enabled', 'enabled'], ['Stage', 'definition.stage'], ['Action', 'definition.action'], ['Query', 'definition.query']] as WorkspaceField[] }] })),
     { path: '/watchlists', requiresOrganization: true, sections: [{ label: 'Watchlists', endpoint: 'organizations/:organizationId/watchlists', listPath: 'watchlistItems', titlePath: 'value', fields: [['Kind', 'kind'], ['Status', 'status'], ['Notes', 'notes'], ['Tags', 'tags'], ['Created', 'createdAt', 'date'], ['Updated', 'updatedAt', 'date']] }] },
     { path: '/organizations/api-keys', requiresOrganization: true, sections: [{ label: 'API keys', endpoint: 'organizations/:organizationId/api-keys', listPath: 'apiKeys', titlePath: 'name', fields: [['Prefix', 'keyPrefix|key_prefix', 'masked'], ['Enabled', 'enabled'], ['Expires', 'expiresAt|expires_at', 'date'], ['Last used', 'lastUsedAt|last_used_at', 'date']] }] },
@@ -250,32 +241,35 @@ const definitions: WorkspacePageDefinition[] = [
         { label: 'Events', endpoint: 'api/findings/alerts', origin: 'site', listPath: 'alerts|items|results', titlePath: 'title|id', fields: eventFields },
         ...caseSections,
     ] },
-    { path: '/organizations/activity', requiresOrganization: true, sections: [{ label: 'Recent events', endpoint: 'api/findings/alerts', origin: 'site', listPath: 'alerts|items|results', titlePath: 'title|id', fields: eventFields }, ...caseSections.map(section => ({ ...section, label: `Recent ${section.label.toLowerCase()}` }))] },
 ]
 
-export function workspacePageDefinition(path: string) {
-    const canonical = path === '/shares' ? '/repositories' : path === '/organizations/watchlists' ? '/watchlists' : path
-    return definitions.find(page => page.path === canonical)
+export function workspacePageDefinition(path: string, service?: string) {
+    const canonical = path === '/shares' || path === '/projects' ? '/repositories' : path === '/organizations/watchlists' ? '/watchlists' : path
+    const page = definitions.find(page => page.path === canonical)
+    if (!service || page?.path !== '/logs/search') return page
+    return { ...page, sections: page.sections.map(section => ({ ...section, endpoint: section.endpoint + '&service=' + encodeURIComponent(service) })) }
 }
 export type SiteNavigationItem = {
     label: string
     path?: string
     tab?: keyof RootTabParamList
     items?: SiteNavigationItem[]
+    shortcuts?: SiteNavigationItem[]
     opensWebsite?: boolean
 }
 
 export function menuLayout(pages: SiteNavigationItem[]) {
+    const status = pages.find(group => group.label === 'Workspace')?.items?.find(item => item.path === '/status')
     const support = pages.find(group => group.label === 'Communication')?.items?.find(item => item.path === '/support')
     const links = pages.find(group => group.label === 'Resources')?.items ?? []
     const apiDocs = links.find(item => item.path === '/api')
     const resources = links.filter(item => item.path !== '/api' && item.path !== '/api/openapi')
     const groups = pages.filter(group => group.label !== 'Resources').map(group =>
-        group.label === 'Communication' && group.items
-            ? { ...group, items: group.items.filter(item => item !== support) }
+        group.items
+            ? { ...group, items: group.items.filter(item => item !== support && item !== status) }
             : group
     ).filter(group => !group.items || group.items.length > 0)
-    return { groups, support, apiDocs, resources }
+    return { groups, support, apiDocs, resources, status }
 }
 
 export function menuSections(groups: SiteNavigationItem[]) {
@@ -287,7 +281,6 @@ export function menuSections(groups: SiteNavigationItem[]) {
         const items = group.items.map(section => {
             if (!section.items) return section
             const infrastructure = group.label === 'Infrastructure'
-            if (infrastructure && section.label === 'System') return { ...section, items: section.items.filter(item => item.path !== '/system/hosts') }
             if (!infrastructure && section.label === 'Investigations') return { ...section, items: section.items.filter(item => item.path !== '/ti') }
             if (section.label === (infrastructure ? 'Compute' : 'Monitoring')) {
                 return { ...section, items: section.items.filter(item => item.path !== '/system/virtual-machines' && item.path !== '/vms') }
@@ -305,15 +298,27 @@ export function siteNavigation(userId: string, access?: Omit<NavigationAccess, '
 
 export function siteNavigationFromSections(userId: string, sections: NavigationItem[]): SiteNavigationItem[] {
     const tabs: Record<string, keyof RootTabParamList> = { '/': 'Home', '/mail': 'Mail', '/notes': 'Notes', '/gallery': 'Images', '/upload': 'Images', '/vms': 'VirtualMachines', '/system/virtual-machines': 'VirtualMachines', '/scan': 'Scan', '/organizations': 'Organizations', '/organizations/team': 'Organizations', '/organizations/settings': 'Organizations', '/automation/health': 'Automations', '/automation/cron': 'Automations' }
+    const labels = new Map([['/traffic', 'Traffic'], ['/system', 'System'], ['/organizations', 'Organization overview']])
+    const reserved = new Set(['/dashboard', '/studio', '/projects', '/repositories', '/shares', '/ti/profiles', '/organizations/activity', '/system/hosts', '/logs/search', '/load-testing', '/organizations/settings'])
+    const include = (item: NavigationItem) => !reserved.has(item.href?.split(/[?#]/)[0] || '')
+    function sheetLinks(items: NavigationItem[]): NavigationItem[] {
+        return items.flatMap(child => child.items ? sheetLinks(child.items) : child)
+    }
     const convert = (item: NavigationItem): SiteNavigationItem => {
-        if (item.items) return { label: item.label, items: item.items.map(convert) }
+        // The website nests larger workbooks under successive “More sheets” groups.
+        const sheets = item.label === 'Thesis' && item.items ? sheetLinks(item.items) : []
+        if (sheets.length && sheets.every(child => child.href?.split('?')[0] === '/thesis')) return {
+            label: 'Thesis', path: '/thesis', tab: 'Tools',
+            shortcuts: sheets.filter(child => child.href?.startsWith('/thesis?sheet=')).map(child => ({ label: child.label, path: child.href, tab: 'Tools' })),
+        }
+        if (item.items) return { label: item.label, items: item.items.filter(include).map(convert) }
         const path = item.href || ''
         const tab = tabs[path] || (path === '/watchlists' || path === '/organizations/watchlists' ? 'Watchlists' : path.startsWith(`/profile/${userId}`) ? 'Profile' : nativeToolForPath(path) ? 'Tools' : undefined)
         const supported = tab || workspacePageDefinition(path)
-        return { label: item.label, path, ...(tab ? { tab } : {}), ...(!supported ? { opensWebsite: true } : {}) }
+        return { label: labels.get(path) ?? item.label, path, ...(tab ? { tab } : {}), ...(!supported ? { opensWebsite: true } : {}) }
     }
     return [
-        { label: 'Workspace', items: [{ label: 'Home', path: '/', tab: 'Home' }, { label: 'Scan documents', path: '/scan', tab: 'Scan' }, { label: 'Service status', path: '/status' }] },
-        ...sections.map(convert),
+        { label: 'Workspace', items: [{ label: 'Home', path: '/', tab: 'Home' }, { label: 'Scan documents', path: '/scan', tab: 'Scan' }, { label: 'Projects', path: '/projects' }, { label: 'Studio', path: '/studio', tab: 'Tools' }, { label: 'Service status', path: '/status' }] },
+        ...sections.filter(include).map(convert),
     ]
 }

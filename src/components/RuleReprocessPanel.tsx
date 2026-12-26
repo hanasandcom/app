@@ -1,10 +1,11 @@
+import { CompactTabs } from './CompactControls'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, View } from 'react-native'
 import type { AppSettings } from '../types'
 import type { OrganizationRule, RuleDraft } from '../lib/organization-rules'
 import { canConfirmReprocessing, canEditTuningInput, cancelRuleReprocessing, loadRuleReprocessing, lockReprocessReview, previewTuningRule, startRuleReprocessing, tuningWindow, TuningError, type ReprocessState, type TuningAccess, type TuningPreview, type TuningRange, type TuningWindow } from '../lib/rule-tuning'
 import { GlassCard, InlineNotice, PillButton, SectionTitle } from './ui'
-import { TuningChoices, TuningPreviewResults, TuningText, tuningRanges, useTuningHostBoundary } from './RuleTuningEditor'
+import { TuningPreviewResults, TuningText, tuningRanges, useTuningHostBoundary } from './RuleTuningEditor'
 
 export function RuleReprocessPanel({ settings, access, rule, signal, disabled, onBusy, onDenied, onUncertain, onComplete }: {
     settings: AppSettings; access: TuningAccess; rule: OrganizationRule; signal: AbortSignal; disabled: boolean
@@ -115,29 +116,25 @@ export function RuleReprocessPanel({ settings, access, rule, signal, disabled, o
         ])
     }
     return <GlassCard style={{ gap: 12 }}>
-        <SectionTitle title='Existing logs' eyebrow={`Saved version ${rule.version}`} body='Reprocessing is a separate destructive operation on stored logs.' />
-        <TuningText>{rule.name}</TuningText>
+        <SectionTitle title='Existing logs' body={rule.name + ' · v' + rule.version} />
         <InlineNotice message={error} />
-        <PillButton key={'Refresh job status:' + hostKey} label='Refresh job status' disabled={busy} onPress={() => {
-            if (!mounted.current || signal.aborted || pending.current || inputGeneration.current !== renderedGeneration) return
-            renewHosts(); epoch.current++; inputGeneration.current++; setRefresh(value => value + 1)
-        }} />
-        <TuningText>{state?.existing ? `${state.existing.count.toLocaleString()} matching logs in the preview · ${state.existing.bytes.toLocaleString()} row bytes` : 'Existing match estimate unavailable.'}</TuningText>
-        <TuningChoices nativeKey={hostKey} label='Range · hours or all stored logs' options={tuningRanges} value={range} disabled={unavailable || !!job} onChange={changeRange} />
-        <PillButton key={'Check saved-rule matches:' + hostKey} label='Check saved-rule matches' disabled={unavailable || !!job || !state} onPress={() => void check()} />
+        {state?.existing && <TuningText>{state.existing.count.toLocaleString()} matches · {state.existing.bytes.toLocaleString()} B</TuningText>}
+        {!job && <CompactTabs key={hostKey} labels={['1h', '24h', '7d', 'All']} selected={tuningRanges.indexOf(range)}
+            onSelect={index => { if (!unavailable) changeRange(tuningRanges[index]) }} />}
+        {!job && <PillButton key={'Check saved-rule matches:' + hostKey} label='Preview matches' disabled={unavailable || !!job || !state} onPress={() => void check()} />}
         {preview && <>
-            <TuningPreviewResults preview={preview} conditions={rule.definition.conditions || []} />
-            <PillButton key={'Check more saved-rule matches:' + hostKey} label='Check more saved-rule matches' disabled={unavailable || !preview.cursor} onPress={() => void check(true)} />
-            <PillButton key={`acknowledge:${hostKey}`} label={acknowledged ? 'Deletion acknowledged' : 'Acknowledge permanent deletion of matching Low logs and originals'} disabled={unavailable}
+            <TuningPreviewResults disabled={unavailable || !!error || acknowledged || !!job} load={() => void check(true)} preview={preview} conditions={rule.definition.conditions || []} />
+            <TuningText>Matching Low logs and their originals will be permanently deleted.</TuningText>
+            <PillButton key={`acknowledge:${hostKey}`} label={acknowledged ? 'Deletion acknowledged' : 'Acknowledge deletion'} disabled={unavailable}
                 onPress={acknowledge} />
         </>}
-        <PillButton key={'Review apply to existing logs:' + hostKey} label='Review apply to existing logs' tone='danger' disabled={unavailable || !acknowledged || !preview || !state || !!job} onPress={() => review()} />
-        {job && <PillButton key={'Review stop reprocessing:' + hostKey} label='Review stop reprocessing' tone='danger' disabled={unavailable} onPress={() => review(true)} />}
-        {!state?.jobs.length && <TuningText>No recorded runs.</TuningText>}
+        {preview && !job && <PillButton key={'Review apply to existing logs:' + hostKey} label='Review deletion' tone='danger' disabled={unavailable || !acknowledged || !preview || !state || !!job} onPress={() => review()} />}
+        {job && <PillButton key={'Review stop reprocessing:' + hostKey} label='Review stop' tone='danger' disabled={unavailable} onPress={() => review(true)} />}
+
         {state?.jobs.map(item => <View key={item.id} style={{ gap: 4 }}>
             <TuningText>{item.status} · version {item.rule_version} · {new Date(item.created_at).toLocaleString()}</TuningText>
             <TuningText>{item.scanned} checked · {item.matched} matched · {item.removed_events} events removed · {item.removed_sources} originals removed · {item.protected} protected matches kept</TuningText>
-            {!!item.error && <TuningText>Run reported an error. Refresh and review its status.</TuningText>}
+            {!!item.error && <TuningText>Job error. Pull down to update.</TuningText>}
             <TuningText>Updated {new Date(item.updated_at).toLocaleString()}</TuningText>
         </View>)}
     </GlassCard>

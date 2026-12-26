@@ -12,7 +12,7 @@ import { visibleVmIds } from '../lib/chat-vm'
 import { AiInfrastructureCard } from '../components/AiInfrastructureCard'
 import { desktopFallback, needsDesktop } from '../lib/desktop-intent'
 import { LiveBrowser, updateBrowsers, type BrowserView } from '../components/LiveBrowser'
-import { shortcutDefault, shortcutExpired, shortcutRoutes } from '../lib/shortcut-routes'
+import { chatChoices, shortcutExpired, shortcutRoutes } from '../lib/shortcut-routes'
 import type { SiteNavigationItem } from '../data/site-navigation'
 import { HostPowerControls } from '../features/virtual-machines/HostPowerControls'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -376,14 +376,15 @@ export function HomeScreen({
     }, [accountScope, membershipRevision])
 
     useEffect(() => {
-        if (!historyLoadFailed && membershipStatus !== 'error') return
+        if (!historyLoadFailed && membershipStatus !== 'error' && portalHistory.status !== 'error') return
         const timer = setInterval(() => {
             if (!isFocused || AppState.currentState !== 'active') return
+            if (portalHistory.status === 'error') setPortalRevision(value => value + 1)
             if (historyLoadFailed && !workspaceLoading && !submittingRef.current) setWorkspaceRevision(value => value + 1)
             if (membershipStatus === 'error' && !membershipRequestInFlight.current) setMembershipRevision(value => value + 1)
         }, 5000)
         return () => clearInterval(timer)
-    }, [historyLoadFailed, accountScope, workspaceScope, workspaceLoading, membershipStatus, isFocused])
+    }, [historyLoadFailed, accountScope, workspaceScope, workspaceLoading, membershipStatus, portalHistory.status, isFocused])
 
     useEffect(() => { if (membershipStatus === 'nonmember') setSelectedAgent('hanasand') }, [membershipStatus])
 
@@ -916,8 +917,15 @@ export function HomeScreen({
             return
         }
         recordActivity()
-        const direct = shortcutDefault(routes)
-        if (!askAi && direct) return selectRoute(direct)
+        const choices = !askAi && !promptImages.length ? chatChoices(routeItems, trimmed, shortcut) : []
+        if (choices.length === 1) return selectRoute(choices[0])
+        if (choices.length > 1) {
+            Alert.alert('Open Health', undefined, [
+                ...choices.map(item => ({ text: item.label, onPress: () => selectRoute(item) })),
+                { text: 'Cancel', style: 'cancel' },
+            ])
+            return
+        }
         if (!askAi && !promptImages.length && onNavigate(trimmed)) { setPrompt(''); return }
         const id = selectedConversationRef.current
         const currentContextReady = aiConversationContextReady(accountScope, id, persistedConversationIds.current.has(id), membership, portalHistory)
@@ -1064,11 +1072,13 @@ export function HomeScreen({
         if (promptFocused) Keyboard.dismiss()
     }
     const historyStatus = historyState !== 'ready' && <ChatHistoryStatus compact={!!latestMessages.length || keyboardVisible}
-        error={historyState === 'failed' ? historyError : ''} disabled={busy} retry={() => {
-            if (historyLoadFailed) setWorkspaceRevision(value => value + 1)
-            if (membershipStatus === 'error') setMembershipRevision(value => value + 1)
-            if (portalHistory.status === 'error') setPortalRevision(value => value + 1)
-        }} />
+        error={historyState === 'failed' ? historyError : ''} />
+    function refreshHistory() {
+        if (busy || call.active || submittingRef.current || workspaceLoading) return
+        if (membershipStatus === 'error') setMembershipRevision(value => value + 1)
+        if (portalHistory.status === 'error') setPortalRevision(value => value + 1)
+        if (historyLoadFailed || !historyError) setWorkspaceRevision(value => value + 1)
+    }
     const floatHeader = !shortcut && !!latestMessages.length && !workspaceLoading && !workspaceError &&
         !historyLoadFailed && contextReady && !readOnly && !portalError && membershipStatus !== 'error' && portalHistory.status !== 'error'
 
@@ -1118,7 +1128,13 @@ export function HomeScreen({
                                 // The list is inverted, so bottom padding clears the header above the oldest turn.
                                 contentContainerStyle={[styles.chatContent, floatHeader && { paddingBottom: headerHeight + 6 }]}
                                 data={latestMessages.slice().reverse()}
-                                inverted
+                                inverted={latestMessages.length > 0}
+                                refreshing={false}
+                                onRefresh={!latestMessages.length ? refreshHistory : undefined}
+                                onScrollEndDrag={event => {
+                                    const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent
+                                    if (latestMessages.length && contentOffset.y > Math.max(0, contentSize.height - layoutMeasurement.height) + 70) refreshHistory()
+                                }}
                                 showsVerticalScrollIndicator={false}
                                 onScroll={event => reportBottomBarScroll?.(event.nativeEvent.contentOffset.y, true)}
                                 scrollEventThrottle={100}

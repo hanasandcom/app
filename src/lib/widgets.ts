@@ -31,8 +31,15 @@ export function widgetRequest(raw: string, snapshot: Snapshot, now: number) {
     } catch { return }
 }
 
+const legacyPages = new Map([
+    ['overview', '/organizations'], ['repositories', '/projects'], ['repos', '/projects'], ['actor profiles', '/findings/actors'],
+    ['activity', '/organizations/events'], ['organization activity', '/organizations/events'], ['organization settings', '/organizations'],
+    ['load testing', '/test'], ['hosts', '/vms'], ['search', '/logs'], ['system · overview', '/system'],
+    ['traffic · overview', '/traffic'], ['traffic overview', '/traffic'], ['api reference', '/api'], ['thesis', '/thesis'],
+])
+
 export function widgetPage(routes: SiteNavigationItem[], label: string) {
-    return shortcutDefault(shortcutRoutes(routes, label))
+    return shortcutDefault(shortcutRoutes(routes, legacyPages.get(label.trim().toLowerCase()) ?? label))
 }
 
 export function parseLayout(raw: string, snapshot: Snapshot, routes: SiteNavigationItem[], newId: string): Layout | undefined {

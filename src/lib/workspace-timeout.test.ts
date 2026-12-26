@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import { workspaceRequestTimeoutMs } from './workspace-timeout'
 
-test('only the exact website Errors GET receives the bounded cold-read budget', () => {
+test('only the exact Errors GET receives the bounded cold-read budget', () => {
+    expect(workspaceRequestTimeoutMs({ endpoint: 'logs/errors?limit=150' })).toBe(45_000)
     for (const endpoint of ['api/backend/logs/errors', '/api/backend/logs/errors?limit=150']) {
         expect(workspaceRequestTimeoutMs({ endpoint, origin: 'site' })).toBe(45_000)
         expect(workspaceRequestTimeoutMs({ endpoint, origin: 'site' }, 'POST')).toBe(20_000)
