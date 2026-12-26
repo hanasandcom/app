@@ -241,3 +241,18 @@ it('loads project trees and files using scoped API requests', async () => {
     await fetchWorkspaceSection(settings, files, signal, file.id)
     expect(requests[1].url).toBe('https://api.example.test/api/share/file1?organizationId=synthetic-org')
 })
+
+it('polls dedicated Logs for new events with the selected organization and no severity restriction', async () => {
+    const production = { ...settings, apiBaseUrl: 'https://api.hanasand.com/api' }
+    const section = workspacePageDefinition('/logs/realtime')!.sections[0]
+    for (const id of ['older', 'newer']) {
+        response = () => Response.json({ rows: [{ id, normalized: { severity: 'low' } }] })
+        const payload = await fetchWorkspaceSection(production, section, new AbortController().signal)
+        const url = new URL(requests.at(-1)!.url)
+        expect(url.origin).toBe('https://logs.hanasand.com')
+        expect(url.searchParams.get('organizationId')).toBe(settings.selectedOrganizationId!)
+        expect(url.searchParams.get('rowsOnly')).toBe('1')
+        expect(url.searchParams.has('severity')).toBe(false)
+        expect(workspaceRows(payload, section)).toMatchObject([{ id }])
+    }
+})

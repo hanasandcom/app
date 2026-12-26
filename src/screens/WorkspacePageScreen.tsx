@@ -61,6 +61,10 @@ export function workspaceRequestUrl(settings: AppSettings, definition: Workspace
         .replace(':id', encodeURIComponent(detailId || ''))
     const base = definition.origin === 'status' ? 'https://status.hanasand.com' : definition.origin === 'site' ? settings.siteBaseUrl : settings.apiBaseUrl
     const url = new URL(`${base.replace(/\/+$/, '')}/${endpoint.replace(/^\/+/, '')}`)
+    if (url.origin === 'https://api.hanasand.com' && url.pathname === '/api/logs/search') {
+        url.hostname = 'logs.hanasand.com'
+        if (url.searchParams.get('paginate') === '1') url.searchParams.set('rowsOnly', '1')
+    }
     if (url.protocol !== 'https:') throw new Error('Workspace services require a secure HTTPS connection.')
     if (organizationId && definition.origin !== 'status') url.searchParams.set('organizationId', organizationId)
     if (search && definition.searchParam) url.searchParams.set(definition.searchParam, search)
@@ -290,7 +294,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
         const refresh = () => {
             if (!readingHistory.current && !pageController.current && AppState.currentState === 'active') setRevision(value => value + 1)
         }
-        const timer = setInterval(refresh, path === '/logs/realtime' && !serverSearch ? 10_000 : 30_000)
+        const timer = setInterval(refresh, path === '/logs/realtime' && !serverSearch ? 5_000 : 30_000)
         const listener = AppState.addEventListener('change', refresh)
         return () => { clearInterval(timer); listener.remove() }
     }, [refreshList, path, serverSearch])
@@ -429,7 +433,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
         onScroll={event => {
             if (selected || !autoRefresh) return
             // Keep the current cursor chain intact while reading older records.
-            readingHistory.current = event.nativeEvent.contentOffset.y > 0
+            readingHistory.current = event.nativeEvent.contentOffset.y > 8
         }}
         refreshing={pulling || detailLoading} onRefresh={authenticated && definition && !needsOrganization ? () => {
             if (selected && !detailLoading) setSelected({ ...selected })
