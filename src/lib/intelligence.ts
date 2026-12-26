@@ -46,8 +46,13 @@ export function activityIncident(value: unknown) {
     const entry = object(value)
     const id = text(entry.id)
     if (!id) throw new Error('Invalid incident.')
-    const title = text(entry.title).trim()
-    const summary = text(entry.summary).trim()
+    const originalTitle = text(entry.title).trim()
+    const claim = originalTitle.replace(/^(?:RansomLook Recent|Ransomware\.live Victim Feed)\s*/i, '').replace(/^[^\p{L}\p{N}]+/u, '')
+        .match(/^(.+?)\s+has (?:just )?(?:published|posted) a new victim\s*:\s*(.+)$/i)
+    const title = claim ? `${claim[1].trim()} claims to have breached ${claim[2].trim()}` : originalTitle
+    const rawSummary = text(entry.summary).trim()
+    const summary = claim && (rawSummary.includes(originalTitle) || /post_title:|has (?:just )?(?:published|posted) a new victim/i.test(rawSummary))
+        ? '' : rawSummary
     const actor = entry.reviewState === 'confirmed' ? text(object(entry.actorAttribution).canonicalName) : ''
     return { id, title, actor, lastSeenAt: text(entry.firstSeenAt), reviewState: text(entry.reviewState),
         summary: summary === title || /^A victim listing was observed on the .* source\. This is the source's claim/.test(summary) ? '' : summary }
