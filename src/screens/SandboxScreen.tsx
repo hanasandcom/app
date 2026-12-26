@@ -1,7 +1,7 @@
 import { ReadRetry } from '../components/ReadRetry'
 import { ScrollMore } from '../components/ScrollMore'
-import { useCallback, useRef, useState } from 'react'
-import { ActivityIndicator, AppState, Image, Keyboard, Pressable, View } from 'react-native'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, AppState, Image, Keyboard, Modal, Pressable, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { randomUUID } from 'expo-crypto'
 import { Activity, Globe, History, Play, Square, VenetianMask } from 'lucide-react-native'
@@ -11,7 +11,7 @@ import { LiveBrowser, type BrowserView } from '../components/LiveBrowser'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, PillButton, Screen, SectionTitle } from '../components/ui'
 import { useAppTheme } from '../theme/context'
-import { appendSandboxHistory, refreshSandboxHistory, sandboxHistory, SandboxAccessError, sandboxBroker, sandboxCommands, sandboxFrame, sandboxOverview, sandboxTarget, triageTools } from '../lib/native-sandbox'
+import { appendSandboxHistory, refreshSandboxHistory, sandboxHistory, SandboxAccessError, sandboxBroker, sandboxCommands, sandboxFrame, sandboxOverview, sandboxReport, sandboxTarget, triageTools } from '../lib/native-sandbox'
 
 type Overview = Awaited<ReturnType<typeof sandboxOverview>>
 type Capture = { name: string; title: string; image?: string }
@@ -39,6 +39,26 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
     const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const heartbeat = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
     const [focus, setFocus] = useState<{ id: number; editable: boolean }>()
+    const [report, setReport] = useState<Record<string, any> | null>(null)
+    const [reportOpen, setReportOpen] = useState(false)
+    const [reportError, setReportError] = useState('')
+    const reportRead = useRef<AbortController | null>(null)
+    const sessionId = useRef('')
+    useEffect(() => () => { reportRead.current?.abort() }, [])
+    async function openReport(id: string) {
+        reportRead.current?.abort()
+        const controller = new AbortController()
+        reportRead.current = controller
+        sessionId.current = id
+        setReportOpen(true); setReport(null); setReportError('')
+        const timer = setTimeout(() => controller.abort(), 15000)
+        try {
+            const result = await sandboxReport(settings, id, controller.signal)
+            if (reportRead.current === controller) setReport(result)
+        } catch {
+            if (reportRead.current === controller) setReportError('Could not load this session summary. Open the run again to retry.')
+        } finally { clearTimeout(timer) }
+    }
     const attempt = useRef(0)
     const stop = useCallback(() => {
         attempt.current++
@@ -99,6 +119,7 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
         setFocus(undefined)
         let latestFrame = 0
         const id = 'regular-' + randomUUID()
+        sessionId.current = id
         const current = ++attempt.current
         const url = sandboxBroker + id
         let channel: WebSocket
@@ -117,7 +138,7 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
         setRunning(true); setProblem(''); setCaptures({})
         function finish(reason = '') {
             if (socket.current !== channel) return
-            stop(); setProblem(reason); void refresh()
+            stop(); setProblem(reason); void refresh(); void openReport(id)
         }
         timeout.current = setTimeout(() => finish('The browser took too long to start.'), 60_000)
         channel.onopen = () => {
@@ -178,7 +199,7 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
             {running ? <>
                 {preview ? <LiveBrowser focus={focus} row={preview} theme={theme} send={send} norwegian={settings.language === 'nb'} />
                     : <View style={row}><ActivityIndicator color={theme.accent} /><Text style={muted}>Opening isolated browser…</Text></View>}
-                <Pressable accessibilityRole='button' onPress={() => { stop(); void refresh() }}
+                <Pressable accessibilityRole='button' onPress={() => { const id = sessionId.current; stop(); void refresh(); if (id) void openReport(id) }}
                     style={{ ...row, minHeight: 44, justifyContent: 'center', backgroundColor: theme.surfaceStrong, borderRadius: 22 }}>
                     <Square size={16} color={theme.danger} /><Text style={{ color: theme.danger, fontWeight: '600' }}>End session</Text>
                 </Pressable>
@@ -222,18 +243,34 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
                 </View>)}
             </View>
             {!data.runs.length && data.nextOffset === null && <Text style={muted}>No runs yet</Text>}
-            {data.runs.map(run => <GlassCard key={run.id} style={{ gap: 6 }}>
+            {data.runs.map(run => <Pressable key={run.id} accessibilityRole="button" accessibilityLabel={"Open summary for " + (run.title || run.target)} onPress={() => void openReport(run.id)}><GlassCard style={{ gap: 6 }}>
                 <Text numberOfLines={2} style={{ color: theme.text, fontWeight: '600' }}>{run.title || new URL(run.target).hostname}</Text>
                 <Text numberOfLines={2} style={muted}>{run.target}</Text>
                 <View style={{ ...row, justifyContent: 'space-between' }}>
                     <Text style={{ ...muted, flex: 1 }}>{[run.status, Number.isFinite(Date.parse(run.started)) && new Date(run.started).toLocaleDateString()].filter(Boolean).join(' · ')}</Text>
                     <PillButton small label='Use URL' disabled={running} onPress={() => setTarget(run.target)} />
                 </View>
-            </GlassCard>)}
+            </GlassCard></Pressable>)}
             {data.nextOffset !== null && (pageError
                 ? <ReadRetry disabled={loading} read={() => void refresh(false, data.nextOffset!)} />
                 : <ScrollMore remote disabled={loading} load={() => void refresh(false, data.nextOffset!)} />)}
             {paging && <ActivityIndicator accessibilityLabel='Loading older runs' color={theme.accent} />}
         </>}
+        <Modal visible={reportOpen} animationType='slide' onRequestClose={() => { reportRead.current?.abort(); setReportOpen(false) }}>
+            <Screen title='Session summary' right={<PillButton small label='Close' onPress={() => { reportRead.current?.abort(); setReportOpen(false) }} />}>
+                {!!reportError && <><InlineNotice message={reportError} /><PillButton label='Retry' small onPress={() => void openReport(sessionId.current)} /></>}
+                {!report && !reportError && <ActivityIndicator color={theme.accent} />}
+                {report && <GlassCard style={{ gap: 10 }}>
+                    <SectionTitle title={typeof report.title === 'string' ? report.title : 'Browser session'} />
+                    {['target', 'finalUrl', 'exportedAt'].map(key => typeof report[key] === 'string' ? <Text key={key} selectable style={muted}>{report[key]}</Text> : null)}
+                    {typeof report.status?.run === 'string' && <Text style={muted}>{report.status.run}</Text>}
+                    {typeof report.summary === 'string' && <Text selectable style={{ color: theme.text }}>{report.summary}</Text>}
+                </GlassCard>}
+                {Array.isArray(report?.captures) && report.captures.map((capture: any, index: number) => <GlassCard key={index} style={{ gap: 8 }}>
+                    <Text style={{ color: theme.text }}>{typeof capture.title === 'string' ? capture.title : capture.kind === 'tool' ? 'Tool capture' : 'Page capture'}</Text>
+                    {typeof capture.image === 'string' && capture.image.startsWith('/9j/') && capture.image.length < 4000000 && <Image resizeMode='contain' style={{ width: '100%', aspectRatio: 1.6 }} source={{ uri: 'data:image/jpeg;base64,' + capture.image }} />}
+                </GlassCard>)}
+            </Screen>
+        </Modal>
     </Screen>
 }

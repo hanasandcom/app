@@ -109,3 +109,8 @@ export function sandboxCommands(event: object): object[] {
     if (type === 'text' && typeof text === 'string') return [{ type: 'insert_text', text: text.slice(0, 1024) }]
     return []
 }
+
+export async function sandboxReport(settings: AppSettings, id: string, signal: AbortSignal) {
+    if (!id || id.length > 200) throw new Error('Invalid Sandbox run.')
+    return getSandbox(settings, 'runs/' + encodeURIComponent(id) + '/report', signal)
+}
