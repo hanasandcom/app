@@ -1,6 +1,7 @@
+import { findingTime } from '../../lib/findings'
 import { IncrementalRows } from '../../components/IncrementalRows'
 import { IconAction } from '../../components/CompactControls'
-import { ChevronLeft, Plus, RotateCcw, Trash2, ChevronDown, ChevronUp } from 'lucide-react-native'
+import { Check, CalendarDays, UserRound, Layers, ChevronLeft, Plus, RotateCcw, Trash2, ChevronDown, ChevronUp } from 'lucide-react-native'
 import { useState } from 'react'
 import { Alert, Pressable, View } from 'react-native'
 import { Text } from '../../components/LocalizedText'
@@ -19,6 +20,10 @@ export function ApiKeyEditor({ apiKey, routes, tiers, owners, disabled, onSave, 
     })
     const [metadata, setMetadata] = useState(false)
     const [choosingOwner, setChoosingOwner] = useState(false)
+    const [editingExpiry, setEditingExpiry] = useState(false)
+    const owner = owners.find(item => item.id === draft.ownerId)
+    const ownerLabel = owner?.name && owner.name !== draft.ownerId ? owner.name : owner?.email ||
+        (draft.ownerId.length > 16 ? draft.ownerId.slice(0, 7) + '…' + draft.ownerId.slice(-6) : draft.ownerId)
     const [query, setQuery] = useState('')
     const [selectedScope, setSelectedScope] = useState<string | null>(null)
     const [error, setError] = useState('')
@@ -32,15 +37,22 @@ export function ApiKeyEditor({ apiKey, routes, tiers, owners, disabled, onSave, 
         catch (cause) { setError(cause instanceof Error ? cause.message : 'Check the key fields.') }
     }
     return <>
-        <GlassCard style={{ gap: 12 }}>
+        <GlassCard style={{ gap: 8 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <IconAction icon={ChevronLeft} label='Back to keys' onPress={onClose} />
                 <Pressable disabled={!apiKey} accessibilityRole='button' accessibilityState={{ expanded: metadata }}
                     onPress={() => setMetadata(!metadata)} style={{ flex: 1 }}>
-                    <Text style={{ color: theme.text, fontSize: 18, fontWeight: '600' }}>{apiKey ? 'Edit key' : 'New key'}</Text>
-                    {apiKey && <RateText>{apiKey.keyPrefix} · {apiKey.organizationId || 'Personal'} {metadata ? '⌃' : '⌄'}</RateText>}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={{ color: theme.text, fontSize: 18, fontWeight: '600' }}>{apiKey ? 'Edit key' : 'New key'}</Text>
+                        {apiKey && (metadata ? <ChevronUp size={16} color={theme.textMuted} /> : <ChevronDown size={16} color={theme.textMuted} />)}
+                    </View>
                 </Pressable>
-                {apiKey && <>
+                <IconAction icon={Check} label={apiKey ? 'Review changes' : 'Review new key'} disabled={disabled} onPress={save} />
+            </View>
+            {metadata && apiKey && <>
+                <RateText>{apiKey.keyPrefix} · {apiKey.organizationId || 'Personal'}</RateText>
+                <RateText>Owner · {draft.ownerId}</RateText>
+                <View style={{ flexDirection: 'row', gap: 12 }}>
                     <IconAction icon={RotateCcw} label='Reset draft' disabled={disabled} onPress={() => Alert.alert('Discard changes?', 'Restore the last loaded key and scopes.', [
                         { text: 'Cancel', style: 'cancel' },
                         { text: 'Discard', style: 'destructive', onPress: () => {
@@ -48,18 +60,18 @@ export function ApiKeyEditor({ apiKey, routes, tiers, owners, disabled, onSave, 
                         } },
                     ])} />
                     <IconAction icon={Trash2} label='Delete key permanently' danger disabled={disabled} onPress={() => onDelete(apiKey)} />
-                </>}
-            </View>
-            {metadata && apiKey && <>
+                </View>
                 {Object.entries({ Created: apiKey.createdAt, Updated: apiKey.updatedAt, 'Last used': apiKey.lastUsedAt }).map(([label, date]) =>
-                    date ? <RateText key={label}>{label} · {new Date(date).toLocaleString()}</RateText> : null)}
+                    date ? <RateText key={label}>{label} · {findingTime(date)}</RateText> : null)}
             </>}
             <RateField label='Key name' value={draft.name} onChange={(name) => setDraft({ ...draft, name })} disabled={disabled} />
             <RateField label='Description' value={draft.description} onChange={(description) => setDraft({ ...draft, description })} disabled={disabled} />
             <Pressable accessibilityRole='button' accessibilityState={{ expanded: choosingOwner }} disabled={disabled}
                 style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 8 }}
                 onPress={() => { setQuery(''); setChoosingOwner(!choosingOwner) }}>
-                <Text style={{ flex: 1, color: theme.text }}>Owner · {owners.find(owner => owner.id === draft.ownerId)?.name || draft.ownerId || 'Choose account'}</Text>
+                <UserRound size={17} color={theme.textMuted} />
+                <Text style={{ color: theme.textMuted }}>Owner</Text>
+                <Text numberOfLines={1} style={{ flex: 1, textAlign: 'right', color: theme.text }}>{ownerLabel || 'Choose account'}</Text>
                 {choosingOwner ? <ChevronUp color={theme.textMuted} size={18} /> : <ChevronDown color={theme.textMuted} size={18} />}
             </Pressable>
             {choosingOwner && !disabled && <>
@@ -71,16 +83,38 @@ export function ApiKeyEditor({ apiKey, routes, tiers, owners, disabled, onSave, 
                     <RateText>{owner.email || owner.id}</RateText>
                 </Pressable>} />
             </>}
-            <RateField label='Expiry (ISO date or timestamp)' value={draft.expiresAt} onChange={(expiresAt) => setDraft({ ...draft, expiresAt })} placeholder='2027-12-31T23:59:59.999Z' disabled={disabled} />
-            <RateToggle label='Key enabled' value={draft.enabled} onChange={(enabled) => setDraft({ ...draft, enabled })} disabled={disabled} />
-            <DropdownMenu title='Tier' label={'Tier · ' + (tier?.label || draft.tier)} disabled={disabled}
-                items={tiers.map(item => ({ label: item.label, disabled, selected: draft.tier === item.id, onPress: () => setDraft({ ...draft, tier: item.id }) }))} />
-            {tier && !!draft.scopes.length && <PillButton small label='Apply tier limits to all scopes' disabled={disabled}
-                onPress={() => tier && setDraft({ ...draft, scopes: draft.scopes.map((item) => ({ ...item, limits: { ...tier.defaultLimits } })) })} />}
+            <Pressable accessibilityRole='button' accessibilityState={{ expanded: editingExpiry }} disabled={disabled}
+                style={{ flexDirection: 'row', alignItems: 'center', minHeight: 40, gap: 8 }}
+                onPress={() => setEditingExpiry(!editingExpiry)}>
+                <CalendarDays size={17} color={theme.textMuted} />
+                <Text style={{ color: theme.textMuted }}>Expires</Text>
+                <Text style={{ flex: 1, textAlign: 'right', color: theme.text }}>{!draft.expiresAt ? 'Set date' : Number.isFinite(Date.parse(draft.expiresAt)) ? findingTime(draft.expiresAt) : 'Invalid date'}</Text>
+                {editingExpiry ? <ChevronUp color={theme.textMuted} size={18} /> : <ChevronDown color={theme.textMuted} size={18} />}
+            </Pressable>
+            {editingExpiry && <>
+                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                    {[30, 90, 365].map(days => <PillButton key={days} small label={days + 'd'} disabled={disabled}
+                        onPress={() => { setDraft({ ...draft, expiresAt: new Date(Date.now() + days * 86400000).toISOString() }); setEditingExpiry(false) }} />)}
+                </View>
+                <RateField label='Exact expiry' value={draft.expiresAt} onChange={(expiresAt) => setDraft({ ...draft, expiresAt })} placeholder='YYYY-MM-DD' disabled={disabled} />
+            </>}
+            <RateToggle label='Enabled' value={draft.enabled} onChange={(enabled) => setDraft({ ...draft, enabled })} disabled={disabled} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                    <DropdownMenu title='Tier' label={'Tier · ' + (tier?.label || draft.tier)} disabled={disabled}
+                        items={tiers.map(item => ({ label: item.label, disabled, selected: draft.tier === item.id, onPress: () => setDraft({ ...draft, tier: item.id }) }))} />
+                </View>
+                {tier && !!draft.scopes.length && <IconAction icon={Layers} label='Apply tier limits to all scopes' disabled={disabled}
+                    onPress={() => Alert.alert('Apply ' + tier.label + ' limits?', 'Replace the limits on every route in this draft.', [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Apply', onPress: () => setDraft({ ...draft, scopes: draft.scopes.map(item => ({ ...item, limits: { ...tier.defaultLimits } })) }) },
+                    ])} />}
+            </View>
+            <InlineNotice message={error} />
         </GlassCard>
         <GlassCard style={{ gap: 12 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Text style={{ color: theme.text, fontSize: 18, fontWeight: '600' }}>Routes · {draft.scopes.length}</Text>
+                <Text style={{ color: theme.text, fontSize: 18, fontWeight: '600' }}>Routes</Text>
                 <IconAction icon={Plus} label='Add route scope' disabled={disabled} onPress={() => {
                     const item: KeyScope = { id: newRateId(), method: 'GET', route: '/api/', enabled: true,
                         limits: tier ? { ...tier.defaultLimits } : { perSecond: null, perMinute: null, perHour: null, perDay: null } }
@@ -102,7 +136,5 @@ export function ApiKeyEditor({ apiKey, routes, tiers, owners, disabled, onSave, 
                 }} />
             </View>}
         </GlassCard>
-        <InlineNotice message={error} />
-        <PillButton label={apiKey ? 'Review changes' : 'Review new key'} tone='accent' disabled={disabled} onPress={save} />
     </>
 }

@@ -170,7 +170,7 @@ function AccountRates({ settings }: { settings: AppSettings }) {
                 value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize='none' style={{ color: theme.text, backgroundColor: theme.surfaceStrong, padding: 12, borderRadius: 15 }} />
         </View>}>
         <CompactTabs labels={['Keys', 'Policy']} selected={tab === 'keys' ? 0 : 1} onSelect={i => changeTab(i ? 'policy' : 'keys')} />
-        <View>
+        {(!!error || !!notice || !!secret || !busy && !writable) && <View>
             <InlineNotice message={error} />
             <InlineNotice message={notice} tone='info' />
             {!busy && !writable && <RateText>{locked ? 'Writes are locked until a successful refresh.' : 'Read-only. Changes require an active Hanasand owner, admin or editor account without impersonation.'}</RateText>}
@@ -180,7 +180,7 @@ function AccountRates({ settings }: { settings: AppSettings }) {
                 <RateText>This secret disappears when you leave this screen or background the app.</RateText>
                 <PillButton label='Hide secret' onPress={() => setSecret(null)} />
             </View>}
-        </View>
+        </View>}
         {configuration && <View style={{ display: tab === 'policy' ? 'flex' : 'none', gap: 16 }}><PolicyEditor key={policyVersion} policy={configuration.settings} routes={configuration.routes}
             disabled={busy || !writable} onSave={savePolicy} onDraftChange={() => { epoch.current++ }} /></View>}
         {configuration && <View style={{ display: tab === 'keys' ? 'flex' : 'none', gap: 16 }}>{(selected !== null && selected !== '' && !keys.some((item) => item.id === selected) ? <GlassCard style={{ gap: 12 }}>
