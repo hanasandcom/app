@@ -7,6 +7,7 @@ import { Clock, Timer, ChevronDown, TriangleAlert, Plus, ExternalLink, ChevronLe
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { useIsFocused } from '@react-navigation/native'
 import { ActivityIndicator, Animated, AppState, BackHandler, Pressable, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { apiFetch } from '../lib/api'
@@ -229,6 +230,7 @@ function WorkspaceTabs({ sections, index, onSelect }: { sections: SectionState[]
 
 function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { settings: AppSettings; path: string; title: string; service?: string; openWebsite?: (path: string) => void }) {
     const theme = useAppTheme()
+    const insets = useSafeAreaInsets()
     const [searchOpen, setSearchOpen] = useState(false)
     const [serverSearch, setServerSearch] = useState('')
     const logSearch = path === '/logs' || path === '/logs/realtime'
@@ -432,7 +434,11 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
                     ? 'All monitored services are healthy.'
                     : 'Loading service checks…'
     const unsupported = !definition
+    const logReadError = logs && !selected ? section?.error || error : undefined
     return <Screen key={`${path}:${selected?.title || 'list'}`} title={path === '/status' ? 'Status' : title} subtitle={autoRefresh || path === '/status' ? undefined : selectedOrganization ? 'Organization workspace' : 'Personal workspace'}
+        overlay={!!logReadError && <View pointerEvents='box-none' style={{ position: 'absolute', top: insets.top + 84, left: 20, right: 20, zIndex: 1000, elevation: 20 }}>
+            <InlineNotice message={logReadError} />
+        </View>}
         onScroll={event => {
             if (selected || !autoRefresh) return
             // Keep the current cursor chain intact while reading older records.
@@ -479,7 +485,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
         {!authenticated && <InlineNotice message='Sign in to view your workspace.' />}
         {needsOrganization && <InlineNotice message='Select an organization from Organizations to view this page.' />}
         {unsupported && <InlineNotice message='This service does not have a native workflow yet.' />}
-        {!!error && <InlineNotice message={error} />}
+        {!!error && !logs && <InlineNotice message={error} />}
         {loading && !autoRefresh && !sections.length && !pulling && <GlassCard><Text style={styles.text}>Loading {title.toLowerCase()}…</Text></GlassCard>}
         {selected && logs && !['counts', 'services'].includes(selected.section.listPath || '') ? <LogDetail row={selected.row} /> : selected ? <>
             <GlassCard style={styles.card}>
@@ -506,7 +512,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
             }} />}
             {autoRefresh && loading && !section && !pulling && <ActivityIndicator accessibilityLabel={'Loading ' + title} color={theme.textMuted} />}
             {!autoRefresh && sections.length > 1 && <View style={styles.row}>{sections.map((item, index) => <PillButton key={`${item.definition.label}:${index}`} label={`${item.definition.label}${item.definition.listPath === undefined ? '' : ` · ${item.rows.length}`}`} small tone={index === activeSection ? 'accent' : 'default'} onPress={() => { setActiveSection(index); setQuery(''); setVisibleLimit(100) }} />)}</View>}
-            {section && (logs && section.error ? <View style={{ marginTop: spacing.md }}><InlineNotice message={section.error} /></View> : <ListSurface style={styles.card}>
+            {section && (logs && section.error ? null : <ListSurface style={styles.card}>
                 {!headerSearch && !repositories && <SectionTitle eyebrow={section.definition.statusFeed ? 'Monitoring' : section.definition.listPath === undefined ? 'Overview' : 'Records'} title={section.definition.label} />}
                 {!!section.notice && (logs ? <LogNotice notice={section.notice} /> : <InlineNotice message={section.notice} />)}
                 {!headerSearch && section.definition.listPath !== undefined && <>
