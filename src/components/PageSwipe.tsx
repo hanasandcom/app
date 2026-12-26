@@ -1,3 +1,4 @@
+import { TextSelectionGestureContext } from './LocalizedText'
 import { createContext, useContext, useEffect, isValidElement, useRef, type ReactNode } from 'react'
 import { NavigationContext } from '@react-navigation/native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
@@ -36,5 +37,5 @@ export function PageSwipe({ children, goBack, enabled, hold }: { hold: ReturnTyp
             if (result === 'back') { if (!swipes.back?.()) goBack() }
             else if (result) swipes.move?.(result)
         })
-    return <SwipeContext.Provider value={swipes}><GestureDetector gesture={Gesture.Race(hold, pan)}>{children}</GestureDetector></SwipeContext.Provider>
+    return <TextSelectionGestureContext.Provider value={hold}><SwipeContext.Provider value={swipes}><GestureDetector gesture={Gesture.Race(hold, pan)}>{children}</GestureDetector></SwipeContext.Provider></TextSelectionGestureContext.Provider>
 }

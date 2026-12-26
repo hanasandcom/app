@@ -166,6 +166,7 @@ export default function App() {
     const genericPressGesture = Gesture.LongPress()
         .enabled(activeRouteName !== 'Home' && authBootstrapReady && !!settings.authToken && !settingsOpen && !workspaceOpen && !genericPressOpen)
         .minDuration(200)
+        .cancelsTouchesInView(false)
         .maxDistance(12)
         .runOnJS(true)
         .onStart(openGenericPress)

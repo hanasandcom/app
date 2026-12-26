@@ -659,7 +659,7 @@ function LogDetail({ row }: { row: RecordValue }) {
     const at = workspaceFieldValue(row, ['', 'event_timestamp|created_at'])
     const tokens = log.structured ? log.body.split(/("(?:[^"\\]|\\.)*"(?:\s*(?=:))?|\b(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b)/g) : [log.body]
     return <View style={{ gap: 9 }}>
-        <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 20, fontWeight: '700' }}>{http.family ? http.title : log.title}</Text>
+        <Text selectable accessibilityRole='header' style={{ color: theme.text, fontSize: 20, fontWeight: '700' }}>{http.family ? http.title : log.title}</Text>
         <Text style={{ color: theme.textMuted, fontSize: 13 }}>{[...details, at && findingTime(at)].filter(Boolean).join(' · ')}</Text>
         <Text accessibilityRole='header' style={{ color: theme.text, marginTop: 8, fontWeight: '600' }}>Message</Text>
         <Text selectable style={{ color: theme.text, fontFamily: 'Courier', fontSize: 13, lineHeight: 19,
