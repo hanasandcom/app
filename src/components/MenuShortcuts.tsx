@@ -94,7 +94,7 @@ export function MenuShortcuts({ state, navigation, groups, onOpen, chatGesture, 
         left: lensCenter.value - lensWidth.value / 2,
         borderRadius: 23,
     }))
-    const selectedHighlight = useAnimatedStyle(() => ({ opacity: 1 - Math.min(1, lensVisibility.value) }))
+    const selectedHighlight = useAnimatedStyle(() => ({ opacity: lensVisibility.value > 0.01 ? 0 : 1 }))
     function positionLens(x: number, moving: boolean) {
         const width = moving ? 60 : 46
         lensWidth.value = withTiming(width, { duration: moving ? 220 : 300 })

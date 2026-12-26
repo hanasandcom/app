@@ -7,7 +7,7 @@ import { useScreenRefresh } from '../components/useScreenRefresh'
 import { feedDate } from '../lib/feed-date'
 import { useEffect, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { View } from 'react-native'
+import { Alert, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { accountToolKey, loadHostUpdates, packageGroups, type HostUpdates, type UpdateHost } from '../lib/account-system-tools'
@@ -71,10 +71,19 @@ function AccountHostUpdates({ settings }: { settings: AppSettings }) {
                 {!visibleCount && <Text style={text}>{query ? 'No matching records.' : view === 'pending' ? data.status === 'unknown' ? 'No verified package report yet.' : 'No pending packages reported.' : `No ${view} reported.`}</Text>}
                 {view === 'pending' && packageGroups(pending.slice(0, limit), data.policy.delayHours, now.getTime()).map((group, index) =>
                     <View key={index} style={{ gap: 8 }}>
-                        <Text selectable style={[text, { fontSize: 13 }]}>{group.version}</Text>
+                        <Pressable accessibilityRole='button' accessibilityLabel={'Package version ' + group.version} onPress={() => Alert.alert('Package version', group.version)}>
+                            <Text style={[text, { fontSize: 13 }]}>{group.version.replace(/^\d+:/, '').split('-')[0]}</Text>
+                        </Pressable>
                         {group.names.map((name, i) => <Text selectable key={i} style={{ color: theme.text, fontSize: 15, fontWeight: '600',
                             paddingTop: i ? 8 : 0, borderTopWidth: i ? 0.5 : 0, borderColor: theme.surfaceBorderSoft }}>{name}</Text>)}
-                        <Metric icon={Clock} label='Update policy' value={group.timing} />
+                        <Pressable accessibilityRole='button' accessibilityLabel={'Update delay: ' + group.timing} onPress={() => {
+                            const item = pending.find(item => item.name === group.names[0])
+                            const delay = data.policy.delayHours
+                            const eligible = item?.firstSeen != null && delay != null ? item.firstSeen * 1000 + delay * 3600000 : null
+                            const elapsed = item?.firstSeen != null ? Math.max(0, (now.getTime() - item.firstSeen * 1000) / 3600000) : null
+                            const timing = eligible != null ? `\n\nEligible: ${new Date(eligible).toLocaleString()}${elapsed != null ? `\nElapsed: ${Math.floor(elapsed)} hours\nRemaining: ${Math.max(0, Math.ceil((eligible - now.getTime()) / 3600000))} hours` : ''}` : '\n\nTiming has not been reported by this host.'
+                            Alert.alert('Update delay', item?.security ? 'Security updates follow the host’s immediate installation policy.' : `Regular updates are held for ${delay ?? 'the configured number of'} hours before automatic installation to reduce supply-chain exposure. This delay does not guarantee that an update is safe.${timing}`)
+                        }}><Metric icon={Clock} label='Update delay' value={group.timing.replace(/(\d+) of (\d+) hours elapsed/, '$1/$2h')} /></Pressable>
                     </View>)}
                 {view === 'installed' && installed.slice(0, limit).map((item, index) => <View key={`${item.name}:${index}`} style={{ gap: 5 }}><Text selectable style={heading}>{item.name}</Text><Text selectable style={text}>{item.version || 'Version not reported'}</Text></View>)}
                 {view === 'history' && history.slice(0, limit).map((item, index) => <View key={`${item.id}:${index}`} style={{ gap: 5 }}><Text style={heading}>{date(item.occurredAt)} · {item.status || 'Unknown'}</Text><Text selectable style={text}>{item.packages.length ? item.packages.join(', ') : 'No installed packages reported.'}</Text>{!!item.error && <InlineNotice message={item.error} />}</View>)}
