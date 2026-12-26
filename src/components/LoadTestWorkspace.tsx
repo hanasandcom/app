@@ -1,6 +1,6 @@
 import { IncrementalRows } from './IncrementalRows'
 import { IconAction, CompactTabs } from './CompactControls'
-import { CalendarDays, Plus, Minus, ChevronLeft, Search, X, ArrowRight, Share2, Repeat, Radio, RadioOff, Info } from 'lucide-react-native'
+import { Terminal, CalendarDays, Plus, Minus, ChevronLeft, Search, X, ArrowRight, Share2, Repeat, Radio, RadioOff, Info } from 'lucide-react-native'
 import { useState } from 'react'
 import { VoiceTextInput } from './VoiceTextInput'
 import { Pressable, TextInput, View } from 'react-native'
@@ -8,7 +8,7 @@ import { Text } from './LocalizedText'
 import Svg, { Polyline } from 'react-native-svg'
 import { GlassCard, PillButton, SectionTitle } from './ui'
 import { useAppTheme } from '../theme/context'
-import { loadPresets, type LoadHistoryRow, type LoadDraft, type LoadQuota, type LoadSummary, type LoadTest } from '../lib/load-tests'
+import { loadProgress, loadPresets, type LoadHistoryRow, type LoadDraft, type LoadQuota, type LoadSummary, type LoadTest } from '../lib/load-tests'
 
 function Copy({ children }: { children: React.ReactNode }) {
     const theme = useAppTheme()
@@ -92,6 +92,16 @@ export function LoadTestHistory({ rows, lane, onLane, onSelect, query, onQuery, 
             </Pressable>)}
     </View>
 }
+function Metrics({ values }: { values: Record<string, string | number | null | undefined> }) {
+    const theme = useAppTheme()
+    return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+        {Object.entries(values).map(([label, value]) => value != null && value !== '' &&
+            <View key={label} style={{ flexBasis: '46%', flexGrow: 1, padding: 12, borderRadius: 16, gap: 4, backgroundColor: theme.surfaceStrong }}>
+                <Text style={{ color: theme.textMuted, fontSize: 13 }}>{label}</Text>
+                <Text style={{ color: theme.text, fontSize: 19, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{typeof value === 'number' ? number(value) : value}</Text>
+            </View>)}
+    </View>
+}
 function Summary({ value, title }: { value: LoadSummary; title: string }) {
     const theme = useAppTheme()
     const [details, setDetails] = useState(false)
@@ -101,9 +111,10 @@ function Summary({ value, title }: { value: LoadSummary; title: string }) {
             <Text style={{ fontWeight: '600', color: theme.text }}>{title}</Text>
             {!!samples.length && <IconAction icon={details ? X : Info} label={details ? 'Hide samples' : 'Show samples'} onPress={() => setDetails(!details)} />}
         </View>
-        <Copy>{[value.requests != null && number(value.requests) + ' requests', value.checks != null && number(value.checks) + ' checks',
-            value.failures != null && number(value.failures) + ' failures', value.failureRate != null && (value.failureRate * 100).toFixed(2) + '% failed'].filter(Boolean).join(' · ') || 'No totals yet'}</Copy>
-        <Copy>{Object.entries(value.duration).filter(([, v]) => v != null).map(([key, v]) => key + ' ' + number(v, ' ms')).join(' · ')}</Copy>
+        <Metrics values={{ Requests: value.requests, Failures: value.failures, Checks: value.checks,
+            'Failure rate': value.failureRate == null ? null : (value.failureRate * 100).toFixed(2) + '%',
+            ...Object.fromEntries(Object.entries(value.duration).filter(([, v]) => v != null).map(([key, v]) =>
+                [key === 'avg' ? 'Average' : key === 'med' ? 'Median' : key.toUpperCase(), number(Number(v?.toFixed(1)), ' ms')])) }} />
         {value.series.map(series => {
             const keys = [...new Set(series.points.flatMap(point => Object.keys(point.values)))]
             return <View key={series.name} style={{ gap: 5 }}>
@@ -127,6 +138,12 @@ export function LoadTestReport({ test, disabled, busy, liveStatus, participants,
     const [details, setDetails] = useState(false)
     const listening = liveStatus.startsWith('Live') || liveStatus.startsWith('Connecting')
     const rows = test[output]
+    const theme = useAppTheme()
+    const [consoleOpen, setConsoleOpen] = useState(false)
+    const progress = loadProgress(test.logs, test.errors)
+    const summary = test.summary
+    const hasSummary = summary.series.length || [summary.requests, summary.failures, summary.checks, summary.failureRate, ...Object.values(summary.duration)].some(v => v != null)
+    const running = test.status === 'running'
     return <>
         <GlassCard style={{ gap: 12 }}>
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
@@ -148,16 +165,28 @@ export function LoadTestReport({ test, disabled, busy, liveStatus, participants,
             </>}
         </GlassCard>
         <GlassCard style={{ gap: 12 }}>
-            <Summary value={test.summary} title='Latest run' />
+            {running && progress.percent != null && <>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                    <Copy>{progress.elapsed}</Copy><Copy>{progress.percent}%</Copy>
+                </View>
+                <View style={{ height: 5, backgroundColor: theme.surfaceStrong, borderRadius: 3 }}>
+                    <View style={{ height: 5, backgroundColor: theme.success, borderRadius: 3, width: `${progress.percent}%` }} />
+                </View>
+            </>}
+            {(running || !hasSummary) && <Metrics values={{ 'Active users': running ? progress.users : null, Iterations: progress.iterations,
+                'Last response': progress.latency == null ? null : number(progress.latency, ' ms'), 'HTTP status': progress.status }} />}
+            {!hasSummary && progress.latency == null && progress.iterations == null && progress.percent == null && <Copy>{running ? 'Waiting for first response' : test.status === 'queued' ? 'Waiting for a worker' : 'No request metrics recorded'}</Copy>}
+            {!!hasSummary && <Summary value={summary} title='Latest run' />}
             {test.p95Delta != null && <Copy>p95 improvement {number(test.p95Delta, ' ms')}</Copy>}
             {test.previous && <Summary value={test.previous} title='Previous run' />}
+            <IconAction icon={consoleOpen ? X : Terminal} label={consoleOpen ? 'Hide console' : 'Show console'} onPress={() => setConsoleOpen(!consoleOpen)} />
         </GlassCard>
-        <GlassCard style={{ gap: 12 }}>
-            <CompactTabs labels={['Logs · ' + test.logs.length, 'Errors · ' + test.errors.length]} selected={output === 'logs' ? 0 : 1}
+        {consoleOpen && <GlassCard style={{ gap: 12 }}>
+            <CompactTabs labels={['Logs · ' + test.logs.length, 'Stderr · ' + test.errors.length]} selected={output === 'logs' ? 0 : 1}
                 onSelect={index => setOutput(index ? 'errors' : 'logs')} />
             {test.outputLimited && <Copy>Output truncated</Copy>}
             <IncrementalRows key={test.id + output} rows={rows} render={(line, index) => <Copy key={index}>{line}</Copy>} />
             {!rows.length && <Copy>No {output}</Copy>}
-        </GlassCard>
+        </GlassCard>}
     </>
 }

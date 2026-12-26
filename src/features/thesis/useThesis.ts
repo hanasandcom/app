@@ -132,7 +132,7 @@ export function useThesis(settings: AppSettings, services?: ThesisServices) {
         let stop: (() => void) | undefined
         const currentEpoch = epoch.current
         void (services?.live ?? thesisLive)(settings, controller.signal, value => {
-            if (!alive.current || epoch.current !== currentEpoch) return
+            if (controller.signal.aborted || !alive.current || epoch.current !== currentEpoch) return
             const model = state.current
             const previousConflict = model?.conflict
             const previousDraft = model?.draft
@@ -142,7 +142,21 @@ export function useThesis(settings: AppSettings, services?: ThesisServices) {
         }, (message, denied) => {
             if (!alive.current || epoch.current !== currentEpoch) return
             setLive(message)
-            if (denied) { authorizationVersion.current++; setDeniedAccess(true); setCanEdit(false); renew() }
+            if (!denied || controller.signal.aborted) return
+            // The live server also closes with 1008 on handshake timeout.
+            const ticket = ++authorizationVersion.current
+            setCanEdit(false); renew()
+            const current = () => !controller.signal.aborted && alive.current && epoch.current === currentEpoch && ticket === authorizationVersion.current
+            void api.access(controller.signal).then(access => {
+                if (!current()) return
+                if (!access.member) throw new ThesisError('Thesis access is no longer available.', 403)
+                setCanEdit(access.canEdit)
+                setLive('Offline')
+            }).catch(cause => {
+                if (!current()) return
+                if (cause instanceof ThesisError && [401, 403].includes(cause.status)) setDeniedAccess(true)
+                setError(cause instanceof Error ? cause.message : 'Couldn’t verify Thesis access.')
+            })
         }).then(close => { if (controller.signal.aborted) close(); else stop = close }).catch(() => { if (alive.current && epoch.current === currentEpoch) setLive('Live unavailable. Refresh to reconnect.') })
         return () => { controller.abort(); stop?.() }
     }, [visible, scope, api, connection])

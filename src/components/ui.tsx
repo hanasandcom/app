@@ -1,3 +1,4 @@
+import { usePageBack } from './PageSwipe'
 import { FailedReads } from './ReadRetry'
 import { ScrollChecks } from './ScrollMore'
 import { LinearGradient } from 'expo-linear-gradient'
@@ -97,6 +98,7 @@ export function Screen({
     showWorkspaceControls?: boolean
     transparent?: boolean
 }) {
+    usePageBack(left)
     const settingsDrawer = useContext(SettingsDrawerContext)
     const refreshSource = useId()
     const theme = useAppTheme()
@@ -355,7 +357,17 @@ export function InlineNotice({
     const styles = useMemo(() => createStyles(theme), [theme])
     if (!message) return null
 
-    const Icon = tone === 'success' ? CheckCircle2 : tone === 'info' ? Info : AlertCircle
+    if (tone === 'error') return (
+        <LinearGradient colors={['#65252c', '#541e25']} start={{ x: 0, y: 0 }} end={{ x: 0.85, y: 1 }}
+            style={[styles.notice, { borderRadius: 20, borderCurve: 'continuous', borderColor: '#742b33', paddingVertical: 14, paddingHorizontal: 16 }]}>
+            <AlertCircle color='#ffb9bf' size={18} />
+            <View accessibilityRole='alert' style={{ flex: 1, gap: 3 }}>
+                {!!title && <Text style={[styles.noticeTitle, { color: '#fff5f5' }]}>{title}</Text>}
+                <Text style={[styles.noticeText, { color: '#ffe7e9', lineHeight: 19 }]}>{message}</Text>
+            </View>
+        </LinearGradient>
+    )
+    const Icon = tone === 'success' ? CheckCircle2 : Info
     const accent = tone === 'success' ? theme.success : tone === 'info' ? theme.accentAlt : theme.danger
 
     return (

@@ -72,12 +72,12 @@ function PrivacyWorkspace({ settings, transport, exportFile = sharePrivacyExport
         const state = snapshotRef.current, generation = captured, version = draft.current.version
         if (!state || panel.current !== 'summary' || !canAct(action)) return
         if (action === 'delete' && (draft.current.confirmation !== state.organization.name || !draft.current.password)) return
-        Alert.alert(action === 'delete' ? 'Request privacy deletion?' : action === 'run_retention' ? 'Run retention now?' : 'Export organization data?',
+        Alert.alert(action === 'delete' ? 'Request privacy deletion?' : action === 'run_retention' ? 'Delete old data?' : 'Export organization data?',
             action === 'delete' ? `Delete eligible data for ${state.organization.name}. Protected evidence remains. Access to the organization may be removed.`
-                : action === 'run_retention' ? `Purge eligible data older than ${state.organization.retentionDays} days for ${state.organization.name}. Protected records remain.`
+                : action === 'run_retention' ? `Delete ${state.organization.name} data older than ${state.organization.retentionDays} days? Protected records will be kept.`
                     : `Create a privacy request and prepare a file containing ${state.organization.name} data to share or save.`, [
                 { text: 'Cancel', style: 'cancel' },
-                { text: action === 'delete' ? 'Request deletion' : 'Continue', style: action === 'delete' ? 'destructive' : 'default', onPress: () => {
+                { text: action === 'delete' ? 'Request deletion' : action === 'run_retention' ? 'Delete old data' : 'Continue', style: action !== 'export' ? 'destructive' : 'default', onPress: () => {
                     if (!ops.usable(generation) || ops.locked || panel.current !== 'summary' || snapshotRef.current !== state || version !== draft.current.version) return
                     void submit(state, action, generation)
                 } },
@@ -129,7 +129,7 @@ function PrivacyWorkspace({ settings, transport, exportFile = sharePrivacyExport
     const [deleting, setDeleting] = useState(false)
     const tabs = ['summary', 'runs', 'requests', 'items'] as const
     const pullRefresh = useScreenRefresh(ops.reading, disabled || !ownOrganization, () => void refresh(captured, true), ops.locked || detail || confirmation || password || exported || (tab === 'items' && snapshot?.page.offset) ? undefined : () => void refresh(captured, false))
-    return <Screen title='Privacy & retention' refreshKey={`refresh-${captured}`} {...pullRefresh}>
+    return <Screen title='Data & Privacy' refreshKey={`refresh-${captured}`} {...pullRefresh}>
         {!ownOrganization && <InlineNotice tone='info' message='Select an organization to view its privacy and retention.' />}
         {!!error && <InlineNotice message={error} />}
         {!!notice && <InlineNotice tone='info' message={notice} />}
@@ -140,13 +140,18 @@ function PrivacyWorkspace({ settings, transport, exportFile = sharePrivacyExport
                 {detail ? <PrivacyRecordDetail item={detail} onBack={() => navigate(tab)} /> : tab === 'summary' ? <>
                     <GlassCard style={{ gap: 12 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                            <PrivacyText title>{snapshot.organization.retentionDays} days</PrivacyText>
+                            <PrivacyText title>Keep data for {snapshot.organization.retentionDays} days</PrivacyText>
                             <PrivacyText>{snapshot.organization.status}</PrivacyText>
                             <Pressable accessibilityRole='button' accessibilityLabel='Retention policy' hitSlop={10}
                                 onPress={() => Alert.alert('Retention policy', text(snapshot.protection.explanation) || 'Protection details are unavailable.')}>
                                 <Info size={19} color={theme.textMuted} />
                             </Pressable>
                         </View>
+                        <Pressable accessibilityRole='button' disabled={!canAct('run_retention')} onPress={() => confirmAction('run_retention')}
+                            style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, opacity: canAct('run_retention') ? 1 : 0.5 }}>
+                            <Trash2 color={theme.danger} size={17} />
+                            <PrivacyText>Delete data older than {snapshot.organization.retentionDays} days</PrivacyText>
+                        </Pressable>
                         {!!snapshot.runs.length && <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
                             {Object.entries({ deleted: Trash2, redacted: Eraser, protected: ShieldCheck, failed: CircleAlert, retried: RefreshCw }).map(([key, icon]) => {
                                 const count = countLabel(snapshot.runs[0][`${key}_count`])
@@ -165,7 +170,6 @@ function PrivacyWorkspace({ settings, transport, exportFile = sharePrivacyExport
                     </GlassCard>
                     <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12 }}>
                         <IconAction icon={Download} label='Export data' disabled={!canAct('export')} onPress={() => confirmAction('export')} />
-                        <IconAction icon={Eraser} label='Run purge' disabled={!canAct('run_retention')} onPress={() => confirmAction('run_retention')} />
                         <IconAction icon={deleting ? X : Trash2} label={deleting ? 'Cancel' : 'Delete data'} danger={!deleting} disabled={!canAct('delete')} onPress={() => {
                             if (deleting) { clearPassword(); draft.current.confirmation = ''; setConfirmation('') }
                             setDeleting(!deleting)

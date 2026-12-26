@@ -1,3 +1,4 @@
+import { PageSwipe } from './components/PageSwipe'
 import { menuGroups } from './lib/menu-groups'
 import { loadDashboardNavigation } from './lib/dashboard-navigation'
 import { useWidgets } from './lib/widget-store'
@@ -8,7 +9,7 @@ import { NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef
 import { MorphingTabBar } from './components/MorphingTabBar'
 import { tabBarCollapseChange } from './lib/tab-bar-scroll'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
-import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler'
+import { Gesture, GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { ActivityIndicator, Alert, Animated, AppState, Platform, Pressable, StyleSheet, Keyboard, View } from 'react-native'
 import { Text } from './components/LocalizedText'
@@ -646,8 +647,8 @@ export default function App() {
         <AppRoot backgroundColor={activePalette.background} language={settings.language}>
             <StatusBar style={settings.themeMode === 'light' ? 'dark' : 'light'} />
             <AppThemeProvider mode={settings.themeMode}>
-                <SettingsDrawerProvider openSettings={() => setSettingsSection('appearance')} openWorkspace={() => setWorkspaceOpen(true)} workspaceName={activeOrganization?.name || 'Personal'} onContentScroll={reportContentScroll} onRefreshStateChange={reportRefreshState}>
-                    <GestureDetector gesture={genericPressGesture}>
+                <SettingsDrawerProvider openSettings={() => setSettingsSection('appearance')} openWorkspace={() => { setWorkspaceOpen(true); setOrganizationRevision(value => value + 1) }} workspaceName={activeOrganization?.name || 'Personal'} onContentScroll={reportContentScroll} onRefreshStateChange={reportRefreshState}>
+                    <PageSwipe hold={genericPressGesture} enabled={!settingsOpen && !workspaceOpen && !genericPressOpen} goBack={() => { if (navigation.canGoBack()) navigation.goBack() }}>
                         <View style={{ flex: 1 }}>
                             <NavigationContainer
                                 ref={navigation}
@@ -685,7 +686,7 @@ export default function App() {
                                 }}
                             >
                                 <Tab.Navigator
-                                    initialRouteName='Intelligence'
+                                    backBehavior='fullHistory' initialRouteName='Intelligence'
                                     tabBar={props => <MorphingTabBar key={chatScope} {...props} collapsed={tabBarCollapsed}
                                         groups={groups} onOpen={openPage} chatGesture={genericPressGesture} onChatHold={openGenericPress}
                                         onExpand={() => setTabBarCollapsed(false)} />}
@@ -795,7 +796,7 @@ export default function App() {
                                 onOpen={openGenericPress} color={activePalette.background} background={activePalette.text}
                                 label={settings.language === 'nb' ? 'Åpne samtalen igjen' : 'Reopen chat'} />
                         </View>
-                    </GestureDetector>
+                    </PageSwipe>
                 </SettingsDrawerProvider>
             </AppThemeProvider>
         </AppRoot>

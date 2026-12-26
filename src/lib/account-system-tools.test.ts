@@ -87,3 +87,9 @@ it('shows only relevant units for upcoming billing and quota resets', () => {
     expect(countdown('2026-12-26T12:00:00Z')).toBe('')
     expect(countdown('')).toBe('')
 })
+
+it('host reports group matching versions without merging security policies', () => {
+    const pkg = { name: 'libgl', version: '25.2', security: false, repository: 'main', origin: 'Ubuntu', firstSeen: 100 }
+    const groups = tools.packageGroups([pkg, { ...pkg, name: 'libegl' }, { ...pkg, security: true, name: 'mesa' }], 72, 100000)
+    expect(groups.map(g => g.names)).toEqual([['libgl', 'libegl'], ['mesa']])
+})

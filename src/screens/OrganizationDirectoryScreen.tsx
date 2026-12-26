@@ -1,8 +1,9 @@
+import { findingTime } from '../lib/findings'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import { useFocusEffect } from '@react-navigation/native'
-import { Search, X, Check, ChevronRight, Users, ArrowUpDown } from 'lucide-react-native'
+import { Clock, CalendarDays, Hash, Search, X, Check, ChevronRight, Users, ArrowUpDown } from 'lucide-react-native'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, LabeledInput, DropdownMenu, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
@@ -144,7 +145,15 @@ function Directory({ settings, onSelectOrganization }: {
                         {organization.memberCount != null && <><Users size={15} color={theme.textMuted} /><Text style={{ color: theme.textMuted }}>{organization.memberCount}</Text></>}
                         {current ? <Check accessibilityLabel='Current workspace' size={18} color={theme.text} /> : accessible && <ChevronRight size={17} color={theme.textMuted} />}
                     </View>
-                    <Text style={{ color: theme.textMuted, fontSize: 13 }}>{[organization.slug, organization.status, date && (created ? 'Created ' : 'Last active ') + new Date(date).toLocaleDateString()].filter(Boolean).join(' · ')}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <View accessible accessibilityLabel={organization.status} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: organization.status === 'active' ? theme.success : theme.textMuted }} />
+                        <Hash size={13} color={theme.textMuted} />
+                        <Text numberOfLines={1} style={{ flex: 1, color: theme.textMuted, fontSize: 13 }}>{organization.slug}</Text>
+                        {!!date && <>
+                            {created ? <CalendarDays accessibilityLabel='Created' size={14} color={theme.textMuted} /> : <Clock accessibilityLabel='Last active' size={14} color={theme.textMuted} />}
+                            <Text style={{ color: theme.textMuted, fontSize: 13 }}>{findingTime(date).split(' ')[0]}</Text>
+                        </>}
+                    </View>
                 </Pressable>
             })}
         </Screen>

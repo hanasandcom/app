@@ -110,6 +110,10 @@ export function databaseBytes(value?: number | null) { return value == null ? 'U
 
 export function currentBackupError(service: Pick<BackupService, 'status' | 'error' | 'lastError' | 'lastFailure' | 'lastSuccess'>) {
     if (service.error) return service.error
-    if (service.status === 'healthy' && Date.parse(service.lastSuccess || '') > Date.parse(service.lastFailure || '')) return null
+    if (service.status.toLowerCase() === 'healthy' && Date.parse(service.lastSuccess || '') > Date.parse(service.lastFailure || '')) return null
+    if (service.lastError?.startsWith('The backup service needs attention')) {
+        const when = Date.parse(service.lastFailure || '')
+        return Number.isFinite(when) ? 'Operation failed on ' + new Date(when).toLocaleString() + '. No cause was recorded.' : 'Operation failed. No cause was recorded.'
+    }
     return service.lastError
 }

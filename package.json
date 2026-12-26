@@ -33,6 +33,7 @@
     "buffer": "6.0.3",
     "exifreader": "^4.50.0",
     "expo": "~55.0.32",
+    "expo-audio": "~55.0.18",
     "expo-background-task": "55.0.22",
     "expo-blur": "~55.0.18",
     "expo-build-properties": "~55.0.18",
@@ -83,6 +84,7 @@
     "@typescript-eslint/parser": "^8.58.2",
     "babel-preset-expo": "^55.0.18",
     "eslint": "10.2.1",
+    "three": "0.187.0",
     "typescript": "~5.9.2",
     "typescript-eslint": "8.58.2"
   }

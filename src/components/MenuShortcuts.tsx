@@ -1,5 +1,6 @@
+import { SwipeContext } from './PageSwipe'
 import { menuLabels } from '../lib/menu-labels'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler'
 import Animated, { FadeInLeft, FadeInRight } from 'react-native-reanimated'
@@ -66,6 +67,21 @@ export function MenuShortcuts({ state, navigation, groups, onOpen, chatGesture, 
         const event = navigation.emit({ type: 'tabPress', target: target.key, canPreventDefault: true })
         if (!event.defaultPrevented && active.key !== target.key) navigation.navigate(name)
     }
+    const swipe = useContext(SwipeContext)
+    useEffect(() => {
+        if (!swipe || stack) return
+        swipe.move = delta => {
+            const pages = groups[current].pages
+            const from = active.name === 'Home' ? pages.length : active.name === 'Explore' ? pages.length + 1
+                : pages.findIndex(page => matchesRoute(page, active.name, active.params))
+            if (from < 0) return
+            const next = from + delta
+            if (pages[next]) onOpen(pages[next].item)
+            else if (next === pages.length) fixed('Home')
+            else if (next === pages.length + 1) fixed('Explore')
+        }
+        return () => { delete swipe.move }
+    })
     const pan = Gesture.Pan().activeOffsetX([-12, 12]).failOffsetY([-16, 16]).runOnJS(true)
         .onEnd(event => { if (Math.abs(event.translationX) > 30 || Math.abs(event.velocityX) > 350) switchGroup(event.translationX) })
     const hold = Gesture.LongPress().minDuration(menuHoldMs).maxDistance(12).blocksExternalGesture(chatGesture).runOnJS(true)

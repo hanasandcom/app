@@ -60,8 +60,13 @@ function BackupWorkspace({ settings }: { settings: AppSettings }) {
                 label: backupLabels[key], destructive: key === 'delete' || key === 'restore-live',
                 onPress: () => { setAction(key); scroll.current?.scrollTo({ y: 0, animated: true }) }
             }))} />}>
-        <InlineNotice message={error} /><InlineNotice message={notice} tone='success' />{reviewRequired && <InlineNotice message='Refresh and review the current archives and operation history before another submission. Server operations may continue after this screen closes.' />}{loading && !page && <Text style={meta}>Loading backup information…</Text>}
-        {page && <>{page.errors.map((value, index) => <InlineNotice key={index} message={value} />)}{page.backups.map(service => <GlassCard key={service.id} style={{ gap: 10 }}>
+        <InlineNotice message={error} />
+        {page?.errors.map((value, index) => <InlineNotice key={index} message={value} />)}
+        {page?.backups.map(service => <InlineNotice key={service.id} title={service.database || service.name} message={currentBackupError(service) || undefined} />)}
+        <InlineNotice message={notice} tone='success' />
+        {reviewRequired && <InlineNotice tone='info' message='Refresh and check History before submitting again.' />}
+        {loading && !page && <Text style={meta}>Loading backup information…</Text>}
+        {page && <>{page.backups.map(service => <GlassCard key={service.id} style={{ gap: 10 }}>
             <Pressable accessibilityRole='button' accessibilityState={{ expanded: expanded === service.id }}
                 onPress={() => setExpanded(expanded === service.id ? '' : service.id)} style={{ gap: 6 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -73,7 +78,6 @@ function BackupWorkspace({ settings }: { settings: AppSettings }) {
                 {service.scheduleEnabled === false ? <Text style={meta}>Paused</Text> : !!service.nextBackup && <Text style={meta}>Next · {findingTime(service.nextBackup)}</Text>}
             </Pressable>
             {service.currentOperation && <Text style={meta}>{service.currentOperation.kind} · {service.currentOperation.stage}</Text>}
-            <InlineNotice message={currentBackupError(service) || undefined} />
             {expanded === service.id && <>
                 {!!service.latestVerifiedAt && <Text style={meta}>Verified · {findingTime(service.latestVerifiedAt)}</Text>}
                 {!service.nextBackup && service.scheduleEnabled !== false && <Text style={meta}>No scheduled run</Text>}

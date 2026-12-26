@@ -51,6 +51,17 @@ export function pendingUpdateTiming(item: HostUpdates['pending'][number], delayH
     const ageHours = Math.max(0, Math.floor((now - item.firstSeen * 1000) / 3600000))
     return ageHours >= delayHours ? 'Ready under the reported policy' : `${ageHours} of ${delayHours} hours elapsed`
 }
+export function packageGroups(items: HostUpdates['pending'], delay: number | null, now: number) {
+    const groups = new Map<string, { version: string; timing: string; names: string[] }>()
+    for (const item of items) {
+        const timing = pendingUpdateTiming(item, delay, now)
+        const key = JSON.stringify([item.version, timing, item.repository, item.origin])
+        const group = groups.get(key)
+        if (group) group.names.push(item.name)
+        else groups.set(key, { version: item.version, timing, names: [item.name] })
+    }
+    return [...groups.values()]
+}
 export async function loadHostAccess(settings: AppSettings, signal: AbortSignal) {
     if (settings.impersonationToken) throw new Error('Return to your own account to review host access.')
     const payload = object(await accountRequest<unknown>(settings, 'host-overview', { signal }))

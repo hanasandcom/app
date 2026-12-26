@@ -40,7 +40,7 @@ describe('Thesis transport and encrypted recovery', () => {
         const sent: string[] = []; let closed = false; let received = ''
         const socket: ThesisSocket = { onopen: null, onmessage: null, onclose: null, onerror: null, send: text => { sent.push(text) }, close: () => { closed = true } }
         const signal = new AbortController()
-        const stop = await createThesisLive(url => { expect(url).toBe('wss://thesis.invalid/api/ws/thesis'); return socket }, async (_, method, url) => { expect(method).toBe('GET'); expect(url).toBe('https://thesis.invalid/api/ws/thesis'); return { proof: 'synthetic-proof' } })(settings, signal.signal, doc => { received = doc.body }, () => {})
+        const stop = await createThesisLive((url, options) => { expect(options.headers.origin).toBe('https://thesis.invalid'); expect(url).toBe('wss://thesis.invalid/api/ws/thesis'); return socket }, async (_, method, url) => { expect(method).toBe('GET'); expect(url).toBe('https://thesis.invalid/api/ws/thesis'); return { proof: 'synthetic-proof' } })(settings, signal.signal, doc => { received = doc.body }, () => {})
         socket.onopen?.()
         expect(JSON.parse(sent[0])).toEqual({ type: 'auth', id: 'synthetic', token: 'synthetic-token', dpop: 'synthetic-proof' })
         socket.onmessage?.({ data: JSON.stringify(draft) }); expect(received).toBe('Private draft')

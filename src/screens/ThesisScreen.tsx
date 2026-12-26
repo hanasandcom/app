@@ -2,7 +2,7 @@ import { Save, Undo2, Redo2 } from 'lucide-react-native'
 import { useAppTheme } from '../theme/context'
 import { CompactTabs } from '../components/CompactControls'
 import { useRef, useState } from 'react'
-import { Pressable, View } from 'react-native'
+import { ActivityIndicator, Pressable, View } from 'react-native'
 import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
 import type { AppSettings } from '../types'
 import { useThesis, type ThesisServices } from '../features/thesis/useThesis'
@@ -66,6 +66,8 @@ function ThesisWorkspace({ settings, services, initialSheet }: { settings: AppSe
         </View>}>
             <View pointerEvents={thesis.visible ? 'auto' : 'none'} style={{ gap: 12 }}>
                 <InlineNotice message={thesis.error} />
+                {!model && !thesis.error && <ActivityIndicator accessibilityLabel='Opening Thesis' color={theme.textMuted} />}
+                {model && thesis.liveState === 'Offline' && <ThesisText muted>Live updates paused</ThesisText>}
                 {model && (model.unknown || model.conflict || model.pending || model.dirty || !thesis.canEdit) &&
                     <ThesisText muted>{model.unknown ? 'Pull down to verify save' : model.conflict ? 'Resolve changes' : model.pending ? 'Saving…' : model.dirty ? 'Draft' : 'Read only'}</ThesisText>}
                 {thesis.recovered?.draft && <GlassCard>

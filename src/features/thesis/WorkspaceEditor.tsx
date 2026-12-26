@@ -71,14 +71,14 @@ export function WorkspaceEditor({ initialSheet, value, enabled, host, guard, rea
                     onPress={() => { if (readGuard()) { onContext(); setTool(null); setSource(!source) } }}>
                     {source ? <Eye color={theme.text} size={20} /> : <Pencil color={theme.text} size={20} />}
                 </Pressable>
-                {enabled && sheet.settings?.insertTable !== false && <Pressable accessibilityRole='button' accessibilityLabel='Insert table' accessibilityState={{ expanded: tool === 'table' }}
+                {enabled && (parsed.length > 0 || sheet.settings?.insertTable !== false) && <Pressable accessibilityRole='button' accessibilityLabel='Table tools' accessibilityState={{ expanded: tool === 'table' }}
                     style={{ padding: 9 }} onPress={() => setTool(tool === 'table' ? null : 'table')}><Table2 color={theme.text} size={20} /></Pressable>}
                 <Pressable accessibilityRole='button' accessibilityLabel='Page settings' accessibilityState={{ expanded: tool === 'settings' }}
                     style={{ padding: 9 }} onPress={() => setTool(tool === 'settings' ? null : 'settings')}><Settings color={theme.text} size={20} /></Pressable>
             </View>
             <InlineNotice message={error} />
             <View style={{ display: tool ? 'none' : 'flex', gap: 14 }}>
-                <GlassCard>
+                <View style={{ gap: 10 }}>
                     <View style={{ gap: 10 }}>
                         {!source && sheet.title.replace(/^#+ +/, '') !== sheet.name && <ThesisText heading>{sheet.title.replace(/^#+ +/, '')}</ThesisText>}
                         {source && <ThesisField label='Title' value={sheet.title} host={host} enabled={enabled} onChange={title => update({ ...sheet, title }, false, 'title')} />}
@@ -91,7 +91,7 @@ export function WorkspaceEditor({ initialSheet, value, enabled, host, guard, rea
                             multiline
                         /> : <MarkdownView source={sheet.body} />}
                     </View>
-                </GlassCard>
+                </View>
 
                 {timetable && <TimetableSheet sheet={sheet} host={host} enabled={enabled} guard={guard} readGuard={readGuard} onChange={update} />}
 
@@ -103,34 +103,34 @@ export function WorkspaceEditor({ initialSheet, value, enabled, host, guard, rea
                     onChange={(data, structural) => update({ ...sheet, body: replaceTableAt(sheet.body, parsed[0], data) }, structural, 'plan')}
                 />}
 
-                {parsed.length > 0 && <GlassCard>
-                    <View style={{ gap: 12 }}>
-
-                        <ThesisText heading>Table editor</ThesisText>
-
-                        <Actions>{parsed.map((_, index) => <PillButton key={index} label={`Table ${index + 1}`} onPress={() => { if (readGuard()) { onContext(); setTable(index) } }} />)}</Actions>
-
-                        <TableEditor
-                            key={`${sheet.id}:${tableIndex}`}
-                            data={parsed[tableIndex].data}
-                            enabled={enabled}
-                            host={host}
-                            guard={guard}
-                            readGuard={readGuard}
-                            onChange={(data, structural) => update({ ...sheet, body: replaceTableAt(sheet.body, parsed[tableIndex], data) }, structural, `table:${tableIndex}`)}
-                        />
-
-                        <PillButton
-                            key={host}
-                            label='Delete selected table'
-                            disabled={!enabled}
-                            tone='danger'
-                            onPress={() => { if (guard()) update({ ...sheet, body: sheet.body.slice(0, parsed[tableIndex].start) + sheet.body.slice(parsed[tableIndex].end) }, true) }}
-                        />
-                    </View>
-                </GlassCard>}
-
             </View>
+            {tool === 'table' && parsed.length > 0 && <GlassCard>
+                <View style={{ gap: 12 }}>
+
+                    <ThesisText heading>Table editor</ThesisText>
+
+                    <Actions>{parsed.map((_, index) => <PillButton key={index} label={`Table ${index + 1}`} onPress={() => { if (readGuard()) { onContext(); setTable(index) } }} />)}</Actions>
+
+                    <TableEditor
+                        key={`${sheet.id}:${tableIndex}`}
+                        data={parsed[tableIndex].data}
+                        enabled={enabled}
+                        host={host}
+                        guard={guard}
+                        readGuard={readGuard}
+                        onChange={(data, structural) => update({ ...sheet, body: replaceTableAt(sheet.body, parsed[tableIndex], data) }, structural, `table:${tableIndex}`)}
+                    />
+
+                    <PillButton
+                        key={host}
+                        label='Delete selected table'
+                        disabled={!enabled}
+                        tone='danger'
+                        onPress={() => { if (guard()) update({ ...sheet, body: sheet.body.slice(0, parsed[tableIndex].start) + sheet.body.slice(parsed[tableIndex].end) }, true) }}
+                    />
+                </View>
+            </GlassCard>}
+
             {tool === 'table' && sheet.settings?.insertTable !== false && <GlassCard>
                 <View style={{ gap: 10 }}>
 

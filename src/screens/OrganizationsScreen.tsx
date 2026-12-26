@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useIsFocused } from '@react-navigation/native'
 import { Alert, AppState, Pressable, View, type ScrollView } from 'react-native'
 import { Text } from '../components/LocalizedText'
-import { Bell, Mail, Users, ChevronLeft, Ellipsis, Plus, Settings, UserPlus, X } from 'lucide-react-native'
+import { CalendarDays, Bell, Mail, Users, ChevronLeft, Ellipsis, Plus, Settings, UserPlus, X } from 'lucide-react-native'
 import type { AppSettings, OrganizationSection } from '../types'
 import {
     AccountRequestError, accountRequest, fetchOrganizations, fetchOrganizationMembers, fetchOrganizationInvites,
@@ -198,6 +198,14 @@ function OrganizationWorkspace({ settings, selectedOrganizationId, onSelectOrgan
                 }, 'Organization created.')} />
             </>}
         </GlassCard>}
+        {!creating && tab === 'Overview' && organizations.filter(org => org.id !== selectedId).map(org =>
+            <Pressable key={org.id} accessibilityRole='button' disabled={busy || (!!org.lifecycleStatus && org.lifecycleStatus !== 'active')}
+                onPress={() => choose(org.id)}>
+                <GlassCard style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                    <Text style={[styles.text, { flex: 1 }]}>{org.name}</Text>
+                    <Text style={styles.meta}>{org.lifecycleStatus && org.lifecycleStatus !== 'active' ? org.lifecycleStatus : org.role}</Text>
+                </GlassCard>
+            </Pressable>)}
         {!loading && !error && !selected && !organizations.length && <Text style={styles.meta}>You do not belong to an organization yet.</Text>}
         {selected && <>
             {detailsLoading && !savedSettings && !members.length && !invites.length && <Text style={styles.meta}>Loading organization…</Text>}
@@ -254,7 +262,13 @@ function OrganizationWorkspace({ settings, selectedOrganizationId, onSelectOrgan
                         <View style={{ flex: 1, gap: 3 }}>
                             <Text style={styles.text}>{member.name || member.email || member.userId}{member.userId === settings.userId ? ' · You' : ''}</Text>
                             {!!member.email && !!member.name && <Text selectable style={styles.meta}>{member.email}</Text>}
-                            <Text style={styles.meta}>{member.role} · {member.status}{member.joinedAt ? ` · Joined ${formatDate(member.joinedAt)}` : ''}</Text>
+                            <View style={[styles.row, { alignItems: 'center' }]}>
+                                <View accessible accessibilityLabel={member.status} style={{ padding: 2, borderWidth: 1, borderRadius: 8, borderColor: theme.surfaceBorder }}>
+                                    <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: member.status === 'active' ? theme.success : member.status === 'suspended' ? theme.danger : theme.textMuted }} />
+                                </View>
+                                <Text style={styles.meta}>{member.role === 'content' ? 'Content editor' : member.role === 'admin' ? 'Administrator' : member.role.charAt(0).toUpperCase() + member.role.slice(1)}</Text>
+                                {!!member.joinedAt && <Metric icon={CalendarDays} label='Joined' value={formatDate(member.joinedAt)} />}
+                            </View>
                         </View>
                         {mayManage && !(member.role === 'owner' && selected.ownerCount === 1) && (selected.role?.toLowerCase() === 'owner' || ['editor', 'reader', 'member', 'viewer'].includes(member.role)) &&
                             <DropdownMenu iconOnly icon={<Ellipsis size={20} color={theme.textMuted} />} label='Member actions' title={`Actions for ${member.name || member.email || member.userId}`} disabled={busy} items={[
@@ -302,4 +316,4 @@ function OrganizationWorkspace({ settings, selectedOrganizationId, onSelectOrgan
 }
 function requestId() { return `org-mobile-${Date.now()}-${Math.random().toString(36).slice(2)}` }
 function errorMessage(error: unknown) { return error instanceof Error ? error.message : 'Unable to complete this request.' }
-function formatDate(value: string) { const parsed = new Date(value); return Number.isNaN(parsed.getTime()) ? 'Unknown' : parsed.toLocaleDateString() }
+function formatDate(value: string) { const parsed = new Date(value); return Number.isNaN(parsed.getTime()) ? 'Unknown' : [parsed.getDate(), parsed.getMonth() + 1, parsed.getFullYear() % 100].map(n => String(n).padStart(2, '0')).join('.') }

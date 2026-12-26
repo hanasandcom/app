@@ -231,6 +231,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
     const [serviceFilter, setServiceFilter] = useState(path === '/logs' ? service : undefined)
     const definition = workspacePageDefinition(logSearch && (serverSearch || serviceFilter) ? '/logs/search' : path, serviceFilter)
     const repositories = definition?.path === '/repositories'
+    const ListSurface = repositories ? View : GlassCard
     const events = path === '/organizations/events'
     const headerSearch = logs || events || repositories
     const autoRefresh = headerSearch
@@ -473,28 +474,32 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
         {unsupported && <InlineNotice message='This service does not have a native workflow yet.' />}
         {!!error && <InlineNotice message={error} />}
         {loading && !autoRefresh && !sections.length && !pulling && <GlassCard><Text style={styles.text}>Loading {title.toLowerCase()}…</Text></GlassCard>}
-        {selected ? <GlassCard style={styles.card}>
-            {!(repositories && selected.section.detailTreePath) && <Text style={styles.heading} accessibilityRole='header'>{selected.title}</Text>}
-            {detailLoading && <Text style={styles.text}>Loading details…</Text>}
-            {repositories ? <>
-                {selected.section.detailTreePath && <RepositorySummary row={selected.row} title={selected.title} />}
-                {!!detail && typeof detail.content === 'string' && !!detail.content && <Text selectable style={{ color: theme.text, fontFamily: 'Courier', fontSize: 14 }}>{detail.content}</Text>}
-                {detail && !detail.content && !detailFiles.length && <Text style={styles.text}>{detail.type === 'folder' ? 'Empty project' : 'Empty file'}</Text>}
-                {detailFiles.map(file =>
-                    <Pressable key={String(file.id)} accessibilityRole='button' style={[styles.item, styles.row, { alignItems: 'center' }]}
-                        onPress={() => setSelected({ parent: selected, row: file, title: String(file.name || file.id), section: definition!.sections[1] })}>
+        {selected ? <>
+            <GlassCard style={styles.card}>
+                {!(repositories && selected.section.detailTreePath) && <Text style={styles.heading} accessibilityRole='header'>{selected.title}</Text>}
+                {detailLoading && <Text style={styles.text}>Loading details…</Text>}
+                {repositories ? <>
+                    {selected.section.detailTreePath && <RepositorySummary row={selected.row} title={selected.title} />}
+                    {!!detail && typeof detail.content === 'string' && !!detail.content && <Text selectable style={{ color: theme.text, fontFamily: 'Courier', fontSize: 14 }}>{detail.content}</Text>}
+                    {detail && !detail.content && !detailFiles.length && <Text style={styles.text}>{detail.type === 'folder' ? 'Empty project' : 'Empty file'}</Text>}
+                </> : fields(detail || selected.row, detail ? selectedFields : selected.section.fields)}
+                {!!error && <ReadRetry disabled={detailLoading} read={() => setSelected({ ...selected })} />}
+            </GlassCard>
+            {repositories && detailFiles.map(file =>
+                <Pressable key={String(file.id)} accessibilityRole='button'
+                    onPress={() => setSelected({ parent: selected, row: file, title: String(file.name || file.id), section: definition!.sections[1] })}>
+                    <GlassCard style={[styles.row, { alignItems: 'center' }]}>
                         <File color={theme.textMuted} size={18} />
                         <Text style={[styles.text, { flex: 1 }]}>{String(file.name || file.alias || file.id)}</Text>
-                    </Pressable>)}
-            </> : fields(detail || selected.row, detail ? selectedFields : selected.section.fields)}
-            {!!error && <ReadRetry disabled={detailLoading} read={() => setSelected({ ...selected })} />}
-        </GlassCard> : <>
+                    </GlassCard>
+                </Pressable>)}
+        </> : <>
             {autoRefresh && tabs.length > 1 && <WorkspaceTabs sections={tabs} index={activeSection} onSelect={index => {
                 if (index !== activeSection) { readingHistory.current = false; setActiveSection(index); setQuery(''); setVisibleLimit(100) }
             }} />}
             {autoRefresh && loading && !section && !pulling && <ActivityIndicator accessibilityLabel={'Loading ' + title} color={theme.textMuted} />}
             {!autoRefresh && sections.length > 1 && <View style={styles.row}>{sections.map((item, index) => <PillButton key={`${item.definition.label}:${index}`} label={`${item.definition.label}${item.definition.listPath === undefined ? '' : ` · ${item.rows.length}`}`} small tone={index === activeSection ? 'accent' : 'default'} onPress={() => { setActiveSection(index); setQuery(''); setVisibleLimit(100) }} />)}</View>}
-            {section && <GlassCard style={styles.card}>
+            {section && <ListSurface style={styles.card}>
                 {!headerSearch && !repositories && <SectionTitle eyebrow={section.definition.statusFeed ? 'Monitoring' : section.definition.listPath === undefined ? 'Overview' : 'Records'} title={section.definition.label} />}
                 {!!section.error && <InlineNotice message={section.error} />}
                 {!!section.notice && (logs ? <LogNotice notice={section.notice} /> : <InlineNotice message={section.notice} />)}
@@ -525,15 +530,17 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
                             : <LogRow row={row} title={rowTitle} />}
                     </Pressable>
                     if (repositories && section.definition.label === 'Repositories') {
-                        return <Pressable key={rowTitle} accessibilityRole='button' accessibilityLabel={`Open project ${rowTitle}`} style={styles.item}
+                        return <Pressable key={rowTitle} accessibilityRole='button' accessibilityLabel={`Open project ${rowTitle}`}
                             onPress={() => setSelected({ section: section.definition, row, title: rowTitle })}>
-                            <RepositorySummary row={row} title={rowTitle} />
+                            <GlassCard style={{ gap: spacing.sm }}><RepositorySummary row={row} title={rowTitle} /></GlassCard>
                         </Pressable>
                     }
-                    if (repositories) return <Pressable key={String(row.id)} accessibilityRole='button' style={[styles.item, styles.row, { alignItems: 'center' }]}
+                    if (repositories) return <Pressable key={String(row.id)} accessibilityRole='button'
                         onPress={() => setSelected({ section: row.type === 'folder' ? definition!.sections[0] : section.definition, row: row.type === 'folder' ? { ...row, alias: row.alias || row.id } : row, title: rowTitle })}>
-                        <File size={18} color={theme.textMuted} />
-                        <Text style={[styles.text, { flex: 1 }]}>{rowTitle}</Text>
+                        <GlassCard style={[styles.row, { alignItems: 'center' }]}>
+                            <File size={18} color={theme.textMuted} />
+                            <Text style={[styles.text, { flex: 1 }]}>{rowTitle}</Text>
+                        </GlassCard>
                     </Pressable>
                     return <Pressable key={`${String(row.id || row.name || row.alias || index)}`} accessibilityRole='button' accessibilityLabel={`View ${rowTitle}`} style={events && !index ? { gap: spacing.sm } : styles.item} onPress={() => setSelected({ section: section.definition, row, title: rowTitle })}>
                         <Text numberOfLines={2} style={styles.heading}>{rowTitle}</Text>
@@ -547,7 +554,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
                 {!!section.pageError && <InlineNotice message={section.pageError} />}
                 {paging && <ActivityIndicator accessibilityLabel='Loading more records' />}
                 {!!section.pageError && !!section.nextCursor && <ReadRetry disabled={paging || loading} read={() => void loadMore()} />}
-            </GlassCard>}
+            </ListSurface>}
         </>}
     </Screen>
 }
@@ -565,7 +572,7 @@ function RepositorySummary({ row, title }: { row: RecordValue, title: string }) 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text numberOfLines={1} style={{ flex: 1, color: theme.text, fontSize: 16, fontWeight: '600' }}>{title}</Text>
             {typeof updated === 'string' && Number.isFinite(Date.parse(updated)) &&
-                <Text style={{ color: theme.textMuted, fontSize: 12 }}>{findingTime(updated).slice(0, -3)}</Text>}
+                <Text style={{ color: theme.textMuted, fontSize: 12 }}>{findingTime(updated)}</Text>}
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
             {metrics.map(({ icon: Icon, label, value }) => value && <View key={label} accessible accessibilityLabel={label + ', ' + value}

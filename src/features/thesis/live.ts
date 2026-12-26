@@ -10,16 +10,16 @@ export type ThesisSocket = {
     send: (data: string) => void
     close: () => void
 }
-export type ThesisSocketFactory = (url: string) => ThesisSocket
+export type ThesisSocketFactory = (url: string, options: { headers: { origin: string } }) => ThesisSocket
 export type ThesisSigner = (token: string, method: string, url: string) => Promise<{ proof: string }>
 export type ThesisLive = ReturnType<typeof createThesisLive>
-export function createThesisLive(factory: ThesisSocketFactory = url => new (WebSocket as unknown as new (url: string) => ThesisSocket)(url), sign: ThesisSigner = async (...args) => (await import('../../lib/device-proof')).createDeviceProof(...args)) {
+export function createThesisLive(factory: ThesisSocketFactory = (url, options) => new (WebSocket as unknown as new (url: string, protocols: undefined, options: Parameters<ThesisSocketFactory>[1]) => ThesisSocket)(url, undefined, options), sign: ThesisSigner = async (...args) => (await import('../../lib/device-proof')).createDeviceProof(...args)) {
     return async (settings: AppSettings, signal: AbortSignal, receive: (doc: ThesisDocument) => void, state: (message: string, denied?: boolean) => void) => {
         ownAccount(settings)
         const target = thesisEndpoint(settings.apiBaseUrl, 'ws/thesis')
         const signed = await sign(settings.authToken, 'GET', target)
         if (signal.aborted) return () => {}
-        const socket = factory(target.replace(/^https:/, 'wss:'))
+        const socket = factory(target.replace(/^https:/, 'wss:'), { headers: { origin: new URL(settings.siteBaseUrl).origin } })
         let closed = false
         const timer = setTimeout(() => fail('Live connection timed out. Refresh to reconnect.'), 15000)
         function stop() {

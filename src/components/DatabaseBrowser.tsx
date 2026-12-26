@@ -1,3 +1,4 @@
+import { DatabaseEngineIcon } from './DatabaseEngineIcon'
 import { ReadRetry } from './ReadRetry'
 import { usePageReady } from './usePageReady'
 import { useEffect, useRef, useState } from 'react'
@@ -112,6 +113,24 @@ export function DatabaseBrowser({ settings, instances, stale, signal }: { settin
             {children}
         </DatabaseResults>
     }
+    if (!selection) return <>
+        {stale && <Text style={meta}>Inventory out of date</Text>}
+        {!instances.length && <Text style={meta}>No databases</Text>}
+        {instances.map(instance => <GlassCard key={instance.id} style={{ gap: 6 }}>
+            <View accessible accessibilityLabel={[instance.id, instance.engine, instance.status].join(', ')} style={row}>
+                <DatabaseEngineIcon engine={instance.engine} color={theme.textMuted} />
+                <Text style={{ flex: 1, color: theme.text, fontSize: 16, fontWeight: '600' }}>{instance.id}</Text>
+                <View style={{ width: 8, height: 8, borderRadius: 4,
+                    backgroundColor: /^(healthy|online|running|up)$/i.test(instance.status) ? theme.success
+                        : /^(unhealthy|offline|down|failed|error|stopped)$/i.test(instance.status) ? theme.danger : theme.textMuted }} />
+            </View>
+            {instance.databases.map(database => entry(database.name, database.sizeBytes == null ? '' : databaseBytes(database.sizeBytes), () => {
+                const next = { instance: instance.id, database: database.name }
+                setSelection(next)
+                void load(next, null, 'contents')
+            }))}
+        </GlassCard>)}
+    </>
     return <GlassCard style={{ gap: 12 }}>
         <View style={row}>
             {selection && <IconAction icon={ChevronLeft} label={item ? 'Back to tables' : 'Back to databases'} onPress={back} />}
@@ -123,15 +142,7 @@ export function DatabaseBrowser({ settings, instances, stale, signal }: { settin
             {item && selection && <IconAction icon={Hash} label='Count rows' disabled={disabled} onPress={() => void load(selection, item, 'count')} />}
         </View>
         {stale && <Text style={meta}>Inventory out of date</Text>}
-        {!selection ? instances.map(instance => <View key={instance.id}>
-            <Text style={{ color: theme.text, fontWeight: '600' }}>{instance.id}</Text>
-            <Text style={meta}>{instance.engine} · {instance.status}</Text>
-            {instance.databases.map(database => entry(database.name, database.sizeBytes == null ? '' : databaseBytes(database.sizeBytes), () => {
-                const next = { instance: instance.id, database: database.name }
-                setSelection(next)
-                void load(next, null, 'contents')
-            }))}
-        </View>) : item ? <>
+        {item ? <>
             { (item.sizeBytes != null || count !== null) && <Text style={meta}>{[item.sizeBytes != null && databaseBytes(item.sizeBytes), count !== null && `${count.toLocaleString()} rows`].filter(Boolean).join(' · ')}</Text>}
             {page?.rows && results(<DatabaseRows rows={page.rows} fields={page.fields || item.columns || []} />)}
         </> : <>

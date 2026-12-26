@@ -183,6 +183,13 @@ test('the website menu route opens the native workflow and does not offer broken
     expect(navigation).toContain('\'/management/service-accounts\': \'service-accounts\'')
     expect(native).toContain('case \'service-accounts\': return <ServiceAccountsScreen settings={settings} />')
     expect(screen).not.toContain('New account creation is paused')
-    expect(screen).toContain('!!selected && <AccountEditor')
+    expect(screen).toContain('!!selected && editing && <AccountEditor')
     expect(screen).not.toContain('navigate(\'\', true)')
+})
+
+test('revoked accounts distinguish a real deletion schedule from a revocation date', () => {
+    const read = (extra = {}) => model.parseDirectory({ endpoints: [endpoint], accounts: [account({ active: false, deactivated_at: date, ...extra })] }).accounts[0]
+    expect(read().deletionAt).toBeNull()
+    expect(read().revokedAt).toBe(date)
+    expect(read({ deletion_scheduled_at: date }).deletionAt).toBe(date)
 })

@@ -7,10 +7,10 @@ import { useScreenRefresh } from '../components/useScreenRefresh'
 import { feedDate } from '../lib/feed-date'
 import { useEffect, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
-import { accountToolKey, loadHostUpdates, pendingUpdateTiming, type HostUpdates, type UpdateHost } from '../lib/account-system-tools'
+import { accountToolKey, loadHostUpdates, packageGroups, type HostUpdates, type UpdateHost } from '../lib/account-system-tools'
 import { GlassCard, InlineNotice, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 
@@ -21,7 +21,7 @@ function AccountHostUpdates({ settings }: { settings: AppSettings }) {
     const [reports, setReports] = useState<Partial<Record<UpdateHost, HostUpdates>>>({})
     const data = reports[host]
     const [search, setSearch] = useState(false)
-    const [loading, setLoading] = useState(false)
+    const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
     const visible = useVisibleSignal()
     const now = useVisibleMinute(visible)
@@ -63,20 +63,27 @@ function AccountHostUpdates({ settings }: { settings: AppSettings }) {
     </View>}>
         <CompactTabs labels={['Inspur', 'OVH']} selected={host === 'inspur' ? 0 : 1} onSelect={i => { setHost(i ? 'ovhcloud' : 'inspur'); setLimit(30) }} />
         {!!error && <InlineNotice message={error} />}
-        {loading && !data && !pull.refreshing && <Text style={text}>Checking…</Text>}
+        <View style={[row, { alignItems: 'center', justifyContent: 'space-between' }]}>
+            {loading ? <View style={[row, { alignItems: 'center' }]}>
+                <ActivityIndicator size='small' color={theme.textMuted} /><Text style={text}>Checking…</Text>
+            </View> : data && data.status !== 'pending' && <Text style={[text, { textTransform: 'capitalize' }]}>{data.status}</Text>}
+            {!!data?.pending.some(item => item.security) && <Metric icon={Shield} label='Security updates' value={data.pending.filter(item => item.security).length} />}
+            {!!data?.checkedAt && <Metric icon={Clock} label='Last host scan' value={date(data.checkedAt)} />}
+        </View>
         {data && <>
-            <View style={[row, { alignItems: 'center', justifyContent: 'space-between' }]}>
-                <Text style={[text, { textTransform: 'capitalize' }]}>{data.status}</Text>
-                {data.status !== 'unknown' && <Metric icon={Shield} label='Security updates' value={data.pending.filter(item => item.security).length} />}
-                {!!data.checkedAt && <Metric icon={Clock} label='Checked' value={date(data.checkedAt)} />}
-            </View>
             {!!data.error && <InlineNotice message={data.error} />}
-            <CompactTabs labels={['Pending', 'History', 'Installed'].map((name, i) => name + ' · ' + data[tabs[i]].length)}
+            <CompactTabs labels={['Pending', 'History', 'Installed'].map((name, i) => data[tabs[i]].length ? name + ' · ' + data[tabs[i]].length : name)}
                 selected={tabs.indexOf(view)} onSelect={i => { setView(tabs[i]); setQuery(''); setLimit(30) }} />
             <GlassCard style={{ gap: 12 }}>
                 {view === 'installed' && !!data.lastUpdateAt && <Metric icon={PackageCheck} label='Last installed' value={date(data.lastUpdateAt)} />}
                 {!visibleCount && <Text style={text}>{query ? 'No matching records.' : view === 'pending' ? data.status === 'unknown' ? 'No verified package report yet.' : 'No pending packages reported.' : `No ${view} reported.`}</Text>}
-                {view === 'pending' && pending.slice(0, limit).map((item, index) => <View key={`${item.name}:${item.version}:${index}`} style={{ gap: 5 }}><Text selectable style={heading}>{item.name}</Text><Text selectable style={text}>{item.version}</Text><Text style={text}>{pendingUpdateTiming(item, data.policy.delayHours)}</Text></View>)}
+                {view === 'pending' && packageGroups(pending.slice(0, limit), data.policy.delayHours, now.getTime()).map((group, index) =>
+                    <View key={index} style={{ gap: 8 }}>
+                        <Text selectable style={[text, { fontSize: 13 }]}>{group.version}</Text>
+                        {group.names.map((name, i) => <Text selectable key={i} style={{ color: theme.text, fontSize: 15, fontWeight: '600',
+                            paddingTop: i ? 8 : 0, borderTopWidth: i ? 0.5 : 0, borderColor: theme.surfaceBorderSoft }}>{name}</Text>)}
+                        <Metric icon={Clock} label='Update policy' value={group.timing} />
+                    </View>)}
                 {view === 'installed' && installed.slice(0, limit).map((item, index) => <View key={`${item.name}:${index}`} style={{ gap: 5 }}><Text selectable style={heading}>{item.name}</Text><Text selectable style={text}>{item.version || 'Version not reported'}</Text></View>)}
                 {view === 'history' && history.slice(0, limit).map((item, index) => <View key={`${item.id}:${index}`} style={{ gap: 5 }}><Text style={heading}>{date(item.occurredAt)} · {item.status || 'Unknown'}</Text><Text selectable style={text}>{item.packages.length ? item.packages.join(', ') : 'No installed packages reported.'}</Text>{!!item.error && <InlineNotice message={item.error} />}</View>)}
             </GlassCard>

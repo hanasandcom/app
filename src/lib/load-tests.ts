@@ -178,3 +178,37 @@ export const canReconcileLoad = (ticket: LoadReadTicket | null, operation: numbe
 export const canEditLoad = (state: { active: boolean; pending: boolean; locked: boolean; generation: number }, captured: number) => state.active && !state.pending && !state.locked && state.generation === captured
 
 export const canReadLoadInput = (state: { active: boolean; pending: boolean; reading: boolean; generation: number }, captured: number) => state.active && !state.pending && !state.reading && state.generation === captured
+
+// k6 progress lines can interrupt a JSON point between stream chunks.
+export function loadProgress(logs: string[], errors: string[]) {
+    let percent: number | undefined, users: number | undefined, iterations: number | undefined
+    let elapsed = '', latency: number | undefined, status = ''
+    for (const stream of [errors, logs]) {
+        let point = ''
+        for (const line of stream.join('\n').split(/[\r\n]+/)) {
+            const progress = /^\s*default\s+\[\s*(\d{1,3})%\s*\]\s*(\d+)\/\d+ VUs\s+([\d.hms]+\/[\d.hms]+)/.exec(line)
+            if (progress) {
+                percent = Math.min(100, Number(progress[1]))
+                users = Number(progress[2])
+                elapsed = progress[3].replace(/\b0+(?=\d)/g, '').replace(/\.0s/g, 's').replace('/', ' / ')
+                continue
+            }
+            const running = /^\s*running .*?,\s*(\d+) complete/.exec(line)
+            if (running) { iterations = Number(running[1]); continue }
+            if (line.trimStart().startsWith('{"metric"')) point = line
+            else if (point) point += line
+            if (!point || !point.trimEnd().endsWith('}')) continue
+            try {
+                const sample = JSON.parse(point)
+                point = ''
+                if (sample.type !== 'Point' || sample.metric !== 'http_req_duration') continue
+                const ms = nonnegative(sample.data?.value)
+                if (ms === null) continue
+                latency = Math.round(ms * 10) / 10
+                const code = sample.data?.tags?.status
+                status = /^[1-5]\d\d$/.test(String(code)) ? String(code) : ''
+            } catch { /* Wait for the rest of this point. */ }
+        }
+    }
+    return { percent, users, elapsed, iterations, latency, status }
+}

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Pressable, View } from 'react-native'
 import { Text } from './LocalizedText'
 import { filterBackupFiles, type BackupFile, type BackupOperation } from '../lib/database-operations'
-import { GlassCard, DropdownMenu, SectionTitle } from './ui'
+import { GlassCard, InlineNotice, DropdownMenu, SectionTitle } from './ui'
 import { DatabaseInput } from './DatabaseQuery'
 import { useAppTheme } from '../theme/context'
 
@@ -41,11 +41,12 @@ export function BackupFiles({ files, selected, onSelect }: { files: BackupFile[]
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48 }}>
                     <Badge size={19} accessibilityLabel={file.verified ? 'Verified' : 'Unverified'} color={file.verified ? theme.success : theme.warning} />
                     <View style={{ flex: 1 }}>
-                        <Text numberOfLines={active ? undefined : 1} ellipsizeMode='middle' style={{ color: active ? theme.accent : theme.text, fontWeight: '600' }}>{file.file}</Text>
-                        <Text style={{ color: theme.textMuted }}>{[file.service, file.size, localTime(file.mtime)].filter(Boolean).join(' · ')}</Text>
+                        <Text numberOfLines={active ? undefined : 1} ellipsizeMode='middle' style={{ color: active ? theme.accent : theme.text, fontWeight: '600' }}>{localTime(file.mtime) || file.service}</Text>
+                        <Text style={{ color: theme.textMuted }}>{[localTime(file.mtime) && file.service.replace(/_database$/, ''), file.size].filter(Boolean).join(' · ')}</Text>
                     </View>
                 </Pressable>
                 {active && <>
+                    <Text selectable style={{ color: theme.textMuted }}>{file.file}</Text>
                     {!!file.checksumSha256 && <Text selectable style={{ color: theme.text }}>SHA-256 · {file.checksumSha256}</Text>}
                     <Text style={{ color: theme.textMuted }}>{file.verified ? 'Verified ' + localTime(file.verifiedAt) : 'Unverified'}{file.releaseCommit && ' · ' + file.releaseCommit}</Text>
                 </>}
@@ -75,5 +76,5 @@ export function BackupHistory({ operations }: { operations: BackupOperation[] })
                 {operation.sourceIntegrity && <Text style={{ color: theme.textMuted }}>Source: {operation.sourceIntegrity.schemas} schemas / {operation.sourceIntegrity.tables} tables / {operation.sourceIntegrity.estimatedRows} estimated rows</Text>}
                 {operation.restoredIntegrity && <Text style={{ color: theme.textMuted }}>Restored: {operation.restoredIntegrity.schemas} schemas / {operation.restoredIntegrity.tables} tables / {operation.restoredIntegrity.estimatedRows} estimated rows</Text>}
                 {operation.targetRemoved !== null && <Text style={{ color: theme.textMuted }}>Temporary target removed: {operation.targetRemoved ? 'Yes' : 'No'}</Text>}
-                {operation.error && <Text style={{ color: theme.text }}>{operation.error}</Text>}</>}</View>)}{!operations.length && <Text style={{ color: theme.textMuted }}>No recorded operations.</Text>}</GlassCard>
+                <InlineNotice message={operation.error?.startsWith('The backup service needs attention') ? 'No failure cause was recorded.' : operation.error || undefined} /></>}</View>)}{!operations.length && <Text style={{ color: theme.textMuted }}>No recorded operations.</Text>}</GlassCard>
 }

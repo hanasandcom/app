@@ -1,14 +1,15 @@
-import { CalendarX, RefreshCw } from 'lucide-react-native'
-import { Metric } from '../components/CompactControls'
+import { CalendarX, RefreshCw, CreditCard, X, ExternalLink } from 'lucide-react-native'
+import { IconAction, Metric } from '../components/CompactControls'
 import { useVisibleMinute } from '../hooks/useVisibleMinute'
 import { useVisibleSignal } from '../hooks/useVisibleRequests'
 import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
-import { Linking, View } from 'react-native'
+import { openBrowserAsync } from 'expo-web-browser'
+import { Pressable, View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { accountToolKey, createAccountBillingPortal, loadAccountSubscription, periodCountdown } from '../lib/account-system-tools'
-import { GlassCard, InlineNotice, PillButton, Screen } from '../components/ui'
+import { GlassCard, InlineNotice, Screen } from '../components/ui'
 import { useAppTheme } from '../theme/context'
 
 const label = (value: string) => value.split(/[-_]/).map(part => part[0]?.toUpperCase() + part.slice(1)).join(' ')
@@ -17,6 +18,7 @@ function AccountSubscription({ settings }: { settings: AppSettings }) {
     const theme = useAppTheme()
     const [data, setData] = useState<Awaited<ReturnType<typeof loadAccountSubscription>> | null>(null)
     const [loading, setLoading] = useState(false)
+    const [billing, setBilling] = useState(false)
     const [opening, setOpening] = useState(false)
     const [error, setError] = useState('')
     const visible = useVisibleSignal()
@@ -50,7 +52,8 @@ function AccountSubscription({ settings }: { settings: AppSettings }) {
         try {
             const url = await createAccountBillingPortal(settings, controller.signal)
             if (visible.aborted || controller.signal.aborted) return
-            await Linking.openURL(url).catch(() => { throw new Error('Unable to open secure billing management.') })
+            clearTimeout(timeout)
+            await openBrowserAsync(url).catch(() => { throw new Error('Unable to open secure billing management.') })
         } catch (cause) { if (!visible.aborted) setError(controller.signal.aborted ? 'Billing management timed out. Try again.' : message(cause)) }
         finally {
             visible.removeEventListener('abort', cancel)
@@ -69,7 +72,7 @@ function AccountSubscription({ settings }: { settings: AppSettings }) {
     const reload = () => setRevision(value => value + 1)
     const refresh = useScreenRefresh(loading, opening, reload, reload)
     const quotas = data?.quotas.filter(q => q.limit !== null || q.remaining !== null || q.used !== null) ?? []
-    return <Screen title='Subscription' {...refresh}>
+    return <Screen title='Subscription' {...refresh} right={<IconAction icon={billing ? X : CreditCard} label={billing ? 'Close billing' : 'Billing details'} onPress={() => setBilling(!billing)} />} >
         {!!error && <InlineNotice message={error} />}
         {data && <>
             <GlassCard style={{ gap: 12 }}>
@@ -80,10 +83,18 @@ function AccountSubscription({ settings }: { settings: AppSettings }) {
                 {subscription?.cancelAtPeriodEnd
                     ? <Metric icon={CalendarX} label='Cancellation' value={remaining ? 'Cancels ' + remaining : 'Cancellation scheduled'} />
                     : !!remaining && <Metric icon={RefreshCw} label='Period ends' value={remaining} />}
-                <PillButton label={opening ? 'Opening…' : 'Manage billing'} tone='accent' disabled={opening || !!settings.impersonationToken} onPress={() => void openPortal()} />
-                {!!settings.impersonationToken && <Text style={text}>Return to your own account to manage billing.</Text>}
-            </GlassCard>
-            {!!quotas.length && <GlassCard style={{ gap: 14 }}>
+                {billing && <>
+                    {[['Period start', subscription?.currentPeriodStart], [subscription?.cancelAtPeriodEnd ? 'Cancels' : 'Period end', subscription?.currentPeriodEnd]].map(([name, date]) =>
+                        date && Number.isFinite(Date.parse(date)) ? <View key={name} style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                            <Text style={text}>{name}</Text><Text style={text}>{new Date(date).toLocaleDateString()}</Text>
+                        </View> : null)}
+                    {data.entitlements.map(plan => plan.features.length > 0 && <Text key={plan.planId} style={text}>{plan.features.map(label).join(' · ')}</Text>)}
+                    {!settings.impersonationToken && !settings.impersonatingUserId && <Pressable accessibilityRole='button' disabled={opening}
+                        style={{ minHeight: 40, flexDirection: 'row', gap: 6, alignItems: 'center' }} onPress={() => void openPortal()}>
+                        <Text style={{ color: theme.text }}>{opening ? 'Opening…' : 'Manage payments in Stripe'}</Text><ExternalLink size={15} color={theme.textMuted} />
+                    </Pressable>}
+                </>}
+                {!!quotas.length && <View style={{ height: 1, backgroundColor: theme.surfaceBorderSoft }} />}
                 {quotas.map(quota => <View key={quota.key} style={{ gap: 5 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
                         <Text style={{ color: theme.text, fontWeight: '600' }}>{quotaNames[quota.key] || label(quota.key)}</Text>
@@ -94,7 +105,7 @@ function AccountSubscription({ settings }: { settings: AppSettings }) {
                     </View>}
                     {!!quota.resetsAt && !!countdown(quota.resetsAt) && <Metric icon={RefreshCw} label='Resets' value={countdown(quota.resetsAt)} />}
                 </View>)}
-            </GlassCard>}
+            </GlassCard>
         </>}
     </Screen>
 }

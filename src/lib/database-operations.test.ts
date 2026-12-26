@@ -127,6 +127,7 @@ test('legacy Core table row job keeps fixed target and identifier/limit contract
 test('a recovered backup keeps its historical failure separate from current errors', () => {
     const service = { status: 'healthy', lastError: 'October failure', lastFailure: '2026-10-03', lastSuccess: '2026-12-25' }
     expect(api.currentBackupError(service)).toBeNull()
+    expect(api.currentBackupError({ ...service, status: 'Healthy' })).toBeNull()
     expect(api.currentBackupError({ ...service, lastFailure: '2026-12-26' })).toBe(service.lastError)
     expect(api.currentBackupError({ ...service, error: 'Unavailable' })).toBe('Unavailable')
 })

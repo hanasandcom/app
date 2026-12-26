@@ -258,3 +258,11 @@ test('cached load history rows omit query secrets, credentials and full output',
     expect(JSON.stringify(cached)).not.toContain('secret')
     expect(cached).not.toHaveProperty('logs')
 })
+
+test('live cards recover a split duration without counting partial output as totals', () => {
+    const logs = ['Grafana', '{"metric":"http_req_duration","type":"Point","data":{"val',
+        'running (0m08.0s), 1/1 VUs, 7 complete and 0 interrupted iterations',
+        'default [ 27% ] 1/1 VUs 08.0s/30.0s', 'ue":4.453415,"tags":{"status":"200"}}}', '{"metric":']
+    expect(api.loadProgress(logs, [])).toEqual({ percent: 27, users: 1, elapsed: '8s / 30s', iterations: 7, latency: 4.5, status: '200' })
+    expect(api.loadProgress([], ['{"metric":"http_req_waiting","type":"Point","data":{"value":3}}']).latency).toBeUndefined()
+})

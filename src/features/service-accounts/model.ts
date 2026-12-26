@@ -5,7 +5,7 @@ export class ServiceAccountError extends Error {
 }
 export type Endpoint = { method: string; route: string; label: string }
 export type AccountKey = { id: string; enabled: boolean; prefix: string; lastUsedAt: string | null; createdAt: string | null; scopes: (Endpoint & { enabled: boolean })[] }
-export type ServiceAccount = { id: string; name: string; description: string; active: boolean; createdAt: string | null; keys: AccountKey[] }
+export type ServiceAccount = { id: string; name: string; description: string; active: boolean; revokedAt?: string | null; deletionAt?: string | null; createdAt: string | null; keys: AccountKey[] }
 export type Access = { scope: string; canRead: boolean; canWrite: boolean; checkedAt: number }
 export type Directory = { accounts: ServiceAccount[]; endpoints: Endpoint[] }
 export const own = (s: AppSettings) => !!s.userId && !!s.authToken && !s.impersonationToken && !s.impersonatingUserId
@@ -40,7 +40,7 @@ export function parseDirectory(value: unknown): Directory {
         const row = record(value), id = identifier(row.id)
         if (ids.has(id) || typeof row.active !== 'boolean') throw new ServiceAccountError('The service account list is inconsistent.')
         ids.add(id)
-        return { id, name: text(row.name, 100), description: row.description === null || row.description === undefined ? '' : text(row.description), active: row.active, createdAt: timestamp(row.created_at),
+        return { id, name: text(row.name, 100), description: row.description === null || row.description === undefined ? '' : text(row.description), active: row.active, revokedAt: timestamp(row.deactivated_at ?? null), deletionAt: timestamp(row.deletion_scheduled_at ?? null), createdAt: timestamp(row.created_at),
             keys: rows(row.keys, 1000).map(value => {
                 const key = record(value), keyId = identifier(key.id)
                 if (keys.has(keyId) || key.ownerId !== id || typeof key.enabled !== 'boolean') throw new ServiceAccountError('A service account key is inconsistent.')
