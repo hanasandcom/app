@@ -340,7 +340,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
                 const rows = retainRows && !denied ? previous[index]?.rows || [] : []
                 return {
                     definition: definition.sections[index], rows,
-                    error: controller.signal.aborted ? 'The service took too long to respond. Try refreshing.' : message(result.reason),
+                    error: controller.signal.aborted ? 'The service took too long to respond. Try refreshing.' : message(result.reason, logSearch),
                     notice: rows.length ? 'Refresh failed. Showing cached results from the previous request; check their timestamps.' : undefined,
                 }
             }))
@@ -437,7 +437,20 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
     const logReadError = logs && !selected ? section?.error || error : undefined
     return <Screen key={`${path}:${selected?.title || 'list'}`} title={path === '/status' ? 'Status' : title} subtitle={autoRefresh || path === '/status' ? undefined : selectedOrganization ? 'Organization workspace' : 'Personal workspace'}
         overlay={!!logReadError && <View pointerEvents='box-none' style={{ position: 'absolute', top: insets.top + 84, left: 20, right: 20, zIndex: 1000, elevation: 20 }}>
-            <InlineNotice message={logReadError} />
+            <View accessibilityRole='alert' style={{
+                flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingHorizontal: 14, paddingVertical: 12,
+                borderRadius: 18, borderCurve: 'continuous', borderWidth: 1,
+                borderColor: 'rgba(226,126,133,0.58)', backgroundColor: 'rgba(92,31,39,0.72)',
+                shadowColor: '#8d2632', shadowOpacity: 0.2, shadowRadius: 16, shadowOffset: { width: 0, height: 6 },
+            }}>
+                <TriangleAlert color='#ffc1c5' size={18} style={{ marginTop: 1 }} />
+                <Text style={{ flex: 1, color: '#fff0f1', fontSize: 13, lineHeight: 19, fontWeight: '500' }}>{logReadError}</Text>
+                <Pressable accessibilityRole='button' accessibilityLabel='Retry log search' disabled={loading}
+                    onPress={() => { readingHistory.current = false; setRevision(value => value + 1) }}
+                    style={{ paddingLeft: 4, paddingVertical: 2, opacity: loading ? 0.45 : 1 }}>
+                    <Text style={{ color: '#ffd4d6', fontSize: 13, lineHeight: 19, fontWeight: '600' }}>Retry</Text>
+                </Pressable>
+            </View>
         </View>}
         onScroll={event => {
             if (selected || !autoRefresh) return
@@ -570,7 +583,10 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
         </>}
     </Screen>
 }
-function message(cause: unknown) { return cause instanceof Error ? cause.message : 'Unable to load this service.' }
+function message(cause: unknown, logSearch = false) {
+    if (logSearch && cause instanceof WorkspaceResponseError && /database-query-timeout|log search timed out|search took too long|query timed? out/i.test(cause.message)) return 'Log search timed out. Try again.'
+    return cause instanceof Error ? cause.message : 'Unable to load this service.'
+}
 
 function RepositorySummary({ row, title }: { row: RecordValue, title: string }) {
     const theme = useAppTheme()
