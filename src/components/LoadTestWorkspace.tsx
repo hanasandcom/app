@@ -34,8 +34,20 @@ export function LoadTestLaunch({ draft, onDraft, disabled, hostRevision, quota, 
     return <GlassCard style={{ gap: 12 }}>
         <Input nativeKey={hostRevision} label='Endpoint URL' value={draft.url} disabled={disabled} onChange={url => onDraft({ ...draft, url })} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {loadPresets.map(preset => <PillButton key={`${preset.name}:${hostRevision}`} small label={preset.name} disabled={disabled}
-                onPress={() => onDraft({ ...draft, timeout: preset.timeout, stages: preset.stages.map(stage => ({ ...stage })) }, true)} />)}
+            {loadPresets.map((preset, index) => {
+                const selected = draft.timeout === preset.timeout && JSON.stringify(draft.stages) === JSON.stringify(preset.stages)
+                const points = ['6,31 12,18 84,18 90,31', '6,31 24,26 49,10 70,10 90,31', '6,31 25,27 39,5 52,5 64,31 90,31'][index]
+                return <Pressable key={`${preset.name}:${hostRevision}`} accessibilityRole='button' accessibilityLabel={`${preset.name} load profile`}
+                    accessibilityState={{ selected, disabled }} disabled={disabled}
+                    onPress={() => onDraft({ ...draft, timeout: preset.timeout, stages: preset.stages.map(stage => ({ ...stage })) }, true)}
+                    style={{ flex: 1, minWidth: 80, minHeight: 62, padding: 8, borderRadius: 16, borderWidth: 1,
+                        borderColor: selected ? theme.accent : theme.surfaceBorderSoft, backgroundColor: selected ? theme.surfaceStrong : theme.backgroundRaised, opacity: disabled ? 0.4 : 1 }}>
+                    <Svg height={40} width='100%' viewBox='0 0 96 38' accessibilityElementsHidden>
+                        <Polyline points='6,4 6,32 90,32' fill='none' stroke={theme.surfaceBorder} strokeWidth={1} />
+                        <Polyline points={points} fill='none' stroke={selected ? theme.accent : theme.textMuted} strokeWidth={2.5} strokeLinejoin='round' strokeLinecap='round' />
+                    </Svg>
+                </Pressable>
+            })}
         </View>
         <Input nativeKey={hostRevision} label='Timeout (1–120 s)' value={draft.timeout ? String(draft.timeout) : ''} numeric disabled={disabled} onChange={value => onDraft({ ...draft, timeout: Number(value) })} />
 
