@@ -103,7 +103,7 @@ export function createAiMetricsLive(transport: AiMetricsSocketTransport = defaul
             if (signal.aborted) throw new AiMetricsPromptError('Test cancelled before submission.', false)
             return new Promise<string>((resolve, reject) => {
                 const socket = transport(target.replace(/^https:/, 'wss:'), headers)
-                let settled = false, submitted = false, content = ''
+                let settled = false, submitted = false, authenticated = false, snapshotReady = false, content = ''
                 let timer = setTimeout(() => finish(new AiMetricsPromptError('The model test connection timed out.', submitted)), 15000)
                 function finish(cause?: AiMetricsPromptError, result?: string) {
                     if (settled) return
@@ -113,18 +113,24 @@ export function createAiMetricsLive(transport: AiMetricsSocketTransport = defaul
                 }
                 function abort() { finish(new AiMetricsPromptError(submitted ? 'Stopped listening. The submitted test may still be running. Refresh before trying again.' : 'Test cancelled before submission.', submitted)) }
                 signal.addEventListener('abort', abort, { once: true })
+                socket.onopen = () => socket.send(JSON.stringify({ type: 'auth', id: settings.userId, token: settings.authToken, dpop: headers.dpop }))
+                function submit() {
+                    if (submitted || !authenticated || !snapshotReady || settled || signal.aborted) return
+                    submitted = true
+                    socket.send(JSON.stringify({ type: 'prompt_request', conversationId: input.conversationId, clientName: input.clientName, messages: input.messages, maxTokens: 512, temperature: 0.7 }))
+                    clearTimeout(timer); timer = setTimeout(() => finish(new AiMetricsPromptError('The model response timed out.', true)), 120000)
+                }
                 socket.onerror = () => finish(new AiMetricsPromptError('Model test disconnected. Refresh before trying again.', submitted))
                 socket.onclose = event => finish(new AiMetricsPromptError('Model test connection closed. Refresh before trying again.', submitted, closeStatus(event.code)))
                 socket.onmessage = event => {
                     if (settled || signal.aborted) return
                     try {
                         const body = parseAiMetricsEvent(event.data)
+                        if (body.type === 'auth_error') { finish(new AiMetricsPromptError('Could not verify your session.', false, 401)); return }
+                        if (body.type === 'auth_ok') { authenticated = true; submit(); return }
                         if (body.type === 'snapshot' && !submitted) {
                             if (!clientsFromSnapshot(body.clients).some(client => client.name === input.clientName)) { finish(new AiMetricsPromptError('The selected model client is no longer connected.', false)); return }
-                            submitted = true
-                            socket.send(JSON.stringify({ type: 'prompt_request', conversationId: input.conversationId, clientName: input.clientName, messages: input.messages, maxTokens: 512, temperature: 0.7 }))
-                            clearTimeout(timer); timer = setTimeout(() => finish(new AiMetricsPromptError('The model has not finished. Its outcome is uncertain; refresh before another test.', true)), 120000)
-                            return
+                            snapshotReady = true; submit(); return
                         }
                         if (!submitted || body.conversationId !== input.conversationId || body.clientName && body.clientName !== input.clientName) return
                         if (body.type === 'prompt_started') onStarted()
@@ -137,7 +143,7 @@ export function createAiMetricsLive(transport: AiMetricsSocketTransport = defaul
                                 else finish(undefined, content)
                             }
                         }
-                        if (body.type === 'prompt_error') finish(new AiMetricsPromptError('The selected model reported an error. Refresh before another test.', true))
+                        if (body.type === 'prompt_error') finish(new AiMetricsPromptError('The selected model could not complete the test.', true))
                     } catch { finish(new AiMetricsPromptError('Invalid model response. Refresh before another test.', submitted)) }
                 }
             })

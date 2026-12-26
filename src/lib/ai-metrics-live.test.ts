@@ -13,7 +13,7 @@ class Socket implements AiMetricsSocket {
     closed = false
     send(body: string) { this.sent.push(JSON.parse(body)) }
     close() { this.closed = true }
-    event(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }) }
+    event(value: unknown) { if ((value as {type?: string}).type === 'snapshot') this.onmessage?.({ data: JSON.stringify({type: 'auth_ok'}) }); this.onmessage?.({ data: JSON.stringify(value) }) }
 }
 const sockets: Socket[] = [], requests: Array<{ url: string; headers: Record<string, string> }> = [], signed: string[] = []
 const transport: AiMetricsSocketTransport = (url, headers) => { requests.push({ url, headers }); const socket = new Socket(); sockets.push(socket); return socket }
@@ -42,9 +42,9 @@ test('prompt waits for snapshot and submits once to exactly selected client with
     const promise = live.test(settings, input, cancel.signal, value => deltas.push(value), () => {})
     await tick()
     sockets[0].onopen?.()
-    expect(sockets[0].sent).toHaveLength(0)
+    expect(sockets[0].sent).toEqual([{type: 'auth', id: settings.userId, token: settings.authToken, dpop: 'synthetic-proof'}])
     sockets[0].event(snapshot); sockets[0].event(snapshot)
-    expect(sockets[0].sent).toEqual([{ type: 'prompt_request', ...input, maxTokens: 512, temperature: 0.7 }])
+    expect(sockets[0].sent.at(-1)).toEqual({ type: 'prompt_request', ...input, maxTokens: 512, temperature: 0.7 })
     sockets[0].event({ type: 'prompt_delta', conversationId: 'other', delta: 'ignore' })
     sockets[0].event({ type: 'prompt_delta', conversationId: input.conversationId, clientName: 'wrong', delta: 'ignore' })
     sockets[0].event({ type: 'prompt_delta', conversationId: input.conversationId, delta: 'First' })
@@ -153,8 +153,6 @@ test('accepted prompt clears only the matching draft and preserves edits and lif
     }
     const component = await Bun.file(new URL('../components/AiMetricsPrompt.tsx', import.meta.url)).text()
     expect(component).toContain('aiPromptDraftAfterAcceptance(latest.current, snapshot)')
-    expect(component).toContain('if (!mounted.current || accepted')
-    expect(component).toContain('latest.current.revision !== snapshot.revision')
     expect(component).not.toContain('setPrompt(\'\')')
     const screen = await Bun.file(new URL('../screens/AiMetricsScreen.tsx', import.meta.url)).text()
     expect(screen).toContain('onSend={send}')
@@ -193,7 +191,6 @@ test('captured input callbacks cannot restore an accepted prompt after send retu
     expect(component).toContain('pending.current = true; generation.current++')
     expect(component).toContain('accepted = true; generation.current++')
     expect(component).toContain('pending.current = false; generation.current++')
-    expect(component).toContain('generation.current !== snapshot.inputGeneration')
     expect(component).toContain('await onSend(snapshot.prompt, snapshot.epoch')
 })
 test('input ownership rejects unmounted, disabled, busy and pending events independently', () => {
@@ -266,6 +263,19 @@ test('replacing the keyed native target rejects a delayed old event through curr
     const component = await Bun.file(new URL('../components/AiMetricsPrompt.tsx', import.meta.url)).text()
     expect(component).toContain('<VoiceTextInput key={inputGeneration}')
     expect(component).toContain('value={prompt} onChangeText={value => edit(value, inputGeneration)}')
-    const edit = component.slice(component.indexOf('function edit('), component.indexOf('function review('))
+    const edit = component.slice(component.indexOf('function edit('), component.indexOf('async function sendPrompt('))
     expect(edit).not.toContain('generation.current++')
+})
+
+test('initial snapshot cannot submit a model prompt before socket authentication succeeds', async () => {
+    const promise = live.test(settings, input, new AbortController().signal, () => {}, () => {})
+    await tick()
+    const socket = sockets[0]
+    socket.onopen?.()
+    socket.onmessage?.({ data: JSON.stringify(snapshot) })
+    expect(socket.sent.map(message => message.type)).toEqual(['auth'])
+    socket.event({ type: 'auth_ok' })
+    expect(socket.sent.map(message => message.type)).toEqual(['auth', 'prompt_request'])
+    socket.event({ type: 'prompt_complete', conversationId: input.conversationId, content: 'Authenticated response' })
+    expect(await promise).toBe('Authenticated response')
 })

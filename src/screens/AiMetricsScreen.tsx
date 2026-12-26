@@ -124,7 +124,7 @@ function MetricsWorkspace({ settings, live, onViewLogs }: { settings: AppSetting
         if (!active.current || reviewed !== epoch.current || pending.current || uncertain.current || authBlocked.current || !snapshot.current || !target.current || settings.impersonationToken || settings.impersonatingUserId || !latestClients.current.some(client => client.name === target.current)) return
         const current = epoch.current, name = target.current, input = [...history.current, { role: 'user' as const, content: prompt.trim() }]
         const cancel = new AbortController(); testController.current = cancel
-        pending.current = true; setBusy(true); setPartial(''); setErrors([]); setTestStatus('Connecting and waiting for the selected client…')
+        pending.current = true; setMessages(input); setBusy(true); setPartial(''); setErrors([]); setTestStatus('Connecting and waiting for the selected client…')
         try {
             const content = await live.test(settings, { clientName: name, conversationId: conversation.current, messages: input }, cancel.signal,
                 value => { if (active.current && current === epoch.current && !cancel.signal.aborted) setPartial(value) },
@@ -139,9 +139,9 @@ function MetricsWorkspace({ settings, live, onViewLogs }: { settings: AppSetting
             history.current = [...input, { role: 'assistant', content }]; setMessages(history.current); setPartial(''); setTestStatus('Completed.')
         } catch (cause) {
             if (!active.current || current !== epoch.current) return
-            uncertain.current = !(cause instanceof AiMetricsPromptError) || cause.submitted
+            uncertain.current = false
             if (cause instanceof AiMetricsError && [401, 403].includes(cause.status)) authBlocked.current = true
-            setNeedsReview(uncertain.current || authBlocked.current); setTestStatus(safeError(cause)); setPartial('')
+            setNeedsReview(authBlocked.current); setTestStatus(safeError(cause))
         } finally { if (current === epoch.current) { pending.current = false; setBusy(false) } }
     }
     function stopTest() {
@@ -155,7 +155,6 @@ function MetricsWorkspace({ settings, live, onViewLogs }: { settings: AppSetting
     return <Screen title='AI Metrics' scrollViewRef={scroll}
         {...pullRefresh}>
         {errors.map((error, index) => <InlineNotice key={`${error}:${index}`} message={error} />)}
-        {needsReview && <InlineNotice message='Refresh and review before another test. A submitted prompt may still be running. No test is retried automatically.' />}
         {selected && <AiMetricsPrompt key={selected} clientName={selected} epoch={displayEpoch} disabled={testDisabled} busy={busy} status={testStatus} messages={messages} partial={partial} onSend={send} onStop={stopTest} onClose={closeTest} />}
         <GlassCard style={{ gap: 12 }}>
             <View style={{ flexDirection: 'row', gap: 16, flexWrap: 'wrap' }}>

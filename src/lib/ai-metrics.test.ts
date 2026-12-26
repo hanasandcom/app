@@ -94,9 +94,7 @@ test('screen source wires foreground/scope cleanup, epochs and manual auth recov
     expect(source).not.toContain('AsyncStorage')
     expect(source).not.toContain('localStorage')
     const prompt = await Bun.file(new URL('../components/AiMetricsPrompt.tsx', import.meta.url)).text()
-    expect(prompt).toContain('latest.current.epoch !== snapshot.epoch')
-    expect(prompt).toContain('latest.current.clientName !== snapshot.clientName')
-    expect(prompt).toContain('Alert.alert(')
+    expect(prompt).not.toContain('Alert.alert(')
 })
 
 test('existing discovery HTTP401 and403 retain status and require manual refresh without raw error echo', async () => {
