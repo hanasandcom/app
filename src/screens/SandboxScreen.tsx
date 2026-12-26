@@ -38,6 +38,7 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
     const socket = useRef<WebSocket | null>(null), read = useRef<AbortController | null>(null)
     const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const heartbeat = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
+    const [focus, setFocus] = useState<{ id: number; editable: boolean }>()
     const attempt = useRef(0)
     const stop = useCallback(() => {
         attempt.current++
@@ -95,6 +96,8 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
         Keyboard.dismiss()
         const address = sandboxTarget(target)
         if (!address) { setProblem('Enter a valid domain or HTTP(S) URL.'); return }
+        setFocus(undefined)
+        let latestFrame = 0
         const id = 'regular-' + randomUUID()
         const current = ++attempt.current
         const url = sandboxBroker + id
@@ -119,7 +122,7 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
         timeout.current = setTimeout(() => finish('The browser took too long to start.'), 60_000)
         channel.onopen = () => {
             if (socket.current !== channel) return
-            channel.send(JSON.stringify({ type: 'start', sessionId: id, ...address, width: 1024, height: 720,
+            channel.send(JSON.stringify({ type: 'start', transport: 'frames', sessionId: id, ...address, width: 1024, height: 720,
                 resumeToken: randomUUID(), profileTools: triage ? triageTools : [] }))
             heartbeat.current = setInterval(() => {
                 if (channel.readyState === WebSocket.OPEN) channel.send(JSON.stringify({ type: 'ping' }))
@@ -146,7 +149,15 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
                 setCaptures(previous => ({ ...previous, [tool.id]: capture }))
                 return
             }
+            if (packet.type === 'input_focus' && Number.isSafeInteger(packet.inputId)) {
+                setFocus({ id: packet.inputId, editable: packet.editable === true })
+                return
+            }
             const frame = sandboxFrame(id, packet)
+            if (frame && Number.isSafeInteger(packet.frameSequence)) {
+                if (packet.frameSequence <= latestFrame) return
+                latestFrame = packet.frameSequence
+            }
             if (frame) { clearTimeout(timeout.current); setPreview(frame) }
         }
         channel.onerror = () => finish('Could not connect to the isolated browser.')
@@ -165,7 +176,7 @@ function SandboxViewport({ settings }: { settings: AppSettings }) {
     return <Screen title='Sandbox' refreshing={pulling} onRefresh={() => void refresh(true)}>
         <GlassCard style={{ gap: 14 }}>
             {running ? <>
-                {preview ? <LiveBrowser row={preview} theme={theme} send={send} norwegian={settings.language === 'nb'} />
+                {preview ? <LiveBrowser focus={focus} row={preview} theme={theme} send={send} norwegian={settings.language === 'nb'} />
                     : <View style={row}><ActivityIndicator color={theme.accent} /><Text style={muted}>Opening isolated browser…</Text></View>}
                 <Pressable accessibilityRole='button' onPress={() => { stop(); void refresh() }}
                     style={{ ...row, minHeight: 44, justifyContent: 'center', backgroundColor: theme.surfaceStrong, borderRadius: 22 }}>

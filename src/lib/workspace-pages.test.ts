@@ -124,7 +124,7 @@ describe('maintained workspace API contracts', () => {
             expect(definition.listPath).toBe('rows')
             expect(workspaceRows({ rows: [{ id: 'log' }], next_cursor: 'next' }, definition)).toEqual([{ id: 'log' }])
             if (path === '/logs/realtime') {
-                expect(url.searchParams.has('severity')).toBe(false)
+                expect(url.searchParams.get('severity')).toBe('high,critical')
                 expect(url.searchParams.has('realtime')).toBe(false)
             }
         }
@@ -242,17 +242,17 @@ it('loads project trees and files using scoped API requests', async () => {
     expect(requests[1].url).toBe('https://api.example.test/api/share/file1?organizationId=synthetic-org')
 })
 
-it('polls dedicated Logs for new events with the selected organization and no severity restriction', async () => {
+it('polls dedicated Logs for new events with the selected organization and high and critical only', async () => {
     const production = { ...settings, apiBaseUrl: 'https://api.hanasand.com/api' }
     const section = workspacePageDefinition('/logs/realtime')!.sections[0]
     for (const id of ['older', 'newer']) {
-        response = () => Response.json({ rows: [{ id, normalized: { severity: 'low' } }] })
+        response = () => Response.json({ rows: [{ id, normalized: { severity: 'high' } }] })
         const payload = await fetchWorkspaceSection(production, section, new AbortController().signal)
         const url = new URL(requests.at(-1)!.url)
         expect(url.origin).toBe('https://logs.hanasand.com')
         expect(url.searchParams.get('organizationId')).toBe(settings.selectedOrganizationId!)
         expect(url.searchParams.get('rowsOnly')).toBe('1')
-        expect(url.searchParams.has('severity')).toBe(false)
+        expect(url.searchParams.get('severity')).toBe('high,critical')
         expect(workspaceRows(payload, section)).toMatchObject([{ id }])
     }
 })

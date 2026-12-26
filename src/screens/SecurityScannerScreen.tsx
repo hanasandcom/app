@@ -1,6 +1,6 @@
 import { IncrementalRows } from '../components/IncrementalRows'
-import { Ellipsis } from 'lucide-react-native'
-import { CompactTabs } from '../components/CompactControls'
+import { BadgeCheck, CalendarClock, CalendarPlus, Ellipsis, ScanLine } from 'lucide-react-native'
+import { CompactTabs, IconAction } from '../components/CompactControls'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
 import { ActivityIndicator, Alert, AppState, Switch, View } from 'react-native'
@@ -25,7 +25,7 @@ function ScannerWorkspace({ settings }: { settings: AppSettings }) {
     const [foreground, setForeground] = useState(AppState.currentState === 'active')
     const [pulling, setPulling] = useState(false)
     const [dashboard, setDashboard] = useState<ScannerDashboard | null>(null)
-    const [hostname, setHostname] = useState(''), [authorized, setAuthorized] = useState<Record<string, boolean>>({})
+    const [hostname, setHostname] = useState('')
     const [assessmentEngines, setAssessmentEngines] = useState<ScannerEngineId[]>(['nmap'])
     const [loading, setLoading] = useState(true), [busy, setBusy] = useState(''), [error, setError] = useState(''), [revision, setRevision] = useState(0)
     const mounted = useRef(true), pending = useRef(false), activeWork = useRef(false)
@@ -97,11 +97,11 @@ function ScannerWorkspace({ settings }: { settings: AppSettings }) {
     }
 
     function launchScan(asset: ScannerAsset, engine: ScannerEngineId) {
-        if (!api || busy || asset.verificationStatus !== 'verified' || (!asset.scanAuthorizedAt && authorized[asset.id] !== true)) return
+        if (!api || busy || asset.verificationStatus !== 'verified') return
         const enabledTemplates = (dashboard?.tenableScans || []).filter(scan => scan.enabled)
         if (engine === 'tenable-vm' && !enabledTemplates.length) { setError('No enabled Tenable VM scan template is available for this organization.'); return }
         const template = enabledTemplates[0]
-        Alert.alert(`Run ${scannerEngineLabel(engine)} scan?`, `This queues work on Hanasand’s scanner server for ${asset.hostname}. Confirm that you have authorization to scan this domain.`, [
+        Alert.alert(`Run ${scannerEngineLabel(engine)} scan?`, `Confirm you have permission to scan ${asset.hostname}.`, [
             { text: 'Cancel', style: 'cancel' },
             { text: 'Queue scan', onPress: () => { void (async () => {
                 if (!api || busy) return
@@ -205,32 +205,34 @@ function ScannerWorkspace({ settings }: { settings: AppSettings }) {
             <CompactTabs labels={['Assets', 'Scans', 'Engines', 'Findings']} selected={tab} onSelect={setTab} />
             {tab === 0 && <>
                 <GlassCard style={{ gap: 12 }}>
-                    <SectionTitle title='Assets' />
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                         <VoiceTextInput accessibilityLabel='Domain to add' value={hostname} onChangeText={setHostname} autoCapitalize='none' autoCorrect={false} keyboardType='url' placeholder='example.com' placeholderTextColor={theme.textSoft} style={{ flex: 1, minHeight: 44, borderWidth: 1, borderColor: theme.surfaceBorderSoft, borderRadius: 14, paddingHorizontal: 12, color: theme.text, backgroundColor: theme.backgroundRaised }} />
                         <PillButton small label={busy === 'asset' ? 'Adding…' : 'Add domain'} disabled={!hostname.trim() || !!busy} onPress={() => void createAsset()} />
                     </View>
                 </GlassCard>
                 {dashboard.assets.map(asset => <GlassCard key={asset.id} style={{ gap: 10 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                        <View style={{ flex: 1, gap: 3 }}><Text style={{ color: theme.text, fontSize: 16, fontWeight: '700' }}>{asset.hostname}</Text><Text style={{ color: asset.verificationStatus === 'verified' ? theme.success : theme.warning, fontSize: 12, fontWeight: '700' }}>{asset.verificationStatus === 'verified' ? 'Verified' : asset.verificationStatus === 'disabled' ? 'Disabled' : 'DNS verification needed'}</Text></View>
-                        {asset.verificationStatus !== 'verified' && <PillButton small label={busy === asset.id ? 'Checking…' : 'Check DNS'} disabled={!!busy} onPress={() => verifyAsset(asset)} />}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        {asset.verificationStatus === 'verified' && <BadgeCheck accessible accessibilityLabel="Verified domain" color={theme.success} size={20} />}
+                        <Text style={{ flex: 1, color: theme.text, fontSize: 16, fontWeight: '700' }}>{asset.hostname}</Text>
+                        {asset.verificationStatus === 'disabled' && <Text style={{ color: theme.textMuted }}>Disabled</Text>}
+                        {asset.verificationStatus === 'pending' && <PillButton small label={busy === asset.id ? 'Checking…' : 'Check DNS'} disabled={!!busy} onPress={() => verifyAsset(asset)} />}
+                        {asset.verificationStatus === 'verified' && <>
+                            {busy.startsWith(asset.id + ':') && <ActivityIndicator />}
+                            <IconAction icon={asset.scheduleEnabled ? CalendarClock : CalendarPlus}
+                                label={asset.scheduleEnabled ? 'Pause schedule for ' + asset.hostname : 'Enable daily Nmap for ' + asset.hostname}
+                                disabled={!!busy} onPress={() => scheduleAsset(asset, !asset.scheduleEnabled)} />
+                            <DropdownMenu iconOnly icon={<ScanLine color={theme.text} size={20} />} title={'Scan ' + asset.hostname} label="Scan" disabled={!!busy}
+                                items={dashboard.engines.filter(engine => launchableEngines.includes(engine.id as ScannerEngineId)).map(engine => ({
+                                    label: scannerEngineLabel(engine.id), disabled: engine.status !== 'available',
+                                    onPress: () => launchScan(asset, engine.id as ScannerEngineId),
+                                }))} />
+                        </>}
                     </View>
-                    {asset.verificationStatus !== 'verified' && <View style={{ gap: 5, padding: 10, borderRadius: 12, backgroundColor: theme.backgroundRaised }}>
+                    {asset.scheduleEnabled && asset.nextRunAt && <Text style={{ color: theme.textMuted, fontSize: 12 }}>Next scan · {formatDate(asset.nextRunAt)}</Text>}
+                    {asset.verificationStatus === 'pending' && <View style={{ gap: 5, padding: 10, borderRadius: 12, backgroundColor: theme.backgroundRaised }}>
                         <Text style={{ color: theme.textMuted, fontSize: 12 }}>Publish this DNS TXT record</Text>
                         <Text selectable style={{ color: theme.text, fontSize: 12 }}>Name: {asset.verificationRecordName}</Text>
                         <Text selectable style={{ color: theme.text, fontSize: 12 }}>Value: {asset.verificationRecordValue}</Text>
-                    </View>}
-                    {asset.verificationStatus === 'verified' && !asset.scanAuthorizedAt && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Switch accessibilityLabel={`Confirm authorization to scan ${asset.hostname}`} value={authorized[asset.id] === true} onValueChange={value => setAuthorized(current => ({ ...current, [asset.id]: value }))} thumbColor={authorized[asset.id] ? theme.accent : theme.textSoft} trackColor={{ false: theme.surfaceBorderSoft, true: theme.surfaceBorder }} /><Text style={{ flex: 1, color: theme.textMuted, fontSize: 12, lineHeight: 18 }}>I have permission to scan this domain.</Text></View>}
-                    {asset.verificationStatus === 'verified' && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                        {dashboard.engines.filter(engine => launchableEngines.includes(engine.id as ScannerEngineId)).map(engine => {
-                            const enabled = engine.status === 'available' && !busy && (!!asset.scanAuthorizedAt || authorized[asset.id] === true)
-                            return <PillButton key={engine.id} small label={busy === `${asset.id}:${engine.id}` ? 'Queueing…' : scannerEngineLabel(engine.id)} disabled={!enabled} onPress={() => launchScan(asset, engine.id as ScannerEngineId)} />
-                        })}
-                    </View>}
-                    {asset.verificationStatus === 'verified' && <View style={{ gap: 5, paddingTop: 4 }}>
-                        <Text style={{ color: theme.textMuted, fontSize: 12 }}>{asset.scheduleEnabled ? `Daily Nmap schedule · next ${formatDate(asset.nextRunAt || '')}` : 'No recurring scan schedule'}</Text>
-                        <PillButton small label={busy === `${asset.id}:schedule` ? 'Saving…' : asset.scheduleEnabled ? 'Pause schedule' : 'Enable daily Nmap'} disabled={!!busy} onPress={() => scheduleAsset(asset, !asset.scheduleEnabled)} />
                     </View>}
                 </GlassCard>)}
             </>}

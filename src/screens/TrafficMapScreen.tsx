@@ -126,8 +126,11 @@ function TrafficMapWorkspace({ settings, streamTransport }: { settings: AppSetti
                 <Text style={{ flex: 1, color: theme.text, fontWeight: '700' }}>{country ? country.iso : 'Latest requests'}</Text>
                 {country ? <Pressable accessibilityRole='button' accessibilityLabel='Show all requests' hitSlop={10} onPress={() => setSelected('')}>
                     <X size={18} color={theme.text} />
-                </Pressable> : !located && <Text style={meta}>Location unknown</Text>}
+                </Pressable> : null}
             </View>
+            {!located && <Text style={meta}>{records?.every(item => /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(item.domain))
+                ? 'Internal requests · no geographic location'
+                : 'These requests have no client country data.'}</Text>}
             <CountryRequests key={domain + ':' + (country?.iso || '')} records={selectedRecords} />
         </GlassCard>}
     </Screen>

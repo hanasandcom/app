@@ -1,8 +1,9 @@
 import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
-import { Alert, AppState, Keyboard, Pressable, Share, type ScrollView } from 'react-native'
+import { ActivityIndicator, Alert, AppState, Keyboard, Pressable, Share, View, type ScrollView } from 'react-native'
 import { Gauge, History } from 'lucide-react-native'
 import { useAppTheme } from '../theme/context'
+import { Text } from '../components/LocalizedText'
 import { useIsFocused } from '@react-navigation/native'
 import type { AppSettings } from '../types'
 import { InlineNotice, Screen } from '../components/ui'
@@ -198,7 +199,7 @@ function LoadTestsWorkspace({ settings, liveTransport }: { settings: AppSettings
         <InlineNotice message={error} /><InlineNotice message={notice} />
         {locked && <InlineNotice message='Pull down to verify the previous request before retrying.' />}
         {(settings.impersonationToken || settings.impersonatingUserId) && <InlineNotice message='Read-only while impersonating. Load generation and live queue joins require your own account.' />}
-        {loading && !mine && !recent && !pullRefresh.refreshing && <InlineNotice message='Loading stored checks…' />}
+        {loading && !mine && !recent && !pullRefresh.refreshing && focused && <View accessibilityRole='progressbar' style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12 }}><ActivityIndicator color={theme.textMuted} /><Text style={{ color: theme.textMuted }}>Loading stored checks…</Text></View>}
         {(report ? <LoadTestReport key={report.id} test={report} disabled={disabled} busy={loading || busy} liveStatus={liveStatus} participants={participants}
             onBack={() => { if (!pending.current && !reading.current) { stopStream(); selected.current = ''; setReport(null); review.current++; renew(); scroll.current?.scrollTo({ y: 0, animated: false }) } }}
             onRerun={() => confirmWrite(true)} onJoin={reviewLive} onStop={stopStream}

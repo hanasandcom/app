@@ -266,7 +266,7 @@ function OrganizationWorkspace({ settings, selectedOrganizationId, onSelectOrgan
                                 <View accessible accessibilityLabel={member.status} style={{ padding: 2, borderWidth: 1, borderRadius: 8, borderColor: theme.surfaceBorder }}>
                                     <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: member.status === 'active' ? theme.success : member.status === 'suspended' ? theme.danger : theme.textMuted }} />
                                 </View>
-                                <Text style={styles.meta}>{member.role === 'content' ? 'Content editor' : member.role === 'admin' ? 'Administrator' : member.role.charAt(0).toUpperCase() + member.role.slice(1)}</Text>
+                                <Text style={styles.meta}>{member.role === 'content' ? 'Editor' : member.role === 'admin' ? 'Administrator' : member.role.charAt(0).toUpperCase() + member.role.slice(1)}</Text>
                                 {!!member.joinedAt && <Metric icon={CalendarDays} label='Joined' value={formatDate(member.joinedAt)} />}
                             </View>
                         </View>

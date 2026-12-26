@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ChevronDown, ChevronRight, FlaskConical } from 'lucide-react-native'
-import { IconAction } from './CompactControls'
+import { Gauge, Zap, ChevronDown, ChevronRight, FlaskConical } from 'lucide-react-native'
+import { IconAction, Metric } from './CompactControls'
 import { Pressable, View } from 'react-native'
 import { Text } from './LocalizedText'
 import { GlassCard } from './ui'
@@ -38,8 +38,11 @@ export function AiMetricsClients({ clients, selected, disabled, onTest }: {
                         <Text style={{ flexShrink: 1, color: selected === client.name ? theme.accent : theme.text, fontSize: 17, fontWeight: '600' }}>{client.displayName || client.name}</Text>
                         {expanded === client.name ? <ChevronDown size={15} color={theme.textMuted} /> : <ChevronRight size={15} color={theme.textMuted} />}
                     </View>
-                    <Text style={{ color: theme.textMuted, fontSize: 13 }}>{[client.model.status, client.model.tps != null && aiValue(client.model.tps, ' TPS'),
-                        client.watts != null && aiValue(client.watts, ' W')].filter(Boolean).join(' · ')}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                        <ReadingStatus status={client.model.status} />
+                        {client.model.tps != null && <Metric icon={Gauge} label="Tokens per second" value={aiValue(client.model.tps, ' TPS')} />}
+                        {client.watts != null && <Metric icon={Zap} label="Power" value={aiValue(client.watts, ' W')} />}
+                    </View>
                 </Pressable>
                 <IconAction icon={FlaskConical} label={'Test ' + (client.displayName || client.name)} disabled={disabled} onPress={() => onTest(client.name)} />
             </View>
@@ -59,4 +62,13 @@ export function AiMetricsClients({ clients, selected, disabled, onTest }: {
             </View>}
         </GlassCard>)}
     </View>
+}
+
+export function ReadingStatus({ status }: { status?: string | null }) {
+    const theme = useAppTheme()
+    const value = status?.toLowerCase() || 'unknown'
+    const color = ['healthy', 'active', 'running', 'online', 'busy', 'generating'].includes(value) ? theme.success
+        : ['unhealthy', 'failed', 'offline', 'error', 'exited'].includes(value) ? theme.danger
+        : ['idle', 'unknown'].includes(value) ? theme.textMuted : theme.warning
+    return <View accessible accessibilityLabel={value} style={{ backgroundColor: color, width: 9, height: 9, borderRadius: 5 }} />
 }

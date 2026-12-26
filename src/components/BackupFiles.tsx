@@ -1,5 +1,5 @@
-import { IconAction } from './CompactControls'
-import { Search, X, ShieldCheck, ShieldAlert, ChevronDown, ChevronUp } from 'lucide-react-native'
+import { IconAction, Metric } from './CompactControls'
+import { Search, X, ShieldCheck, ShieldAlert, Clock, CheckCircle2, AlertCircle } from 'lucide-react-native'
 import { useState } from 'react'
 import { Pressable, View } from 'react-native'
 import { Text } from './LocalizedText'
@@ -56,25 +56,27 @@ export function BackupFiles({ files, selected, onSelect }: { files: BackupFile[]
     </GlassCard>
 }
 export function BackupHistory({ operations }: { operations: BackupOperation[] }) {
-    const theme = useAppTheme(), [selected, setSelected] = useState('')
-    return <GlassCard style={{ gap: 12 }}>
+    const theme = useAppTheme()
+    return <View style={{ gap: 14 }}>
         <SectionTitle title='History' />
-        {operations.map(operation => <View key={operation.id} style={{ gap: 8 }}>
-            <Pressable accessibilityRole='button' accessibilityState={{ expanded: selected === operation.id }}
-                style={{ flexDirection: 'row', gap: 10, alignItems: 'center', minHeight: 48 }}
-                onPress={() => setSelected(selected === operation.id ? '' : operation.id)}>
-                <View style={{ flex: 1 }}>
-                    <Text style={{ color: theme.text, fontWeight: '600' }}>{operation.kind.replaceAll('_', ' ')}</Text>
-                    <Text style={{ color: operation.error ? theme.danger : theme.textMuted }}>{operation.status}</Text>
+        {operations.map(operation => {
+            const Status = operation.error ? AlertCircle : CheckCircle2
+            return <GlassCard key={operation.id} style={{ gap: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Status size={19} color={operation.error ? theme.danger : operation.status === 'succeeded' ? theme.success : theme.textMuted} accessibilityLabel={operation.status} />
+                    <Text style={{ flex: 1, color: theme.text, fontWeight: '600', textTransform: 'capitalize' }}>{operation.kind.replaceAll('_', ' ')}</Text>
+                    <Text style={{ color: theme.textMuted }}>{localTime(operation.startedAt)}</Text>
                 </View>
-                <Text style={{ color: theme.textMuted }}>{localTime(operation.startedAt)}</Text>
-                {selected === operation.id ? <ChevronUp color={theme.textMuted} size={16} /> : <ChevronDown color={theme.textMuted} size={16} />}
-            </Pressable>
-            {selected === operation.id && <><Text style={{ color: theme.text }}>Stage: {operation.stage} · Trigger: {operation.trigger} · Actor: {operation.actorId}</Text>
-                <Text style={{ color: theme.textMuted }}>Archive: {operation.file || 'Not assigned'}{operation.targetDatabase ? `\nTarget: ${operation.targetDatabase}` : ''}{operation.finishedAt ? `\nFinished: ${localTime(operation.finishedAt)}` : ''}{operation.durationMs !== null ? `\nDuration: ${(operation.durationMs / 1000).toFixed(1)} seconds` : ''}</Text>
-                <Text selectable style={{ color: theme.textMuted }}>Checksum: {operation.checksumSha256 || 'Not recorded'} · Archive entries: {operation.archiveEntries ?? 'Not recorded'}{operation.releaseCommit ? `\nRelease: ${operation.releaseCommit}` : ''}</Text>{operation.retention && <Text style={{ color: theme.textMuted }}>Retention: {operation.retention.examined} examined / {operation.retention.deleted} deleted · Cutoff {localTime(operation.retention.cutoffAt)}</Text>}
-                {operation.sourceIntegrity && <Text style={{ color: theme.textMuted }}>Source: {operation.sourceIntegrity.schemas} schemas / {operation.sourceIntegrity.tables} tables / {operation.sourceIntegrity.estimatedRows} estimated rows</Text>}
-                {operation.restoredIntegrity && <Text style={{ color: theme.textMuted }}>Restored: {operation.restoredIntegrity.schemas} schemas / {operation.restoredIntegrity.tables} tables / {operation.restoredIntegrity.estimatedRows} estimated rows</Text>}
-                {operation.targetRemoved !== null && <Text style={{ color: theme.textMuted }}>Temporary target removed: {operation.targetRemoved ? 'Yes' : 'No'}</Text>}
-                <InlineNotice message={operation.error?.startsWith('The backup service needs attention') ? 'No failure cause was recorded.' : operation.error || undefined} /></>}</View>)}{!operations.length && <Text style={{ color: theme.textMuted }}>No recorded operations.</Text>}</GlassCard>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+                    <Text style={{ color: operation.error ? theme.danger : theme.textMuted }}>{operation.status.replaceAll('_', ' ')}</Text>
+                    {operation.durationMs != null && <Metric icon={Clock} label='Duration' value={(operation.durationMs / 1000).toFixed(1) + ' s'} />}
+                    {!!operation.targetDatabase && <Text style={{ color: theme.textMuted }}>{operation.targetDatabase}</Text>}
+                </View>
+                {operation.stage && operation.status !== 'succeeded' && <Text style={{ color: theme.textMuted }}>{operation.stage.replaceAll('_', ' ')}</Text>}
+                {operation.retention && <Text style={{ color: theme.textMuted }}>{operation.retention.deleted} archives deleted · {operation.retention.examined} checked</Text>}
+                <InlineNotice message={operation.error?.startsWith('The backup service needs attention') ? 'No failure cause was recorded.' : operation.error || undefined} />
+            </GlassCard>
+        })}
+        {!operations.length && <Text style={{ color: theme.textMuted }}>No recorded operations.</Text>}
+    </View>
 }

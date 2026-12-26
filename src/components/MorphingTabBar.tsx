@@ -7,10 +7,10 @@ import { Platform, Pressable, StyleSheet, useWindowDimensions } from 'react-nati
 import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated'
 import { useAppTheme } from '../theme/context'
 
-const height = Platform.OS === 'ios' ? 66 : 62
+const height = 51
 const bottom = Platform.OS === 'ios' ? 24 : 20
 const compactBottom = Platform.OS === 'ios' ? 20 : 18
-const diameter = 54
+const diameter = 46
 
 export function MorphingTabBar({ collapsed, onExpand, ...props }: ShortcutProps) {
     const theme = useAppTheme()
@@ -35,7 +35,7 @@ export function MorphingTabBar({ collapsed, onExpand, ...props }: ShortcutProps)
             bottom: bottom + (compactBottom - bottom) * t,
             width: width * 0.9 * (1 - t) + diameter * t,
             height: height + (diameter - height) * t,
-            borderRadius: 30 + (diameter / 2 - 30) * t,
+            borderRadius: height / 2 + (diameter - height) / 2 * t,
         }
     })
     const tabs = useAnimatedStyle(() => ({
@@ -49,8 +49,8 @@ export function MorphingTabBar({ collapsed, onExpand, ...props }: ShortcutProps)
 
     return (
         <Animated.View style={[styles.shell, { borderColor: theme.surfaceBorder }, shell]}>
-            <BlurView pointerEvents='none' intensity={72} tint={theme.isLight ? 'light' : 'dark'} style={[StyleSheet.absoluteFill, {
-                backgroundColor: theme.isLight ? 'rgba(246,246,242,0.82)' : 'rgba(18,18,17,0.86)',
+            <BlurView pointerEvents='none' intensity={70} tint={theme.isLight ? 'light' : 'dark'} style={[StyleSheet.absoluteFill, {
+                backgroundColor: theme.isLight ? 'rgba(246,246,242,0.46)' : 'rgba(18,18,17,0.50)',
             }]} />
             <Animated.View pointerEvents={collapsed ? 'none' : 'auto'} accessibilityElementsHidden={collapsed}
                 importantForAccessibility={collapsed ? 'no-hide-descendants' : 'auto'}

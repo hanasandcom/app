@@ -358,8 +358,8 @@ export function InlineNotice({
     if (!message) return null
 
     if (tone === 'error') return (
-        <LinearGradient colors={['#65252c', '#541e25']} start={{ x: 0, y: 0 }} end={{ x: 0.85, y: 1 }}
-            style={[styles.notice, { borderRadius: 20, borderCurve: 'continuous', borderColor: '#742b33', paddingVertical: 14, paddingHorizontal: 16 }]}>
+        <LinearGradient colors={['rgba(101,37,44,0.24)', 'rgba(84,30,37,0.16)']} start={{ x: 0, y: 0 }} end={{ x: 0.85, y: 1 }}
+            style={[styles.notice, { borderRadius: 20, borderCurve: 'continuous', borderColor: 'rgba(213,107,111,0.48)', paddingVertical: 14, paddingHorizontal: 16 }]}>
             <AlertCircle color='#ffb9bf' size={18} />
             <View accessibilityRole='alert' style={{ flex: 1, gap: 3 }}>
                 {!!title && <Text style={[styles.noticeTitle, { color: '#fff5f5' }]}>{title}</Text>}

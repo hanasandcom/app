@@ -7,7 +7,7 @@ import { useScreenRefresh } from '../components/useScreenRefresh'
 import { feedDate } from '../lib/feed-date'
 import { useEffect, useState } from 'react'
 import { VoiceTextInput } from '../components/VoiceTextInput'
-import { ActivityIndicator, View } from 'react-native'
+import { View } from 'react-native'
 import { Text } from '../components/LocalizedText'
 import type { AppSettings } from '../types'
 import { accountToolKey, loadHostUpdates, packageGroups, type HostUpdates, type UpdateHost } from '../lib/account-system-tools'
@@ -45,7 +45,6 @@ function AccountHostUpdates({ settings }: { settings: AppSettings }) {
     }, [visible, host, revision])
     const text = { color: theme.textMuted, fontSize: 14, lineHeight: 21 }
     const heading = { color: theme.text, fontSize: 17, fontWeight: '700' as const }
-    const row = { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 }
     const pending = data?.pending.filter(item => `${item.name} ${item.version} ${item.security ? 'security' : 'regular'}`.toLowerCase().includes(query.toLowerCase().trim())) || []
     const installed = data?.installed.filter(item => `${item.name} ${item.version}`.toLowerCase().includes(query.toLowerCase().trim())) || []
     const history = data?.history.filter(item => `${item.status} ${item.packages.join(' ')} ${item.error}`.toLowerCase().includes(query.toLowerCase().trim())) || []
@@ -63,13 +62,6 @@ function AccountHostUpdates({ settings }: { settings: AppSettings }) {
     </View>}>
         <CompactTabs labels={['Inspur', 'OVH']} selected={host === 'inspur' ? 0 : 1} onSelect={i => { setHost(i ? 'ovhcloud' : 'inspur'); setLimit(30) }} />
         {!!error && <InlineNotice message={error} />}
-        <View style={[row, { alignItems: 'center', justifyContent: 'space-between' }]}>
-            {loading ? <View style={[row, { alignItems: 'center' }]}>
-                <ActivityIndicator size='small' color={theme.textMuted} /><Text style={text}>Checking…</Text>
-            </View> : data && data.status !== 'pending' && <Text style={[text, { textTransform: 'capitalize' }]}>{data.status}</Text>}
-            {!!data?.pending.some(item => item.security) && <Metric icon={Shield} label='Security updates' value={data.pending.filter(item => item.security).length} />}
-            {!!data?.checkedAt && <Metric icon={Clock} label='Last host scan' value={date(data.checkedAt)} />}
-        </View>
         {data && <>
             {!!data.error && <InlineNotice message={data.error} />}
             <CompactTabs labels={['Pending', 'History', 'Installed'].map((name, i) => data[tabs[i]].length ? name + ' · ' + data[tabs[i]].length : name)}
@@ -87,6 +79,12 @@ function AccountHostUpdates({ settings }: { settings: AppSettings }) {
                 {view === 'installed' && installed.slice(0, limit).map((item, index) => <View key={`${item.name}:${index}`} style={{ gap: 5 }}><Text selectable style={heading}>{item.name}</Text><Text selectable style={text}>{item.version || 'Version not reported'}</Text></View>)}
                 {view === 'history' && history.slice(0, limit).map((item, index) => <View key={`${item.id}:${index}`} style={{ gap: 5 }}><Text style={heading}>{date(item.occurredAt)} · {item.status || 'Unknown'}</Text><Text selectable style={text}>{item.packages.length ? item.packages.join(', ') : 'No installed packages reported.'}</Text>{!!item.error && <InlineNotice message={item.error} />}</View>)}
             </GlassCard>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                {!!data.checkedAt && <View accessible accessibilityLabel={'Last checked ' + date(data.checkedAt)} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                    <Clock size={12} color={theme.textSoft} /><Text style={{ color: theme.textSoft, fontSize: 12 }}>{date(data.checkedAt)}</Text>
+                </View>}
+                {!!data.pending.some(item => item.security) && <Metric icon={Shield} label='Security updates' value={data.pending.filter(item => item.security).length} />}
+            </View>
         </>}
     </Screen>
 }

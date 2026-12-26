@@ -102,10 +102,10 @@ export function sandboxCommands(event: object): object[] {
     if (!input) return []
     const { type, x, y, deltaY, key, text } = input
     if ((type === 'click' || type === 'move') && Number.isFinite(x) && Number.isFinite(y)) {
-        return [type === 'click' ? { type, x, y } : { type: 'pointer', event: 'pointermove', x, y }]
+        return [type === 'click' ? { type, x, y, ...(Number.isSafeInteger(input.inputId) ? { inputId: input.inputId } : {}) } : { type: 'pointer', event: 'pointermove', x, y }]
     }
-    if (type === 'scroll' && Number.isFinite(deltaY)) return [{ type: 'wheel', deltaY }]
-    if (type === 'key' && key === 'Enter') return [{ type, key }]
-    if (type === 'text' && typeof text === 'string') return Array.from(text.slice(0, 1024), key => ({ type: 'key', key }))
+    if (type === 'scroll' && Number.isFinite(deltaY)) return [{ type: 'wheel', deltaY, ...(Number.isFinite(x) && Number.isFinite(y) ? { x, y } : {}) }]
+    if (type === 'key' && (key === 'Enter' || key === 'Backspace')) return [{ type, key }]
+    if (type === 'text' && typeof text === 'string') return [{ type: 'insert_text', text: text.slice(0, 1024) }]
     return []
 }

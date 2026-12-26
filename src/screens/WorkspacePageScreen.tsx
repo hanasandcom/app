@@ -1,3 +1,4 @@
+import { presentHttpError, presentLog } from '../lib/log-presentation'
 import { ReadRetry } from '../components/ReadRetry'
 import { ScrollMore } from '../components/ScrollMore'
 import { findingTime } from '../lib/findings'
@@ -413,7 +414,9 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
     }
     const tabs = events ? definition?.sections.map(definition => ({ definition, rows: [] })) || [] : sections
     const section = sections[activeSection]
-    const filteredRows = section?.rows.filter(row => logSearch || !query.trim() || [itemTitle(row, section.definition, ''), ...section.definition.fields.map(field => workspaceFieldValue(row, field) || '')].join(' ').toLowerCase().includes(query.trim().toLowerCase())) || []
+    const filteredRows = section?.rows.filter(row => path !== '/logs/realtime' ||
+        /^(high|critical)$/.test(workspaceFieldValue(row, ['', 'normalized.severity|severity']) || '')
+    ).filter(row => logSearch || !query.trim() || [itemTitle(row, section.definition, ''), ...section.definition.fields.map(field => workspaceFieldValue(row, field) || '')].join(' ').toLowerCase().includes(query.trim().toLowerCase())) || []
     const selectedFields = selected?.section.detailFields || selected?.section.fields || []
     const compactStatusSummary = path === '/status' && section?.definition.label === 'Overview'
     const statusChecks = path === '/status' ? sections.find(item => item.definition.listPath === 'checks') : undefined
@@ -478,7 +481,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
         {unsupported && <InlineNotice message='This service does not have a native workflow yet.' />}
         {!!error && <InlineNotice message={error} />}
         {loading && !autoRefresh && !sections.length && !pulling && <GlassCard><Text style={styles.text}>Loading {title.toLowerCase()}…</Text></GlassCard>}
-        {selected ? <>
+        {selected && logs && !['counts', 'services'].includes(selected.section.listPath || '') ? <LogDetail row={selected.row} /> : selected ? <>
             <GlassCard style={styles.card}>
                 {!(repositories && selected.section.detailTreePath) && <Text style={styles.heading} accessibilityRole='header'>{selected.title}</Text>}
                 {detailLoading && <Text style={styles.text}>Loading details…</Text>}
@@ -512,7 +515,7 @@ function WorkspaceDataPage({ settings, path, title, service, openWebsite }: { se
                     {section.definition.searchParam && <View style={styles.row}><PillButton label='Search service' small disabled={loading} onPress={() => setServerSearch(query.trim())} />{!!serverSearch && <PillButton label='Clear' small onPress={() => { setQuery(''); setServerSearch('') }} />}</View>}
                     {!section.error && <Text style={styles.label}>{repositories ? repositoryResultCount(filteredRows.length) : `${Math.min(visibleLimit, filteredRows.length)} shown · ${filteredRows.length} matching · ${section.rows.length} loaded`}</Text>}
                 </>}
-                {!section.error && !filteredRows.length && <Text style={styles.text}>{query ? 'No matching records.' : 'No records found.'}</Text>}
+                {!section.error && !filteredRows.length && <Text style={styles.text}>{query ? 'No matching records.' : path === '/logs/realtime' ? 'No high or critical events in the last 24 hours.' : 'No records found.'}</Text>}
                 {section.definition.listPath === undefined ? <>
                     {section.rows.map((row, index) => logs ? <LogOverview key={index} row={row} /> : <View key={index} style={[styles.card, compactStatusSummary && { flexDirection: 'row', flexWrap: 'wrap' }]}>{fields(row, section.definition.fields, undefined, compactStatusSummary)}</View>)}
                     {compactStatusSummary && statusChecks && <View style={{ borderTopWidth: 1, borderColor: theme.surfaceBorderSoft, paddingTop: spacing.md, gap: spacing.sm }}>
@@ -642,21 +645,43 @@ function LogOverview({ row }: { row: RecordValue }) {
     </Pressable>
 }
 
+function LogDetail({ row }: { row: RecordValue }) {
+    const theme = useAppTheme()
+    const log = presentLog(row)
+    const http = presentHttpError(row)
+    const details = [log.service, workspaceFieldValue(row, ['', 'normalized.severity|normalized.level|level']),
+        workspaceFieldValue(row, ['', 'normalized.host|host'])]
+    const at = workspaceFieldValue(row, ['', 'event_timestamp|created_at'])
+    const tokens = log.structured ? log.body.split(/("(?:[^"\\]|\\.)*"(?:\s*(?=:))?|\b(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b)/g) : [log.body]
+    return <View style={{ gap: 9 }}>
+        <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 20, fontWeight: '700' }}>{http.family ? http.title : log.title}</Text>
+        <Text style={{ color: theme.textMuted, fontSize: 13 }}>{[...details, at && findingTime(at)].filter(Boolean).join(' · ')}</Text>
+        <Text accessibilityRole='header' style={{ color: theme.text, marginTop: 8, fontWeight: '600' }}>Message</Text>
+        <Text selectable style={{ color: theme.text, fontFamily: 'Courier', fontSize: 13, lineHeight: 19,
+            backgroundColor: theme.backgroundRaised, padding: 12, borderRadius: 12 }}>
+            {tokens.map((token, index) => <Text key={index} style={{ color: !log.structured || index % 2 === 0 ? theme.text
+                : token.startsWith('"') ? tokens[index + 1]?.startsWith(':') ? theme.accent : theme.success : theme.warning }}>{token}</Text>)}
+        </Text>
+    </View>
+}
+
 function LogRow({ row, title }: { row: RecordValue; title: string }) {
     const theme = useAppTheme()
     const value = (path: string) => workspaceFieldValue(row, ['', path])
     const status = value('status_code|normalized.severity|normalized.level|level')
     const at = value('event_timestamp|created_at')
-    const path = value('path')
-    const method = value('method') || title.match(/^[A-Z]+(?= \/)/)?.[0]
-    const message = path && title.includes(path) && title.includes(' responded with ') ? path : value('normalized.message|message') || title
-    const color = status && /^(5\d\d|critical|error|high)$/i.test(status) ? theme.danger : theme.textMuted
+    const log = presentLog({ ...row, message: row.message ?? title })
+    const http = presentHttpError(row)
+    const color = http.family ? ({
+        1: theme.textMuted, 2: theme.success, 3: theme.isLight ? '#345f95' : '#8cb6ed',
+        4: theme.warning, 5: theme.danger,
+    }[http.family] || theme.textMuted) : status && /^(critical|error|high)$/i.test(status) ? theme.danger : theme.textMuted
     return <>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
             {status && <Text style={{ color, fontSize: 12, fontWeight: '600', borderWidth: 1, borderColor: color, borderRadius: 10, paddingHorizontal: 7 }}>{status}</Text>}
-            <Text numberOfLines={1} style={{ color: theme.text, flex: 1, fontWeight: '600' }}>{[method, value('service|normalized.service')].filter(Boolean).join(' · ')}</Text>
+            <Text numberOfLines={1} style={{ color: theme.text, flex: 1, fontWeight: '600' }}>{http.family ? http.title : log.title}</Text>
             {at && <Text style={{ color: theme.textMuted, fontSize: 12 }}>{findingTime(at)}</Text>}
         </View>
-        <Text numberOfLines={2} style={{ color: theme.textMuted }}>{message}</Text>
+        <Text numberOfLines={2} style={{ color: theme.textMuted }}>{http.family ? http.request : [log.service, log.message !== log.title && log.message].filter(Boolean).join(' · ')}</Text>
     </>
 }

@@ -167,7 +167,7 @@ describe('native website navigation', () => {
             expect(params.get('paginate')).toBe(dashboard ? null : '1')
             expect(params.has('stats') && params.has('paginate')).toBe(false)
             expect(params.has('realtime')).toBe(false)
-            expect(params.has('severity')).toBe(false)
+            expect(params.get('severity')).toBe(realtime ? 'high,critical' : null)
             expect(section.cursorPath).toBe(dashboard ? undefined : 'next_cursor')
             expect(section.cursorParam).toBe(dashboard ? undefined : 'cursor')
         }

@@ -2,16 +2,16 @@ import { useVisibleRequests } from '../hooks/useVisibleRequests'
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, BackHandler, Pressable, TextInput, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
-import { Check, ChevronLeft, ChevronRight, Box, Music, Pencil, X } from 'lucide-react-native'
+import { Check, ChevronLeft, ChevronRight, Music, Pencil, X } from 'lucide-react-native'
 import { StudioMedia } from '../components/StudioMedia'
 import { IconAction, ListActions } from '../components/CompactControls'
 import { Text } from '../components/LocalizedText'
 import { MarkdownView } from '../components/MarkdownView'
-import { DropdownMenu, InlineNotice, Screen } from '../components/ui'
+import { InlineNotice, Screen } from '../components/ui'
 import { useScreenRefresh } from '../components/useScreenRefresh'
 import { apiFetch } from '../lib/api'
 import { studioApi, validDocument, type StudioDocument, type StudioPage } from '../lib/studio'
-import { collections, type Collection } from '../lib/studio-media'
+import { type Collection } from '../lib/studio-media'
 import { useAppTheme } from '../theme/context'
 import type { AppSettings } from '../types'
 
@@ -117,8 +117,6 @@ function Studio({ settings, canEdit }: Props) {
                 <Pressable accessibilityRole='button' onPress={() => setTool('Music')} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48 }}>
                     <Music size={19} color={theme.textMuted} /><Text style={{ flex: 1, color: theme.text, fontSize: 16 }}>Music</Text><ChevronRight size={17} color={theme.textMuted} />
                 </Pressable>
-                <DropdownMenu label='Asset library' title='Asset library' icon={<Box size={16} color={theme.textMuted} />}
-                    items={collections.map(name => ({ label: name, onPress: () => setTool(name) }))} />
             </>}
         </> : draft ? <>
             <TextInput accessibilityLabel='Page title' style={[input, { fontWeight: '600' }]} editable={!busy && page.id !== 1} maxLength={500} value={draft.title} onChangeText={title => setDraft({ ...draft, title })} />

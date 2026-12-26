@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Image, KeyboardAvoidingView, Modal, Pressable, TextInput, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
-import { ArrowDown, ArrowUp, CornerDownLeft, Globe, X } from 'lucide-react-native'
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
+import { Keyboard as KeyboardIcon, Globe, X } from 'lucide-react-native'
 import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg'
 import { Text } from './LocalizedText'
 import type { ThemePalette } from '../theme/tokens'
@@ -32,11 +32,19 @@ export function updateBrowsers(rows: BrowserView[], event: Record<string, unknow
     return rows.map(row => rest.includes(row) ? row : next)
 }
 
-export function LiveBrowser({ row, theme, send, norwegian }: {
+export function LiveBrowser({ row, theme, send, norwegian, focus }: {
+    focus?: { id: number; editable: boolean }
     row: BrowserView; theme: ThemePalette; send: (event: object) => void; norwegian: boolean
 }) {
     const [open, setOpen] = useState(false)
-    const [draft, setDraft] = useState('')
+    const keyboard = useRef<TextInput>(null)
+    const clickId = useRef(0)
+    const touch = useRef<{ x: number; y: number; previous: number; dragged: boolean; scale: number } | null>(null)
+    useEffect(() => {
+        if (!open || !focus || clickId.current !== focus.id) return
+        if (focus.editable) keyboard.current?.focus()
+        else keyboard.current?.blur()
+    }, [focus, open])
     const [width, setWidth] = useState(0)
     const [height, setHeight] = useState(0)
     const last = useRef(0)
@@ -64,35 +72,62 @@ export function LiveBrowser({ row, theme, send, norwegian }: {
             {heading}{viewport(false)}
         </Pressable>
         <Modal visible={open} animationType='slide' onRequestClose={() => setOpen(false)}>
-            <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
+            <SafeAreaProvider><SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
                 <KeyboardAvoidingView behavior='padding' style={{ flex: 1, gap: 12, padding: 12 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                         <View style={{ flex: 1 }}>{heading}</View>
+                        <Pressable accessibilityLabel={norwegian ? 'Tastatur' : 'Keyboard'} style={{ padding: 12 }}
+                            onPress={() => keyboard.current?.isFocused() ? keyboard.current.blur() : keyboard.current?.focus()}>
+                            <KeyboardIcon color={theme.textMuted} size={21} />
+                        </Pressable>
                         <Pressable accessibilityLabel='Close' hitSlop={12} onPress={() => setOpen(false)}><X color={theme.text} /></Pressable>
                     </View>
                     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }} onLayout={({ nativeEvent }) => {
                         setWidth(nativeEvent.layout.width)
                         setHeight(nativeEvent.layout.height)
                     }}>
-                        {displayWidth > 0 && <Pressable style={{ width: displayWidth }} onTouchMove={({ nativeEvent }) => {
-                            if (Date.now() - last.current < 100) return
-                            last.current = Date.now()
-                            input({ type: 'move', x: nativeEvent.locationX * frame.width / displayWidth, y: nativeEvent.locationY * frame.width / displayWidth })
-                        }} onPress={({ nativeEvent }) => input({ type: 'click', x: nativeEvent.locationX * frame.width / displayWidth, y: nativeEvent.locationY * frame.width / displayWidth })}>
+                        {displayWidth > 0 && <View style={{ width: displayWidth }}
+                            onStartShouldSetResponder={() => true}
+                            onResponderGrant={({ nativeEvent: e }) => {
+                                touch.current = { x: e.locationX, y: e.locationY, previous: e.locationY, dragged: false, scale: frame.width / displayWidth }
+                                last.current = 0
+                            }}
+                            onResponderMove={({ nativeEvent: e }) => {
+                                const t = touch.current
+                                if (!t || (!t.dragged && Math.hypot(t.x - e.locationX, t.y - e.locationY) < 6)) return
+                                t.dragged = true
+                                if (Date.now() - last.current < 40) return
+                                last.current = Date.now()
+                                const deltaY = (t.previous - e.locationY) * t.scale
+                                if (deltaY) input({ type: 'scroll', deltaY, x: t.x * t.scale, y: t.y * t.scale })
+                                t.previous = e.locationY
+                            }}
+                            onResponderTerminate={() => { touch.current = null }}
+                            onResponderRelease={({ nativeEvent: e }) => {
+                                const t = touch.current
+                                touch.current = null
+                                if (!t) return
+                                const x = t.x * t.scale, y = t.y * t.scale
+                                if (t.dragged || Math.hypot(t.x - e.locationX, t.y - e.locationY) >= 6) {
+                                    const deltaY = (t.previous - e.locationY) * t.scale
+                                    if (deltaY) input({ type: 'scroll', deltaY, x, y })
+                                } else input({ type: 'click', x, y, inputId: ++clickId.current })
+                            }}>
                             {viewport(true)}
-                        </Pressable>}
+                        </View>}
                     </View>
-                    <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center' }}>
-                        <TextInput value={draft} onChangeText={setDraft} maxLength={1024} autoCapitalize='none' autoCorrect={false}
-                            placeholder={norwegian ? 'Skriv tekst' : 'Type text'} placeholderTextColor={theme.textMuted}
-                            style={{ flex: 1, backgroundColor: theme.surface, padding: 12, color: theme.text, borderRadius: 15 }}
-                            onSubmitEditing={() => { if (draft) input({ type: 'text', text: draft }); setDraft('') }} />
-                        <Pressable accessibilityLabel='Enter' onPress={() => input({ type: 'key', key: 'Enter' })}><CornerDownLeft color={theme.text} /></Pressable>
-                        <Pressable accessibilityLabel='Scroll up' onPress={() => input({ type: 'scroll', deltaY: -360 })}><ArrowUp color={theme.text} /></Pressable>
-                        <Pressable accessibilityLabel='Scroll down' onPress={() => input({ type: 'scroll', deltaY: 360 })}><ArrowDown color={theme.text} /></Pressable>
-                    </View>
+                    <TextInput ref={keyboard} style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}
+                        autoCapitalize='none' autoCorrect={false} autoComplete='off' caretHidden submitBehavior='submit'
+                        onChangeText={text => {
+                            if (text) input({ type: 'text', text })
+                            keyboard.current?.clear()
+                        }}
+                        onKeyPress={({ nativeEvent }) => {
+                            if (nativeEvent.key === 'Backspace') input({ type: 'key', key: 'Backspace' })
+                        }}
+                        onSubmitEditing={() => input({ type: 'key', key: 'Enter' })} />
                 </KeyboardAvoidingView>
-            </SafeAreaView>
+            </SafeAreaView></SafeAreaProvider>
         </Modal>
     </>
 }

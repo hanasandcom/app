@@ -1,9 +1,10 @@
+import { BlurView } from 'expo-blur'
 import { SwipeContext } from './PageSwipe'
 import { menuLabels } from '../lib/menu-labels'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler'
-import Animated, { FadeInLeft, FadeInRight } from 'react-native-reanimated'
+import Animated, { FadeInLeft, FadeInRight, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import {
     Activity, AlarmClock, Archive, Bell, BookOpen, Bot, Boxes, Briefcase, Building2, ChartLine, CircleAlert,
@@ -82,7 +83,36 @@ export function MenuShortcuts({ state, navigation, groups, onOpen, chatGesture, 
         }
         return () => { delete swipe.move }
     })
+    const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    useEffect(() => () => clearTimeout(idleTimer.current), [])
+    const lensCenter = useSharedValue(0)
+    const lensWidth = useSharedValue(43)
+    const lensVisibility = useSharedValue(0)
+    const lens = useAnimatedStyle(() => ({
+        opacity: lensVisibility.value,
+        width: lensWidth.value,
+        left: lensCenter.value - lensWidth.value / 2,
+        borderRadius: 23 - (lensWidth.value - 43) * 0.28,
+    }))
+    function positionLens(x: number, moving: boolean) {
+        const width = moving ? 78 : 43
+        lensWidth.value = withSpring(width, { damping: 19, stiffness: 340 })
+        lensCenter.value = Math.max(width / 2, Math.min(barWidth.current - width / 2, x))
+    }
     const pan = Gesture.Pan().activeOffsetX([-12, 12]).failOffsetY([-16, 16]).runOnJS(true)
+        .onBegin(event => {
+            positionLens(event.x, false)
+            lensVisibility.value = withSpring(1, { overshootClamping: true })
+        })
+        .onUpdate(event => {
+            clearTimeout(idleTimer.current)
+            positionLens(event.x, Math.abs(event.velocityX) > 45)
+            idleTimer.current = setTimeout(() => positionLens(event.x, false), 85)
+        })
+        .onFinalize(() => {
+            clearTimeout(idleTimer.current)
+            lensVisibility.value = withSpring(0, { overshootClamping: true })
+        })
         .onEnd(event => { if (Math.abs(event.translationX) > 30 || Math.abs(event.velocityX) > 350) switchGroup(event.translationX) })
     const hold = Gesture.LongPress().minDuration(menuHoldMs).maxDistance(12).blocksExternalGesture(chatGesture).runOnJS(true)
         .onStart(event => {
@@ -100,7 +130,8 @@ export function MenuShortcuts({ state, navigation, groups, onOpen, chatGesture, 
                 if (nativeEvent.actionName === 'groups') openStack()
                 else switchGroup(nativeEvent.actionName === 'increment' ? -1 : 1)
             }}
-            style={({ pressed }) => [styles.button, pressed && { backgroundColor: theme.accentSoft }]} onPress={press}>
+            style={styles.button} onPress={press}>
+            {focused && <View pointerEvents='none' style={[styles.selected, { backgroundColor: theme.isLight ? '#0000000b' : '#ffffff12' }]} />}
             <Icon size={19} strokeWidth={2.1} color={color} />
             <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color, fontSize: 10, fontWeight: '600' }}>
                 {(path && menuLabels[path]) || label}
@@ -118,6 +149,10 @@ export function MenuShortcuts({ state, navigation, groups, onOpen, chatGesture, 
     return <>
         <GestureDetector gesture={Gesture.Race(pan, hold)}>
             <View style={styles.row} onLayout={event => { barWidth.current = event.nativeEvent.layout.width }}>
+                <Animated.View pointerEvents='none' style={[styles.lens, { borderColor: theme.isLight ? '#ffffffdb' : '#ffffff6b' }, lens]}>
+                    <BlurView intensity={30} tint={theme.isLight ? 'light' : 'dark'} style={StyleSheet.absoluteFill} />
+                    <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.isLight ? '#ffffff49' : '#ffffff27' }]} />
+                </Animated.View>
                 <View style={{ flex: pageSlots, overflow: 'hidden' }}>
                     <Animated.View key={current} entering={(forward ? FadeInRight : FadeInLeft).duration(180)} style={styles.row}>
                         {links(groups[current], current)}
@@ -156,5 +191,7 @@ export function MenuShortcuts({ state, navigation, groups, onOpen, chatGesture, 
 }
 const styles = StyleSheet.create({
     row: { flexDirection: 'row', height: '100%' },
-    button: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 5, borderRadius: 22, paddingHorizontal: 2 },
+    lens: { position: 'absolute', top: 3, height: 43, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
+    selected: { position: 'absolute', top: 1, bottom: 1, left: 1, right: 1, borderRadius: 21 },
+    button: { flex: 1, alignSelf: 'center', height: 44, alignItems: 'center', justifyContent: 'center', gap: 5, borderRadius: 22, paddingHorizontal: 2 },
 })

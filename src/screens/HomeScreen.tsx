@@ -1096,6 +1096,7 @@ export function HomeScreen({
                     <Pressable accessibilityRole='button' accessibilityLabel='New chat' onPress={startNewConversation} disabled={call.active || busy || workspaceLoading} style={{ zIndex: 2, ...roundIconStyle(theme.surfaceBorder) }}><Pencil size={18} color={theme.text} /></Pressable>
                 </View>}>
                 <View {...viewport} style={styles.aiRoot}>
+                    {shortcut && <Pressable accessibilityRole='button' accessibilityLabel='Dismiss AI card' onPress={() => { Keyboard.dismiss(); onClose?.() }} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} />}
                     {showNewChatWelcome && !shortcut && <View pointerEvents='box-none' style={{ position: 'absolute', zIndex: 2, left: spacing.sm, right: spacing.sm, bottom: Math.max(0, (aiRootHeight + promptHeight) / 2) + 14, alignItems: 'center', gap: spacing.sm }}>
                         <Text style={{ color: theme.text, textAlign: 'center', fontSize: 21, fontWeight: '700' }}>{historyText('What can I help you with?', settings.language)}</Text>
                         {suggestions.length > 0 && <View style={{ width: '100%', gap: 6 }}>

@@ -41,7 +41,7 @@ test('bounds frames and isolates sessions', () => {
 test('translates only native viewer input to broker commands', () => {
     expect(sandboxCommands({ input: { type: 'scroll', deltaY: 360 } })).toEqual([{ type: 'wheel', deltaY: 360 }])
     expect(sandboxCommands({ input: { type: 'click', x: 45, y: 20 } })).toEqual([{ type: 'click', x: 45, y: 20 }])
-    expect(sandboxCommands({ input: { type: 'text', text: 'ok' } })).toHaveLength(2)
+    expect(sandboxCommands({ input: { type: 'text', text: 'ok' } })).toEqual([{ type: 'insert_text', text: 'ok' }])
     expect(sandboxCommands({ input: { type: 'start' } })).toEqual([])
 })
 

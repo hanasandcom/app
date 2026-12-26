@@ -1,6 +1,6 @@
 import { Text } from '../components/LocalizedText'
 import { useAppTheme } from '../theme/context'
-import { ScrollText, Cpu, MemoryStick, Gpu, Zap, Gauge, Server, Layers, BatteryCharging } from 'lucide-react-native'
+import { Clock, ScrollText, Cpu, MemoryStick, Gpu, Zap, Gauge, Server, Layers, BatteryCharging } from 'lucide-react-native'
 import { IconAction, Metric } from '../components/CompactControls'
 import { useScreenRefresh } from '../components/useScreenRefresh'
 import { useEffect, useRef, useState } from 'react'
@@ -9,7 +9,7 @@ import { useIsFocused } from '@react-navigation/native'
 import * as Crypto from 'expo-crypto'
 import type { AppSettings } from '../types'
 import { GlassCard, InlineNotice, Screen, SectionTitle } from '../components/ui'
-import { AiMetricsClients, AiMetricsText } from '../components/AiMetricsClients'
+import { ReadingStatus, AiMetricsClients, AiMetricsText } from '../components/AiMetricsClients'
 import { AiMetricsQueue } from '../components/AiMetricsQueue'
 import { AiMetricsPrompt } from '../components/AiMetricsPrompt'
 import { aiMetricsScope, aiPercent, aiSummary, aiValue, AiMetricsError, loadAiContainers, loadAiEconomics, loadAiMetricTargets, type AiContainers, type AiMetricsClient, type AiMetricsEconomics } from '../lib/ai-metrics'
@@ -175,12 +175,15 @@ function MetricsWorkspace({ settings, live, onViewLogs }: { settings: AppSetting
             <SectionTitle title='Containers' />
             {!!containers?.unavailable && <InlineNotice message={containers.unavailable} />}
             {containers.items.map(container => {
-                const name = container.name.replace(/^hanasand_ai_/, 'AI_').replaceAll('_', ' ')
-                const status = container.status.replace(/ *\(healthy\)$/i, '')
+                const name = container.name.replace(/^hanasand_ai_/, 'AI_').replaceAll('_', ' ').replace(/\bapi\b/gi, 'API')
+                const status = container.status.replace(/^Up /i, '').replace(/ *\((un)?healthy\)$/i, '')
                 return <View key={container.id || container.name} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                     <View style={{ flex: 1, gap: 3 }}>
                         <Text style={{ color: theme.text, fontWeight: '600' }}>{name || container.name}</Text>
-                        <AiMetricsText>{[...new Set([container.health, status].filter(Boolean))].join(' · ')}</AiMetricsText>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                            <ReadingStatus status={container.health || container.status.split(' ')[0]} />
+                            {!!status && <Metric icon={Clock} label="Container status" value={status} />}
+                        </View>
                     </View>
                     {onViewLogs && <IconAction icon={ScrollText} label={'Logs for ' + container.name} onPress={() => onViewLogs(container.name)} />}
                 </View>

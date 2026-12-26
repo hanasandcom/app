@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ReadRetry } from '../components/ReadRetry'
 import { ScrollMore } from '../components/ScrollMore'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -34,6 +35,7 @@ function SourceLink({ url, title }: { url: string | null; title: string }) {
 function Profiles({ settings, title, activity = false }: { settings: AppSettings; title: string; activity?: boolean }) {
     const [draft, setDraft] = useState(''), [query, setQuery] = useState('')
     const theme = useAppTheme()
+    const insets = useSafeAreaInsets()
     const scroll = useRef<ScrollView>(null)
     const [searchOpen, setSearchOpen] = useState(false)
     const [selected, setSelected] = useState('')
@@ -107,7 +109,9 @@ function Profiles({ settings, title, activity = false }: { settings: AppSettings
     }
     const items = result?.items ?? []
     const nextPage = result?.nextPage
-    return <Screen title={title} scrollViewRef={scroll} refreshing={pending === 'manual'} onRefresh={() => void load('manual')}
+    return <Screen title={title} overlay={!!error && <View pointerEvents='box-none' style={{ position: 'absolute', top: insets.top + 84, left: 20, right: 20, zIndex: 20 }}>
+        <InlineNotice message={error} />
+    </View>} scrollViewRef={scroll} refreshing={pending === 'manual'} onRefresh={() => void load('manual')}
         right={<Pressable accessibilityRole='button' accessibilityLabel={searchOpen ? 'Close search' : 'Search'}
             accessibilityState={{ expanded: searchOpen }} onPress={toggleSearch} hitSlop={5}
             style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: theme.surfaceBorder }}>
@@ -122,7 +126,7 @@ function Profiles({ settings, title, activity = false }: { settings: AppSettings
         </View>}
     >
         {!result && pending === 'initial' && <Body>Loading…</Body>}
-        {!!error && <InlineNotice message={error} />}
+
         {!pending && !error && !items.length && <Body>{activity ? 'No recent actor activity was found.' : 'No actor profiles match this search.'}</Body>}
         {items.map(item => {
             const open = selected === item.id
@@ -132,8 +136,8 @@ function Profiles({ settings, title, activity = false }: { settings: AppSettings
                 onPress={() => setSelected(open ? '' : item.id)}>
                 <GlassCard style={{ gap: 6, padding: 14 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-                        <Text style={{ color: theme.textMuted, fontSize: 12 }}>{incident ? item.actor || item.reviewState.replaceAll('_', ' ') : item.actorType}</Text>
-                        <Text style={{ color: theme.textMuted, fontSize: 12 }}>{formatActorActivityTime(item.lastSeenAt)}</Text>
+                        {(!incident || !!item.actor) && <Text style={{ color: theme.textMuted, fontSize: 12 }}>{incident ? item.actor : item.actorType}</Text>}
+                        <Text style={{ color: theme.textMuted, fontSize: 12, marginLeft: 'auto' }}>{formatActorActivityTime(item.lastSeenAt)}</Text>
                     </View>
                     <Heading>{heading || item.id}</Heading>
                     {incident ? <>
