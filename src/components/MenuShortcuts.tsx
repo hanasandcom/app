@@ -4,7 +4,7 @@ import { menuLabels } from '../lib/menu-labels'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler'
-import Animated, { FadeInLeft, FadeInRight, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated'
+import Animated, { FadeInLeft, FadeInRight, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import {
     Activity, AlarmClock, Archive, Bell, BookOpen, Bot, Boxes, Briefcase, Building2, ChartLine, CircleAlert,
@@ -92,12 +92,13 @@ export function MenuShortcuts({ state, navigation, groups, onOpen, chatGesture, 
         opacity: lensVisibility.value,
         width: lensWidth.value,
         left: lensCenter.value - lensWidth.value / 2,
-        borderRadius: 23 - (lensWidth.value - 43) * 0.28,
+        borderRadius: 23,
     }))
+    const selectedHighlight = useAnimatedStyle(() => ({ opacity: 1 - Math.min(1, lensVisibility.value) }))
     function positionLens(x: number, moving: boolean) {
-        const width = moving ? 78 : 43
-        lensWidth.value = withSpring(width, { damping: 19, stiffness: 340 })
-        lensCenter.value = Math.max(width / 2, Math.min(barWidth.current - width / 2, x))
+        const width = moving ? 60 : 46
+        lensWidth.value = withTiming(width, { duration: moving ? 220 : 300 })
+        lensCenter.value = withTiming(Math.max(30, Math.min(barWidth.current - 30, x)), { duration: 70 })
     }
     const pan = Gesture.Pan().activeOffsetX([-12, 12]).failOffsetY([-16, 16]).runOnJS(true)
         .onBegin(event => {
@@ -106,8 +107,8 @@ export function MenuShortcuts({ state, navigation, groups, onOpen, chatGesture, 
         })
         .onUpdate(event => {
             clearTimeout(idleTimer.current)
-            positionLens(event.x, Math.abs(event.velocityX) > 45)
-            idleTimer.current = setTimeout(() => positionLens(event.x, false), 85)
+            positionLens(event.x, Math.abs(event.velocityX) > 120)
+            idleTimer.current = setTimeout(() => positionLens(event.x, false), 240)
         })
         .onFinalize(() => {
             clearTimeout(idleTimer.current)
@@ -131,7 +132,7 @@ export function MenuShortcuts({ state, navigation, groups, onOpen, chatGesture, 
                 else switchGroup(nativeEvent.actionName === 'increment' ? -1 : 1)
             }}
             style={styles.button} onPress={press}>
-            {focused && <View pointerEvents='none' style={[styles.selected, { backgroundColor: theme.isLight ? '#0000000b' : '#ffffff12' }]} />}
+            {focused && <Animated.View pointerEvents='none' style={[styles.selected, { backgroundColor: theme.isLight ? '#0000000b' : '#ffffff12' }, selectedHighlight]} />}
             <Icon size={19} strokeWidth={2.1} color={color} />
             <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color, fontSize: 10, fontWeight: '600' }}>
                 {(path && menuLabels[path]) || label}
