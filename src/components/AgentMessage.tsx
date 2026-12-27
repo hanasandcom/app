@@ -25,7 +25,8 @@ export function AgentMessage({ message, nb }: { message: Pick<AiChatMessage, 'co
                     const Icon = icons[i % icons.length]
                     return <Pressable key={a.number} accessibilityRole="button" accessibilityLabel={`Agent ${a.number}`}
                         onPress={() => select(a.number)} style={{ width: 40, height: 40, borderRadius: 20, marginLeft: i ? -10 : 0,
-                            alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: theme.background,
+                            alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: theme.surfaceBorder,
+                            boxShadow: '-3px 1px 5px rgba(0,0,0,0.72), inset 0 0 0 1px rgba(255,255,255,0.12)',
                             backgroundColor: theme.surface }}>
                         <Icon size={19} color={colors[i % colors.length]} />
                     </Pressable>
