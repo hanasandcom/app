@@ -25,6 +25,12 @@ function label(value: string) { return value.replace(/([a-z])([A-Z])/g, '$1 $2')
 function duration(value: number | null | undefined) { if (value === undefined || value === null) return '—'; if (value < 60) return `${value.toFixed(1)}s`; return value < 3600 ? `${(value / 60).toFixed(1)}m` : `${(value / 3600).toFixed(1)}h` }
 function Body({ children }: { children: React.ReactNode }) { const theme = useAppTheme(); return <Text selectable style={{ color: theme.textMuted, fontSize: 14, lineHeight: 21 }}>{children}</Text> }
 function Heading({ children }: { children: React.ReactNode }) { const theme = useAppTheme(); return <Text accessibilityRole='header' style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>{children}</Text> }
+function InfoPill({ label }: { label: string }) {
+    const theme = useAppTheme()
+    return <View style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorderSoft, backgroundColor: theme.backgroundRaised }}>
+        <Text style={{ color: theme.textMuted, fontSize: 12, lineHeight: 16 }}>{label}</Text>
+    </View>
+}
 function Input({ name, value, onChange, placeholder, disabled = false }: { name: string; value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean }) {
     const theme = useAppTheme()
     return <View style={{ gap: 6 }}><Text style={{ color: theme.textMuted, fontSize: 13, fontWeight: '600' }}>{name}</Text><VoiceTextInput accessibilityLabel={name} value={value} editable={!disabled} onChangeText={onChange} placeholder={placeholder} placeholderTextColor={theme.textSoft} autoCapitalize='none' autoCorrect={false} style={{ minHeight: 46, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.surfaceBorderSoft, color: theme.text }} /></View>
@@ -143,13 +149,19 @@ function Profiles({ settings, title, activity = false }: { settings: AppSettings
                     {incident ? <>
                         {!!item.summary && item.summary !== heading && <Text numberOfLines={open ? undefined : 2} style={{ color: theme.textMuted, lineHeight: 20 }}>{item.summary}</Text>}
                         {open && <Body>{item.id}</Body>}
-                    </> : open && <>
-                        {!!item.aliases.length && <Body>{item.aliases.join(', ')}</Body>}
-                        {!!item.firstSeenAt && <Body>First seen · {formatActorActivityTime(item.firstSeenAt)}</Body>}
-                        {!!item.updatedAt && <Body>Updated · {formatActorActivityTime(item.updatedAt)}</Body>}
-                        <Body>{item.id}</Body>
-                        {!!item.sourceIds.length && <Body>Sources · {item.sourceIds.join(', ')}</Body>}
-                        {!!item.captureIds.length && <Body>Captures · {item.captureIds.join(', ')}</Body>}
+                    </> : <>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                            {!!item.actorType && <InfoPill label={item.actorType.replaceAll('_', ' ')} />}
+                            {item.evidenceCount !== null && <InfoPill label={`${item.evidenceCount} linked evidence`} />}
+                            {item.aliases.length > 1 && <InfoPill label={`${item.aliases.length - 1} aliases`} />}
+                            {!!item.sourceIds.length && <InfoPill label={`${item.sourceIds.length} sources`} />}
+                        </View>
+                        {open && <>
+                            {!!item.aliases.length && <Body>Aliases · {item.aliases.join(', ')}</Body>}
+                            {!!item.firstSeenAt && <Body>First seen · {formatActorActivityTime(item.firstSeenAt)}</Body>}
+                            {!!item.lastSeenAt && <Body>Last seen · {formatActorActivityTime(item.lastSeenAt)}</Body>}
+                            {!!item.reviewState && <Body>Profile status · {item.reviewState.replaceAll('_', ' ')}</Body>}
+                        </>}
                     </>}
                 </GlassCard>
             </Pressable>

@@ -33,6 +33,7 @@ import { ProfileScreen } from './screens/ProfileScreen'
 import { PendingDeletionScreen } from './screens/PendingDeletionScreen'
 import { AutomationsScreen } from './screens/AutomationsScreen'
 import { OrganizationsScreen } from './screens/OrganizationsScreen'
+import { OrganizationDirectoryScreen } from './screens/OrganizationDirectoryScreen'
 import { WatchlistsScreen } from './screens/WatchlistsScreen'
 import { ThreatSearchScreen } from './screens/ThreatSearchScreen'
 import { WorkspacePageScreen } from './screens/WorkspacePageScreen'
@@ -554,6 +555,7 @@ export default function App() {
     const activeOrganization = organizations.find(item => item.id === settings.selectedOrganizationId)
     const hanasandMembership = organizations.find(item => item.slug?.toLowerCase() === 'hanasand')
     const internalAccess = !!hanasandMembership
+    const canOpenOrganizationDirectory = !!hanasandMembership && ['owner', 'admin', 'content'].includes(hanasandMembership.role || '')
     const navigationAccess = {
         canViewInternalPages: internalAccess,
         canManageOrganizations: !!hanasandMembership && ['owner', 'admin', 'editor'].includes(hanasandMembership.role || ''),
@@ -720,7 +722,9 @@ export default function App() {
                                         {() => <ExploreScreen chatGesture={genericPressGesture} settings={settings} source={menuSource} sections={groups} onOpen={openPage} onOpenSettings={() => setSettingsSection('account')} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Organizations'>
-                                        {({ route }) => <OrganizationsScreen initialSection={route.params?.section} settings={settings} selectedOrganizationId={activeOrganization?.id} onSelectOrganization={id => void selectWorkspace(id)} onOpenPrivacy={id => void openOrganizationPrivacy(id)} />}
+                                        {({ route }) => canOpenOrganizationDirectory && (!route.params?.section || route.params.section === 'Overview')
+                                            ? <OrganizationDirectoryScreen settings={settings} onSelectOrganization={id => void selectWorkspace(id)} />
+                                            : <OrganizationsScreen initialSection={route.params?.section} settings={settings} selectedOrganizationId={activeOrganization?.id} onSelectOrganization={id => void selectWorkspace(id)} onOpenPrivacy={id => void openOrganizationPrivacy(id)} />}
                                     </Tab.Screen>
                                     <Tab.Screen name='Watchlists'>
                                         {() => <WatchlistsScreen settings={settings} />}

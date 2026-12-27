@@ -142,16 +142,13 @@ function PrivacyWorkspace({ settings, transport, exportFile = sharePrivacyExport
                         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                             <PrivacyText title>Keep data for {snapshot.organization.retentionDays} days</PrivacyText>
                             <PrivacyText>{snapshot.organization.status}</PrivacyText>
-                            <Pressable accessibilityRole='button' accessibilityLabel='Retention policy' hitSlop={10}
-                                onPress={() => Alert.alert('Retention policy', text(snapshot.protection.explanation) || 'Protection details are unavailable.')}>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Retention policy details' hitSlop={10}
+                                onPress={() => Alert.alert('Retention policy', `Data older than ${snapshot.organization.retentionDays} days is eligible for deletion. ${text(snapshot.protection.explanation) || 'Protected evidence and audit records remain available.'}`)}>
                                 <Info size={19} color={theme.textMuted} />
                             </Pressable>
+                            <IconAction icon={Trash2} label={`Delete data older than ${snapshot.organization.retentionDays} days`} danger
+                                disabled={!canAct('run_retention')} onPress={() => confirmAction('run_retention')} />
                         </View>
-                        <Pressable accessibilityRole='button' disabled={!canAct('run_retention')} onPress={() => confirmAction('run_retention')}
-                            style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, opacity: canAct('run_retention') ? 1 : 0.5 }}>
-                            <Trash2 color={theme.danger} size={17} />
-                            <PrivacyText>Delete data older than {snapshot.organization.retentionDays} days</PrivacyText>
-                        </Pressable>
                         {!!snapshot.runs.length && <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
                             {Object.entries({ deleted: Trash2, redacted: Eraser, protected: ShieldCheck, failed: CircleAlert, retried: RefreshCw }).map(([key, icon]) => {
                                 const count = countLabel(snapshot.runs[0][`${key}_count`])

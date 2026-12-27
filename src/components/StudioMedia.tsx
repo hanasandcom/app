@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo, useRef } from 'react'
 import { View, Pressable, Image, TextInput, ActivityIndicator } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio'
-import { Box, ChevronLeft, Play, Pause, Music, X, Plus, Search } from 'lucide-react-native'
+import { Box, ChevronLeft, Play, Pause, Music, X, Plus, Search, Info } from 'lucide-react-native'
 import { apiFetch } from '../lib/api'
 import { studioMedia, collections, buckets, type Collection, type Media, type Bucket } from '../lib/studio-media'
 import type { AppSettings } from '../types'
@@ -13,6 +13,7 @@ import { useAppTheme } from '../theme/context'
 import { Screen, InlineNotice, GlassCard, DropdownMenu, PillButton } from './ui'
 import { Text } from './LocalizedText'
 import { IconAction, CompactTabs } from './CompactControls'
+import Svg, { ClipPath, Path, Rect } from 'react-native-svg'
 import viewer from '../../assets/studio/viewer.json'
 
 type Tool = Collection | 'Music'
@@ -53,14 +54,18 @@ function Player({ settings, url }: { settings: AppSettings; url: string }) {
     }, [url, player])
     if (error) return <InlineNotice message={error} />
     if (!status.isLoaded) return <ActivityIndicator />
+    const progress = Math.max(0, Math.min(1, status.currentTime / (status.duration || 1)))
+    const progressPath = 'M 6 9 C 76 9 126 4 200 7 C 272 10 324 7 394 8'
     return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <IconAction icon={status.playing ? Pause : Play} label={status.playing ? 'Pause' : 'Play'} onPress={() => {
             if (status.playing) player.pause()
             else { if (status.currentTime >= status.duration) void player.seekTo(0); player.play() }
         }} />
-        <View style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: theme.surfaceBorder }}>
-            <View style={{ backgroundColor: theme.success, height: 4, width: `${Math.min(100, status.currentTime / (status.duration || 1) * 100)}%` }} />
-        </View>
+        <Svg width='100%' height={18} viewBox='0 0 400 18' preserveAspectRatio='none' style={{ flex: 1 }} accessibilityLabel={`Playback ${Math.floor(status.currentTime)} of ${Math.round(status.duration)} seconds`}>
+            <Path d={progressPath} fill='none' stroke={theme.surfaceBorder} strokeWidth={4} strokeLinecap='round' />
+            <ClipPath id='studio-audio-progress'><Rect x={0} y={0} width={400 * progress} height={18} /></ClipPath>
+            <Path d={progressPath} fill='none' stroke={theme.success} strokeWidth={4} strokeLinecap='round' clipPath='url(#studio-audio-progress)' />
+        </Svg>
         <Text style={{ color: theme.textMuted }}>{Math.floor(status.currentTime)} / {Math.round(status.duration)}s</Text>
     </View>
 }
@@ -73,6 +78,7 @@ export function StudioMedia({ settings, initial, back, canEdit }: Props) {
     const [items, setItems] = useState<Media[]>([])
     const [query, setQuery] = useState(''), [search, setSearch] = useState(false)
     const [selected, select] = useState<Media>(), [model, setModel] = useState('')
+    const [infoId, setInfoId] = useState<string>()
     const [prompt, setPrompt] = useState(''), [lyrics, setLyrics] = useState('')
     const [compose, setCompose] = useState(false), [duration, setDuration] = useState(30)
     const [revision, refresh] = useState(0), [loading, setLoading] = useState(true)
@@ -118,7 +124,7 @@ export function StudioMedia({ settings, initial, back, canEdit }: Props) {
     }
     const input = { padding: 12, backgroundColor: theme.backgroundRaised, borderRadius: 14, color: theme.text }
     const filtered = items.filter(item => (item.title + ' ' + item.subtitle).toLowerCase().includes(query.trim().toLowerCase()))
-    const reset = () => { setItems([]); setLimit(24); setQuery(''); select(undefined) }
+    const reset = () => { setItems([]); setLimit(24); setQuery(''); setInfoId(undefined); select(undefined) }
     const close = () => { if (selected) select(undefined); else back() }
     return <Screen title={name} refreshing={loading && !!items.length} onRefresh={() => refresh(n => n + 1)}
         onScroll={({ nativeEvent: e }) => { if (e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 240 && limit < filtered.length) setLimit(limit + 24) }}
@@ -141,14 +147,22 @@ export function StudioMedia({ settings, initial, back, canEdit }: Props) {
         {loading && !items.length && <ActivityIndicator />}
         {!loading && !error && !filtered.length && <Text style={{ color: theme.textMuted }}>{query ? 'No matches' : music ? 'No tracks yet' : 'No assets yet'}</Text>}
         {(selected ? [selected] : filtered.slice(0, limit)).map(item => <GlassCard key={item.id} style={{ gap: 10 }}>
-            <Pressable accessibilityRole='button' style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }} onPress={() => { select(selected ? undefined : item); setModel(item.model || item.levels?.[0]?.url || '') }}>
-                {item.image ? <Image source={{ uri: item.image }} style={{ width: 52, height: 52, borderRadius: 12 }} /> : music ? <Music size={19} color={theme.textMuted} /> : <Box size={19} color={theme.textMuted} />}
-                <View style={{ flex: 1, gap: 4 }}>
-                    <Text style={{ color: theme.text, fontWeight: '600' }}>{item.title}</Text>
-                    {!!item.subtitle && <Text numberOfLines={selected ? undefined : 2} style={{ color: theme.textMuted }}>{item.subtitle}</Text>}
-                </View>
-                {music && !selected && <Play size={17} color={theme.text} />}
-            </Pressable>
+            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+                <Pressable accessibilityRole='button' style={{ flexDirection: 'row', gap: 12, alignItems: 'center', flex: 1, minWidth: 0 }} onPress={() => { select(selected ? undefined : item); setModel(item.model || item.levels?.[0]?.url || '') }}>
+                    {item.image ? <Image source={{ uri: item.image }} style={{ width: 52, height: 52, borderRadius: 12 }} /> : music ? <Music size={19} color={theme.textMuted} /> : <Box size={19} color={theme.textMuted} />}
+                    <View style={{ flex: 1, gap: 4 }}>
+                        <Text numberOfLines={2} style={{ color: theme.text, fontWeight: '600' }}>{item.title}</Text>
+                        {!!item.subtitle && !music && <Text numberOfLines={selected ? undefined : 2} style={{ color: theme.textMuted }}>{item.subtitle}</Text>}
+                    </View>
+                    {music && !item.subtitle && !selected && <Play size={17} color={theme.text} />}
+                </Pressable>
+                {music && !!item.subtitle && <Pressable accessibilityRole='button' accessibilityLabel={`${infoId === item.id ? 'Hide' : 'Show'} details for ${item.title}`} accessibilityState={{ expanded: infoId === item.id }} hitSlop={8}
+                    onPress={() => setInfoId(infoId === item.id ? undefined : item.id)}
+                    style={{ width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: theme.surfaceBorderSoft }}>
+                    <Info size={15} color={theme.textMuted} />
+                </Pressable>}
+            </View>
+            {music && infoId === item.id && !!item.subtitle && <Text style={{ color: theme.textMuted, lineHeight: 20, paddingLeft: 31 }}>{item.subtitle}</Text>}
             {selected && !!visible && music && <Player settings={settings} url={api.audio(bucket, item.id)} />}
             {selected && !music && !!model && <>
                 {!!item.levels?.length && <DropdownMenu title='Level' label={'Level ' + (item.levels.find(v => v.url === model)?.level || 1)} items={item.levels.map(v => ({ label: String(v.level), selected: model === v.url, onPress: () => setModel(v.url) }))} />}
