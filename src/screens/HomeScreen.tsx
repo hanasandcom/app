@@ -37,6 +37,7 @@ import { fetchDesktopAgentStatus, isHanasandOrganizationMember, runDesktopAgentC
 import { loadGalleryAlbumImage } from '../lib/gallery-albums'
 import { uploadPrivateChatAttachment } from '../lib/workspace-data'
 import { InlineNotice, Screen, useBottomBarScrollReporter } from '../components/ui'
+import { AgentMessage } from '../components/AgentMessage'
 import { MarkdownView } from '../components/MarkdownView'
 import { completedReply, fetchAiWorkspace, interruptedReply, recoverReply, createAiConversation, deleteAiConversation, fetchAiWorkspaceWithRetry, fetchChatGptActivityWithRetry, patchAiConversation, submitChatGptPrompt, aiAccountScope, aiPortalHistoryScope, aiConversationContextReady, aiAgentCanSubmit, aiMessageLabel, type AiMembershipState, type AiPortalHistoryState, workspaceMessages, expiredTurn, lastTurnActivity, turnExpiryMs, conversationContext, newConversation, nextAiMessageTimestamp, persistAiMessage, runHanasandPrompt, type AiConversation, type WorkspaceMessage, type PromptPortalItem, type AiPromptImage } from '../lib/ai-workspace'
 import { spacing, type ThemePalette } from '../theme/tokens'
@@ -128,6 +129,7 @@ function publicAiToolActivities(toolUses: AiRunDetails['toolUses']): AiChatMessa
     return toolUses?.map(tool => ({
         id: tool.id,
         label: tool.name,
+        reply: tool.reply,
         state: tool.state,
         targets: tool.targets?.map(({ id, name, type, state, canManage }) => ({ id, name, type, state, canManage })),
     }))
@@ -1164,6 +1166,7 @@ export function HomeScreen({
                                                     <Text style={styles.detailText}>{settings.language === 'nb' ? 'Prøv igjen' : settings.language === 'es' ? 'Reintentar' : 'Retry'}</Text>
                                                 </Pressable> : message.pending && (!message.content.trim() || !!message.toolProgressLabel)
                                                 ? <ThinkingIndicator label={message.toolProgressLabel || undefined} />
+                                                : message.role === 'assistant' ? <AgentMessage message={message} nb={settings.language === 'nb'} />
                                                 : message.content.trim() ? <MarkdownView chat source={message.content} fontSize={13} compact /> : null}
                                             {browsers.filter(row => row.assistantMessageId === message.id && row.conversationId === activeConversationId).map(row =>
                                                 <LiveBrowser key={row.toolId + ':' + row.browser.id} row={row} theme={theme} norwegian={settings.language === 'nb'} send={event => observer.current?.input(event)} />)}

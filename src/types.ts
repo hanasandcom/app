@@ -157,6 +157,7 @@ export type AiStructuredArtifact =
     | { type: 'mail_message'; data: { messageId: string; mailboxUser: string; mailboxId?: string; subject: string; from: AiMailAddress[]; to: AiMailAddress[]; receivedAt?: string; text: string; attachments: Array<{ blobId?: string; name: string; type: string; size: number }> } }
 
 export type AiToolUseSummary = {
+    reply?: string
     id?: string
     name: string
     summary?: string
@@ -166,6 +167,7 @@ export type AiToolUseSummary = {
 }
 
 export type AiToolActivity = {
+    reply?: string
     id?: string
     label: string
     state?: 'running' | 'completed' | 'error'

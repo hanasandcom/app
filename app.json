@@ -12,7 +12,7 @@
       "**/*"
     ],
     "ios": {
-      "buildNumber": "142",
+      "buildNumber": "143",
       "appleTeamId": "8VBNY258K7",
       "supportsTablet": true,
       "icon": "./assets/icon.png",
@@ -74,7 +74,7 @@
       ]
     ],
     "android": {
-      "versionCode": 62,
+      "versionCode": 63,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#050505"

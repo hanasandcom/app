@@ -29,6 +29,7 @@ export function mergeObserverTurn(messages: WorkspaceMessage[], event: Record<st
         const index = activities.findIndex(activity => activity.id === toolId)
         const activity: AiToolActivity = {
             id: toolId,
+            reply: typeof event.agentReply === 'string' ? event.agentReply : undefined,
             label: typeof event.toolProgressLabel === 'string' ? event.toolProgressLabel : activities[index]?.label || 'Thinking…',
             state: event.toolState === 'completed' || event.toolState === 'error' ? event.toolState : 'running',
             targets: Array.isArray(event.toolTargets) ? event.toolTargets : activities[index]?.targets,

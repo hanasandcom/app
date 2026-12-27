@@ -638,6 +638,7 @@ export async function runHanasandPrompt(
                         const state = body.toolState === 'completed' || body.toolState === 'error' ? body.toolState : 'running'
                         const tool = {
                             id,
+                            reply: typeof body.agentReply === 'string' ? body.agentReply : undefined,
                             name: typeof body.toolProgressLabel === 'string' && body.toolProgressLabel.trim()
                                 ? body.toolProgressLabel.trim().slice(0, 100)
                                 : index >= 0 ? toolUses[index].name : 'Working on your request',
