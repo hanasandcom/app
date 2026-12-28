@@ -214,6 +214,8 @@ export function HomeScreen({
     const [prompt, setPrompt] = useState('')
     const [promptImages, setPromptImages] = useState<AiPromptImage[]>([])
     const [handoffPending, setHandoffPending] = useState(false)
+    const [restarting, setRestarting] = useState(false)
+    const [outbox, setOutbox] = useState<Array<{scope: string; chat: string; text: string}>>([])
     const [busy, setBusy] = useState(false)
     const [membership, setMembership] = useState<AiMembershipState>({ scope: '', status: 'loading' })
     const [membershipRevision, setMembershipRevision] = useState(0)
@@ -911,15 +913,22 @@ export function HomeScreen({
         if (!transcript.current || selectedConversationRef.current !== activeConversationId) throw new Error()
         return captureRef(transcript, { format: 'jpg', quality: 0.78, ...captureSize.current, result: 'base64' })
     }
-    async function submitPrompt(askAi = false, transcript?: string, voiceLanguage?: string, voiceVmName?: string) {
+    const canQueue = busy && selectedAgent === 'hanasand' && !promptImages.length && !!activeConversationId && !call.active
+    const waiting = outbox.filter(item => item.scope === accountScope && item.chat === activeConversationId)
+    async function submitPrompt(askAi = false, transcript?: string, voiceLanguage?: string, voiceVmName?: string, queued?: typeof outbox[number]) {
         const voiceCall = transcript !== undefined
         if (call.active && !voiceCall) return
-        const trimmed = (transcript ?? prompt).trim()
+        const trimmed = (queued?.text ?? transcript ?? prompt).trim()
         if (!trimmed && !promptImages.length) {
             if (!voiceCall) Keyboard.dismiss()
             return
         }
         recordActivity()
+        if (!voiceCall && !queued && canQueue && !readOnly && !contextBlocked) {
+            setOutbox(items => [...items, {scope: accountScope, chat: activeConversationId, text: trimmed}])
+            setPrompt('')
+            return
+        }
         const choices = !askAi && !promptImages.length ? chatChoices(routeItems, trimmed, shortcut) : []
         if (choices.length === 1) return selectRoute(choices[0])
         if (choices.length > 1) {
@@ -1008,7 +1017,8 @@ export function HomeScreen({
                 assistant.pending = false
             }
             void saveMessages([...aiMessagesRef.current, userMessage, assistant])
-            setPrompt('')
+            if (queued) setOutbox(items => items.filter(item => item !== queued))
+            else setPrompt('')
             setPromptImages([])
             if (saveToLibrary) return
             const assistantId = assistant.id
@@ -1024,7 +1034,7 @@ export function HomeScreen({
                 if (voiceCall && progress && latest?.id === 'selection') call.progress(progress)
                 const activities = publicAiToolActivities(toolUses)
                 void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, metadata: { ...item.metadata, lastProgressAt: Date.now() }, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
-            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, design ? { layoutPrompt: design.prompt } : { visibleVmIds: visibleIds, voiceLanguage, voiceVmName, stream: voiceCall ? uploadStream : undefined })
+            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, design ? { layoutPrompt: design.prompt } : { onRestart: voiceCall ? undefined : setRestarting, visibleVmIds: visibleIds, voiceLanguage, voiceVmName, stream: voiceCall ? uploadStream : undefined })
             if (design && !controller.signal.aborted && currentAccountScope.current === accountScope) reply.message = await design.apply(reply.message)
             if (needsDesktop(reply, promptImages.length)) {
                 const stillActive = () => !controller.signal.aborted && currentAccountScope.current === accountScope
@@ -1058,11 +1068,19 @@ export function HomeScreen({
         } finally {
             if (announced) announce({ ...envelope, type: 'image_slots', count: 0 })
             localTurn.current = ''
+            setRestarting(false)
             submittingRef.current = false
             if (mountedRef.current) setBusy(false)
             if (runControllerRef.current === controller) runControllerRef.current = null
         }
     }
+
+    const nextQueued = waiting[0]
+    useEffect(() => {
+        if (!nextQueued || busy || workspaceLoading || !workspaceCurrent || contextBlocked || readOnly ||
+            promptImages.length || selectedAgent !== 'hanasand' || call.active || workspaceError) return
+        void submitPrompt(true, undefined, undefined, undefined, nextQueued)
+    }, [nextQueued, busy, workspaceLoading, workspaceCurrent, contextBlocked, readOnly, promptImages.length, selectedAgent, call.active, workspaceError])
 
     useEffect(() => {
         if (!handoffPending || !prompt.trim() || busy || workspaceLoading || !workspaceCurrent || contextBlocked) return
@@ -1231,6 +1249,9 @@ export function HomeScreen({
                                 <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11, flexShrink: 1 }}>{image.name}</Text><X size={13} color={theme.textMuted} />
                             </Pressable>)}
                         </ScrollView>}
+                        {(restarting || waiting.length > 0) && <Text accessibilityLiveRegion='polite' style={{color: theme.textMuted, fontSize: 13}}>
+                            {[restarting && 'Restarting…', waiting.length > 0 && waiting.length + ' queued'].filter(Boolean).join(' · ')}
+                        </Text>}
                         <View onLayout={event => setPromptHeight(event.nativeEvent.layout.height)} style={[styles.promptShell, keyboardVisible && { marginBottom: keyboardHeight }]}>
                             <Pressable accessibilityRole='button' accessibilityLabel='Attach images' accessibilityState={{ disabled: call.active || busy || selectedAgent !== 'hanasand' }} disabled={call.active || busy || selectedAgent !== 'hanasand'} onPress={() => void pickPromptImages()} style={{ padding: 4, opacity: selectedAgent === 'hanasand' ? 1 : 0.45 }}>
                                 <ImagePlus color={theme.textMuted} size={17} strokeWidth={2} />
@@ -1256,14 +1277,14 @@ export function HomeScreen({
                             </Pressable>}
                             {prompt.trim() || promptImages.length ? (
                                 <Pressable
-                                    disabled={busy || workspaceLoading || readOnly || contextBlocked}
+                                    disabled={(busy && !canQueue) || workspaceLoading || readOnly || contextBlocked}
                                     accessibilityRole='button'
                                     accessibilityLabel='Send prompt'
-                                    accessibilityState={{ disabled: busy || workspaceLoading || readOnly || contextBlocked }}
+                                    accessibilityState={{ disabled: (busy && !canQueue) || workspaceLoading || readOnly || contextBlocked }}
                                     onPress={() => void submitPrompt()}
-                                    style={({ pressed }) => [styles.promptArrowButton, busy && styles.disabled, pressed && !busy && styles.pressed]}
+                                    style={({ pressed }) => [styles.promptArrowButton, busy && !canQueue && styles.disabled, pressed && !busy && styles.pressed]}
                                 >
-                                    {busy ? <ActivityIndicator color={theme.background} size='small' /> : <ArrowUp color={theme.background} size={14} strokeWidth={2.7} />}
+                                    {busy && !canQueue ? <ActivityIndicator color={theme.background} size='small' /> : <ArrowUp color={theme.background} size={14} strokeWidth={2.7} />}
                                 </Pressable>
                             ) : null}
                         </View>

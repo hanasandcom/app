@@ -214,3 +214,11 @@ test('checkout receipts permit only the exact HTTPS Stripe Checkout origin', asy
     respond({ url }); expect(await api.createCheckout(s, 'synthetic-vm', products, signal())).toEqual({ url })
     expect(setup.httpsUrl('https://gallery.synthetic.invalid/photo.png')).toBe('https://gallery.synthetic.invalid/photo.png')
 })
+
+test('custom VM sizes respect all three server limits', () => {
+    const max = { cpu: '32', memory: '128GiB', disk: '1024GiB' }
+    expect(setup.createPayload({ ...createInput(), resources: max }).resources).toEqual(max)
+    for (const over of [{ cpu: '33' }, { memory: '129GiB' }, { disk: '1025GiB' }]) {
+        expect(() => setup.createPayload({ ...createInput(), resources: { ...max, ...over } })).toThrow()
+    }
+})

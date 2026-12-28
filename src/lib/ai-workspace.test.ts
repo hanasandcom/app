@@ -546,3 +546,16 @@ it('accepts Studio and Projects navigation and redirects legacy Dashboard labels
     const links = ['projects', 'studio', 'dashboard'].map(destination => ({ type: 'app_navigation' as const, data: { destination, label: destination } }))
     expect(api.sanitizeAiArtifacts(links)).toEqual([links[0], links[1], { type: 'app_navigation', data: { destination: 'dashboard', label: 'Menu' } }])
 })
+
+it('holds an unsent message through restart and sends once on recovery', async () => {
+    socketMode = 'unavailable'
+    const states: boolean[] = []
+    const result = await api.runHanasandPrompt(settings, 'thread', 'hello', [], () => {}, new AbortController().signal,
+        undefined, undefined, [], 'answer', 'question', [], { onRestart: waiting => {
+            states.push(waiting)
+            socketMode = 'complete'
+        } })
+    expect(states).toEqual([true, false])
+    expect(FakeSocket.sent).toHaveLength(1)
+    expect(result.message).toBe('Hello world')
+})

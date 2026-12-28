@@ -538,7 +538,7 @@ export async function runHanasandPrompt(
     assistantMessageId?: string,
     userMessageId?: string,
     attachments: AiPromptAttachment[] = [],
-    options?: { guest?: boolean; layoutPrompt?: string; recoverResponse?: boolean; visibleVmIds?: string[]; voiceLanguage?: string; voiceVmName?: string; stream?: ReturnType<typeof observeAiWorkspace> | null },
+    options?: { onRestart?: (waiting: boolean) => void; guest?: boolean; layoutPrompt?: string; recoverResponse?: boolean; visibleVmIds?: string[]; voiceLanguage?: string; voiceVmName?: string; stream?: ReturnType<typeof observeAiWorkspace> | null },
 ): Promise<AiRunDetails> {
     const guest = options?.guest === true
     if (guest && (settings.authToken || settings.userId || settings.impersonationToken || refreshSession || options?.stream)) {
@@ -577,7 +577,7 @@ export async function runHanasandPrompt(
             const submitWhenReady = () => {
                 if (sent || !authenticated || !snapshotClients) return
                 const client = snapshotClients.slice().sort((a, b) => (b.model?.tps || 0) - (a.model?.tps || 0))[0]
-                if (!client?.name) { finish(new Error('No live model is connected.')); return }
+                if (!client?.name) { finish(Object.assign(new Error('No live model is connected.'), { restarting: true })); return }
                 const call = options?.voiceLanguage
                     ? [{ role: 'system', content: 'Live voice call. Respond in the spoken language (' + options.voiceLanguage + '). Prefer one or two short sentences. Leave details in chat cards. No markdown or URLs.' }]
                     : []
@@ -599,6 +599,7 @@ export async function runHanasandPrompt(
                     temperature: 0.35,
                 }))
                 sent = true
+                options?.onRestart?.(false)
                 refreshIdleTimeout()
             }
             function refreshIdleTimeout() {
@@ -669,12 +670,26 @@ export async function runHanasandPrompt(
         })
     }
     let message: string
-    try {
-        message = await connectAndRun(activeSettings)
-    } catch (error) {
-        if (signal.aborted || (error as { submitted?: boolean }).submitted || !(error as { authRecovery?: boolean }).authRecovery || !refreshSession) throw error
-        activeSettings = await refreshSession()
-        message = await connectAndRun(activeSettings)
+    let refreshed = false
+    let delay = 1000
+    for (;;) {
+        try {
+            message = await connectAndRun(activeSettings)
+            break
+        } catch (error) {
+            const failure = error as { submitted?: boolean; authRecovery?: boolean; restarting?: boolean }
+            if (signal.aborted || failure.submitted) throw error
+            if (failure.authRecovery && !refreshed && refreshSession) {
+                activeSettings = await refreshSession()
+                refreshed = true
+                continue
+            }
+            if (!options?.onRestart || !(failure.restarting || (failure.submitted === false && error instanceof Error &&
+                /connection (failed|closed|is unavailable)/i.test(error.message)))) throw error
+            options.onRestart(true)
+            await waitForReadRetry(signal, delay)
+            delay = Math.min(10000, delay * 2)
+        }
     }
     if (!message.trim() && !artifacts.length && !toolUses.some(tool => tool.targets?.length)) throw Object.assign(new Error('No final answer was received.'), { submitted: true, interrupted: true })
     return { message, ...(toolUses.length ? { toolUses } : {}), ...(artifacts.length ? { artifacts } : {}) }

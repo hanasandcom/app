@@ -5,7 +5,15 @@ export type SetupService = typeof setupServices[number]
 export const operatingSystems = ['ubuntu-22.04', 'ubuntu-24.04', 'ubuntu-26.04', 'ubuntu-24.04-desktop'] as const
 export type OperatingSystem = typeof operatingSystems[number]
 export const resourcePlans = [{ cpu: '1', memory: '2GiB', disk: '10GiB' }, { cpu: '2', memory: '4GiB', disk: '20GiB' }, { cpu: '4', memory: '8GiB', disk: '40GiB' }] as const
-export type Resources = typeof resourcePlans[number]
+export type Resources = { cpu: string; memory: string; disk: string }
+
+function customResources(value: Resources): Resources | undefined {
+    if (!value || typeof value.cpu !== 'string' || typeof value.memory !== 'string' || typeof value.disk !== 'string') return
+    const { cpu, memory, disk } = value
+    if (!/^[1-9]\d*$/.test(cpu) || Number(cpu) > 32 || !/^[1-9]\d*GiB$/.test(memory) || parseInt(memory, 10) > 128 ||
+        !/^[1-9]\d*GiB$/.test(disk) || parseInt(disk, 10) < 20 || parseInt(disk, 10) > 1024) return
+    return { cpu, memory, disk }
+}
 export const minecraftTypes = ['PAPER', 'VANILLA', 'FABRIC', 'QUILT', 'NEOFORGE', 'PURPUR', 'FOLIA'] as const
 export type MinecraftType = typeof minecraftTypes[number]
 export type WebsitePlan = { title: string; tagline: string; sections: { heading: string; body: string }[]; gallery?: { url: string; alt: string; caption: string }[]; contactEmail?: string }
@@ -68,13 +76,13 @@ export function parseSetupPlan(value: unknown): SetupPlan {
 }
 export function createPayload(value: CreateVmInput): CreateVmInput {
     if (!/^[a-z][a-z0-9-]{0,61}[a-z0-9]$/.test(value.name)) throw new VmError('Use 2–63 lowercase letters, numbers or hyphens, starting with a letter.')
-    const os = choice(value.os, operatingSystems), resources = resourcePlans.find(p => p.cpu === value.resources?.cpu && p.memory === value.resources?.memory && p.disk === value.resources?.disk)
+    const os = choice(value.os, operatingSystems), resources = resourcePlans.find(p => p.cpu === value.resources?.cpu && p.memory === value.resources?.memory && p.disk === value.resources?.disk) ?? customResources(value.resources)
     if (!resources) throw new VmError('Choose a supported resource plan.')
     const services = [...new Set(list(value.services, setupServices.length).map(v => choice(v, setupServices)))], minecraft = services.includes('minecraft-java')
-    if (minecraft !== (value.minecraft_eula_accepted === true) || minecraft && resources.memory === '2GiB') throw new VmError('Minecraft requires EULA acceptance and at least the medium resource plan.')
-    if (os === 'ubuntu-24.04-desktop' && resources.memory !== '8GiB') throw new VmError('Ubuntu Desktop requires the largest resource plan.')
+    if (minecraft !== (value.minecraft_eula_accepted === true) || minecraft && parseInt(resources.memory, 10) < 4) throw new VmError('Minecraft requires EULA acceptance and at least the medium resource plan.')
+    if (os === 'ubuntu-24.04-desktop' && (parseInt(resources.memory, 10) < 8 || parseInt(resources.disk, 10) < 40)) throw new VmError('Ubuntu Desktop requires 8 GiB memory and 40 GiB disk.')
     const website = value.website == null ? value.website : parseWebsite(value.website), project = value.project_files === undefined ? undefined : parseProjectFiles(value.project_files)
-    if (website && !services.includes('website') || project && (!services.includes('nodejs') || resources.memory === '2GiB')) throw new VmError('Choose the services and resources required by this website or project.')
+    if (website && !services.includes('website') || project && (!services.includes('nodejs') || parseInt(resources.memory, 10) < 4)) throw new VmError('Choose the services and resources required by this website or project.')
     if (value.minecraft_server_type !== undefined && !minecraft) throw new VmError('A Minecraft server type requires the Minecraft service.')
     return { name: value.name, os, resources: { ...resources }, services, ...(value.custom_apt_packages === undefined ? {} : { custom_apt_packages: packages(value.custom_apt_packages) }),
         ...(value.minecraft_eula_accepted === undefined ? {} : { minecraft_eula_accepted: value.minecraft_eula_accepted }), ...(value.minecraft_server_type === undefined ? {} : { minecraft_server_type: choice(value.minecraft_server_type, minecraftTypes) }),
