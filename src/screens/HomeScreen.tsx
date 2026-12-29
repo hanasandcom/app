@@ -950,6 +950,7 @@ export function HomeScreen({
         let promptImages = queued?.images || composerImages
         const voiceCall = transcript !== undefined
         if (call.active && !voiceCall) return
+        if (!queued && submittingRef.current && !busy) return
         const trimmed = (queued?.text ?? transcript ?? prompt).trim()
         if (!trimmed && !promptImages.length) {
             if (!voiceCall) Keyboard.dismiss()
@@ -1156,6 +1157,11 @@ export function HomeScreen({
     }
 
     const nextQueued = waiting[0]
+    useEffect(()=>{
+        if(!nextQueued || busy || !isFocused || background || workspaceError!=='Message queued on this device.')return
+        const retry=setTimeout(()=>setWorkspaceError(''),10000)
+        return ()=>clearTimeout(retry)
+    },[nextQueued,busy,isFocused,background,workspaceError])
     useEffect(() => {
         if (!nextQueued || busy || workspaceLoading || !workspaceCurrent || contextBlocked || readOnly ||
             selectedAgent !== 'hanasand' || call.active || workspaceError) return
@@ -1200,7 +1206,7 @@ export function HomeScreen({
                     {showNewChatWelcome && !shortcut && <View pointerEvents='box-none' style={{ position: 'absolute', zIndex: 2, left: spacing.sm, right: spacing.sm, bottom: Math.max(0, (aiRootHeight + promptHeight) / 2) + 14, alignItems: 'center', gap: spacing.sm }}>
                         <Text style={{ color: theme.text, textAlign: 'center', fontSize: 21, fontWeight: '700' }}>{historyText('What can I help you with?', settings.language)}</Text>
                         {suggestions.length > 0 && <View style={{ width: '100%', gap: 6 }}>
-                            {suggestions.map((suggestion, index) => <Pressable key={`${index}-${suggestion}`} accessibilityRole='button' onPress={() => setPrompt(suggestion)} style={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
+                            {suggestions.map((suggestion, index) => <Pressable key={`${index}-${suggestion}`} accessibilityRole='button' onPress={() => {setPrompt(suggestion);draft.edit(suggestion,promptImages)}} style={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
                                 <Text numberOfLines={1} ellipsizeMode='tail' style={{ color: theme.textMuted, textAlign: 'left', fontSize: 12 }}>{suggestion}</Text>
                             </Pressable>)}
                         </View>}

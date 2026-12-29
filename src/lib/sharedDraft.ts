@@ -38,6 +38,7 @@ export function draftSession<F>(port:Port<F>) {
             clearTimeout(timer)
             await ready
             await writes
+            if(stopped && !current?.dirty)return
             const start=current
             const remote=await port.request(start?'?since='+encodeURIComponent(start.base):'')
             if(start!==current)return
@@ -67,6 +68,7 @@ export function draftSession<F>(port:Port<F>) {
                     }
                     await port.request('',{base:start.base,revision:start.revision,text:start.text,files:refs})
                 }
+                if(!stopped)port.warn?.('')
                 if(current===start)store({...start,base:start.revision,dirty:false,refs:refs.length?refs:undefined})
                 else if(current)store({...current,base:start.revision,refs:current.files===start.files?refs:undefined})
             }else if(remote.body && !stopped){

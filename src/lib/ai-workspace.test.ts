@@ -559,3 +559,15 @@ it('holds an unsent message through restart and sends once on recovery', async (
     expect(FakeSocket.sent).toHaveLength(1)
     expect(result.message).toBe('Hello world')
 })
+
+it('keeps live durable submissions tool-enabled and only marks actual recovery read-only',async()=>{
+    let receipts=0
+    for(const recoverResponse of [false,true]){
+        await api.runHanasandPrompt(settings,'thread','read this',[],()=>{},new AbortController().signal,
+            undefined,undefined,[],'answer','question',[],{received:()=>{receipts++},recoverResponse})
+        const frame=FakeSocket.sent.at(-1) as {durableSend?:boolean;recoverResponse?:boolean}
+        expect(frame.durableSend).toBe(true)
+        expect(Boolean(frame.recoverResponse)).toBe(recoverResponse)
+    }
+    expect(receipts).toBe(2)
+})

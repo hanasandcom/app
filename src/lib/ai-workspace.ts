@@ -586,7 +586,7 @@ export async function runHanasandPrompt(
                     : prompt
                 socket.send(JSON.stringify({
                     type: 'prompt_request', conversationId, assistantMessageId, clientName: client.name,
-                    ...(options?.received ? {durableSend:true,recoverResponse:true} : {}),
+                    ...(options?.received ? {durableSend:true} : {}),
                     ...(options?.visibleVmIds ? { visibleVmIds: options.visibleVmIds } : {}),
                     ...(options?.recoverResponse || options?.layoutPrompt ? { recoverResponse: true } : {}),
                     userMessage: userMessageId ? {
