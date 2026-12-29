@@ -1,3 +1,6 @@
+import {keepDraftFile,useMobileDraft} from '../lib/mobileDraft'
+import * as Documents from 'expo-document-picker'
+import { pending, record, copyFiles, restoreFiles, acknowledge, type Send } from '../lib/chat-journal'
 import { MessageTextControls } from '../components/MessageTextControls'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { safeAreaTopInset } from '../lib/safe-area'
@@ -215,7 +218,7 @@ export function HomeScreen({
     const [promptImages, setPromptImages] = useState<AiPromptImage[]>([])
     const [handoffPending, setHandoffPending] = useState(false)
     const [restarting, setRestarting] = useState(false)
-    const [outbox, setOutbox] = useState<Array<{scope: string; chat: string; text: string}>>([])
+    const [outbox, setOutbox] = useState<Send[]>([])
     const [busy, setBusy] = useState(false)
     const [membership, setMembership] = useState<AiMembershipState>({ scope: '', status: 'loading' })
     const [membershipRevision, setMembershipRevision] = useState(0)
@@ -263,6 +266,10 @@ export function HomeScreen({
     const currentAccountScope = useRef(accountScope)
     currentAccountScope.current = accountScope
     const workspaceScope = JSON.stringify([settings.siteBaseUrl, settings.apiBaseUrl, settings.userId, settings.impersonatingUserId, settings.selectedOrganizationId])
+    useEffect(() => {
+        try { setOutbox(pending(workspaceScope)) }
+        catch { setWorkspaceError('Could not open the saved queue.') }
+    }, [workspaceScope])
     const workspaceCurrent = workspaceAccountRef.current === workspaceScope
     const portalScope = aiPortalHistoryScope(accountScope, activeConversationId)
     const membershipStatus = membership.scope === accountScope ? membership.status : 'loading'
@@ -278,6 +285,18 @@ export function HomeScreen({
         const at = Date.now()
         activity.current = { key: preferenceKey, id, at }
         void AsyncStorage.setItem(preferenceKey + '/activity', JSON.stringify([id, at])).catch(() => {})
+    }
+    const draft=useMobileDraft(settings,workspaceScope,workspaceCurrent && !workspaceLoading && activeConversationId
+        ? (conversationPersisted?activeConversationId:'new') : '', (text,files)=>{setPrompt(text);setPromptImages(files)})
+    function editImages(files:AiPromptImage[]) {
+        setPromptImages(files)
+        draft.edit(prompt,files)
+    }
+    async function pickFiles(){
+        const picked=await Documents.getDocumentAsync({multiple:true,copyToCacheDirectory:true})
+        if(picked.canceled || selectedConversationRef.current!==activeConversationId)return
+        editImages([...promptImages,...picked.assets.map(asset=>keepDraftFile({name:asset.name,uri:asset.uri,
+            mimeType:asset.mimeType||'application/octet-stream',size:asset.size,dataUrl:''}))])
     }
     const activeConversation = conversations.find(item => item.id === activeConversationId)
     const historyConversations = conversations
@@ -529,6 +548,10 @@ export function HomeScreen({
                 const conversation = values.find(item => item.id === pending.conversationId)
                 if (conversation) conversation.messages = [...conversation.messages.filter(item => item.id !== pending.message.id), pending.message].sort((a, b) => a.createdAt - b.createdAt)
             }
+            for (const item of pending(workspaceScope)) {
+                if (item.fresh && !values.some(chat => chat.id === item.chat))
+                    values.push({...newConversation(), id:item.chat})
+            }
             const available = values.filter(item => !item.archivedAt)
             const next = available.length ? values : [newConversation(), ...values]
             setWorkspaceError('')
@@ -689,7 +712,7 @@ export function HomeScreen({
             next.push({ preview, name: asset.fileName || `image-${next.length + 1}.jpg`, mimeType: 'image/jpeg', dataUrl: `data:image/jpeg;base64,${base64}`, uri: prepared.uri, size })
             totalBytes += size
         }
-        setPromptImages(next)
+        if(selectedConversationRef.current===activeConversationId)editImages(next.map((image,i)=>i<promptImages.length?image:keepDraftFile(image)))
     }
     function startNewConversation() {
         setTip(null)
@@ -882,7 +905,7 @@ export function HomeScreen({
                 const reply = await runHanasandPrompt(settings, activeConversationId, user.content, context,
                     content => replace({ ...draft, content, metadata: { ...metadata, lastProgressAt: Date.now() } }), controller.signal,
                     tools => replace({ ...draft, metadata: { ...metadata, lastProgressAt: Date.now() }, toolProgressLabel: tools?.at(-1)?.name, toolActivities: publicAiToolActivities(tools) }, false),
-                    onRefreshSession, images, answer.id, undefined, files, { recoverResponse: true })
+                    onRefreshSession, images, answer.id, automatic?user.id:undefined, files, { recoverResponse: true, received:automatic?()=>{}:undefined })
                 replace({ ...draft, content: reply.message, pending: false, durationMs: reply.durationMs, artifacts: reply.artifacts,
                     toolActivities: publicAiToolActivities(reply.toolUses), fileSummaries: reply.fileSummaries }, true)
             })
@@ -914,8 +937,17 @@ export function HomeScreen({
         return captureRef(transcript, { format: 'jpg', quality: 0.78, ...captureSize.current, result: 'base64' })
     }
     const canQueue = busy && selectedAgent === 'hanasand' && !promptImages.length && !!activeConversationId && !call.active
-    const waiting = outbox.filter(item => item.scope === accountScope && item.chat === activeConversationId)
+    const waiting = outbox.filter(item => item.scope === workspaceScope && item.chat === activeConversationId)
+    function journal(text:string,chat:string,images:AiPromptImage[]) {
+        const send=record({scope:workspaceScope,chat,text,images:copyFiles(images),fresh:!persistedConversationIds.current.has(chat),
+            id:randomUUID(),answer:randomUUID(),created:Date.now()})
+        setOutbox(items=>[...items,send])
+        draft.edit('',[])
+        return send
+    }
+    const composerImages = promptImages
     async function submitPrompt(askAi = false, transcript?: string, voiceLanguage?: string, voiceVmName?: string, queued?: typeof outbox[number]) {
+        let promptImages = queued?.images || composerImages
         const voiceCall = transcript !== undefined
         if (call.active && !voiceCall) return
         const trimmed = (queued?.text ?? transcript ?? prompt).trim()
@@ -925,7 +957,8 @@ export function HomeScreen({
         }
         recordActivity()
         if (!voiceCall && !queued && canQueue && !readOnly && !contextBlocked) {
-            setOutbox(items => [...items, {scope: accountScope, chat: activeConversationId, text: trimmed}])
+            try { journal(trimmed,activeConversationId,promptImages) }
+            catch {setWorkspaceError('Could not save this message. Free space and try again.');return}
             setPrompt('')
             return
         }
@@ -942,7 +975,7 @@ export function HomeScreen({
         const id = selectedConversationRef.current
         const currentContextReady = aiConversationContextReady(accountScope, id, persistedConversationIds.current.has(id), membership, portalHistory)
         if (submittingRef.current || busy || workspaceLoading || !workspaceCurrent || readOnly || !aiAgentCanSubmit(selectedAgent, currentContextReady, accountScope, membership, portalUncertain)) return
-        if (selectedAgent === 'hanasand' && activeConversation?.messages.some(message => message.role === 'assistant' && message.pending && !expiredTurn(message, Date.now()))) { setWorkspaceError('A response is pending in this conversation. Refresh before sending another prompt.'); return }
+        if (selectedAgent === 'hanasand' && activeConversation?.messages.some(message => message.role === 'assistant' && message.pending && message.id!==queued?.answer && !expiredTurn(message, Date.now()))) { setWorkspaceError('A response is pending in this conversation. Refresh before sending another prompt.'); return }
         if (promptImages.length && selectedAgent !== 'hanasand') { setWorkspaceError('Image attachments are currently supported with Hanasand GPT.'); return }
         const prior = latestMessages.at(-1)
         const visibleIds = selectedAgent === 'hanasand' && !promptImages.length ? visibleVmIds(prior, visibleLists.current) : undefined
@@ -953,7 +986,30 @@ export function HomeScreen({
         runControllerRef.current = controller
         let assistant: WorkspaceMessage | undefined
         let conversation: AiConversation | undefined
-        const userMessageId = randomUUID()
+        let delivery=queued
+        let confirmed=false
+        function received() {
+            if (!delivery || confirmed) return
+            acknowledge(delivery)
+            confirmed=true
+            const id=delivery.id
+            setOutbox(items=>items.filter(item=>item.id!==id))
+        }
+        if (!queued && !voiceCall && selectedAgent==='hanasand') {
+            try {
+                if(!id) throw new Error('Chat is still loading.')
+                delivery=journal(trimmed,id,promptImages)
+                setPrompt('')
+                setPromptImages([])
+            } catch {
+                setWorkspaceError('Could not save this message. Free space and try again.')
+                submittingRef.current=false
+                setBusy(false)
+                runControllerRef.current=null
+                return
+            }
+        }
+        const userMessageId = delivery?.id || randomUUID()
         const uploadStream = observer.current
         const envelope = { conversationId: id, messageId: userMessageId }
         const announce = (event: ImageNotice) => {
@@ -967,13 +1023,20 @@ export function HomeScreen({
             announced = true
         }
         try {
+            if (delivery) {
+                if (delivery.scope!==workspaceScope || delivery.chat!==selectedConversationRef.current) return
+                const complete=aiMessagesRef.current.find(m=>m.id===delivery?.answer && m.role==='assistant' && !m.pending && !m.error && m.content)
+                if(complete){received();return}
+                promptImages=restoreFiles(delivery.images)
+            }
             conversation = await ensureConversation(trimmed)
+            if (delivery && conversation.id!==delivery.chat) throw new Error('Return to the original chat to send.')
             if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
-            const context = conversationContext(conversation.messages, portalConversationRef.current === aiPortalHistoryScope(accountScope, conversation.id) ? portalItemsRef.current : [])
+            const context = conversationContext(conversation.messages.filter(m=>m.id!==delivery?.id && m.id!==delivery?.answer), portalConversationRef.current === aiPortalHistoryScope(accountScope, conversation.id) ? portalItemsRef.current : [])
             if (selectedAgent === 'chatgpt' && canUseChatGpt) {
                 try {
                     const items = await submitChatGptPrompt(settings, conversation.id, trimmed, context, controller.signal)
-                    if (!controller.signal.aborted) { updatePortal(items); setPrompt(''); setPortalError(''); setPortalRevision(value => value + 1) }
+                    if (!controller.signal.aborted) { updatePortal(items); draft.edit('',[]); setPrompt(''); setPortalError(''); setPortalRevision(value => value + 1) }
                 } catch (cause) {
                     if (!controller.signal.aborted) {
                         setPortalUncertain(true)
@@ -990,7 +1053,7 @@ export function HomeScreen({
             promptImages.forEach(({ preview }, index) => {
                 if (preview) announce({ ...envelope, type: 'image_preview', index, preview })
             })
-            const attachments = await uploadInOrder(promptImages, async (image, index) => {
+            const attachments = delivery?.uploaded || await uploadInOrder(promptImages, async (image, index) => {
                 if (controller.signal.aborted || currentAccountScope.current !== accountScope) throw new Error('Upload cancelled.')
                 if (!image.uri) throw new Error(`Could not prepare ${image.name} for secure upload.`)
                 return uploadPrivateChatAttachment(settings, {
@@ -1003,24 +1066,32 @@ export function HomeScreen({
                 if (!controller.signal.aborted) announce({ ...envelope, type: 'image_ready', index, file: { id, name, type } })
             })
             if (controller.signal.aborted || currentAccountScope.current !== accountScope) return
+            if (delivery && !delivery.uploaded) {
+                delivery=record({...delivery,uploaded:attachments})
+                const saved=delivery
+                setOutbox(items=>items.map(item=>item.id===saved.id?saved:item))
+            }
             const imageNames = promptImages.map(image => image.name)
             const userMessage: WorkspaceMessage = {
                 id: userMessageId, role: 'user', content: trimmed, imageNames,
                 ...(attachments.length ? { metadata: { files: attachments } } : {}),
                 createdAt: nextAiMessageTimestamp(aiMessagesRef.current),
             }
-            assistant = { id: randomUUID(), role: 'assistant', content: '', createdAt: userMessage.createdAt + 1, pending: true, modelName: 'Hanasand GPT' }
+            assistant = { id: delivery?.answer || randomUUID(), role: 'assistant', content: '', createdAt: userMessage.createdAt + 1, pending: true, modelName: 'Hanasand GPT' }
             const saveToLibrary = attachments.length && /^(?:please )?(?:add|save|upload|legg til|lagre|last opp) (?:these |the |my |disse |de )?(?:images|photos|pictures|them|bildene|bilder|dem) (?:to|in|til|i) (?:my |the )?(?:library|gallery|images|biblioteket|galleriet|bildebiblioteket)(?: mitt)?[.!]?$/i.test(trimmed)
             if (saveToLibrary) {
                 // Private CDN images already belong to the owner's library. Avoid a second public upload.
                 assistant.content = settings.language === 'nb' ? 'Bildene er lagret i biblioteket ditt.' : settings.language === 'es' ? 'Fotos guardadas en tu biblioteca.' : 'Saved the photos to your library.'
                 assistant.pending = false
             }
-            void saveMessages([...aiMessagesRef.current, userMessage, assistant])
-            if (queued) setOutbox(items => items.filter(item => item !== queued))
-            else setPrompt('')
-            setPromptImages([])
-            if (saveToLibrary) return
+            if (delivery) {
+                await persistAiMessage(settings,conversation.id,userMessage)
+                if (controller.signal.aborted || currentAccountScope.current!==accountScope || selectedConversationRef.current!==conversation.id) return
+            }
+            const rest=aiMessagesRef.current.filter(m=>m.id!==userMessageId && m.id!==assistant!.id)
+            void saveMessages([...rest,userMessage,assistant], !delivery || !!saveToLibrary)
+            if (!delivery) {setPrompt('');setPromptImages([])}
+            if (saveToLibrary) {received();return}
             const assistantId = assistant.id
             localTurn.current = assistantId
             const design = !promptImages.length ? widgetDesign(trimmed, routeItems) : undefined
@@ -1034,7 +1105,7 @@ export function HomeScreen({
                 if (voiceCall && progress && latest?.id === 'selection') call.progress(progress)
                 const activities = publicAiToolActivities(toolUses)
                 void saveMessages(aiMessagesRef.current.map(item => item.id === assistantId ? { ...item, metadata: { ...item.metadata, lastProgressAt: Date.now() }, toolProgressLabel: progress, toolActivities: activities, pending: true } : item))
-            }, onRefreshSession, promptImages, assistantId, userMessageId, attachments, design ? { layoutPrompt: design.prompt } : { onRestart: voiceCall ? undefined : setRestarting, visibleVmIds: visibleIds, voiceLanguage, voiceVmName, stream: voiceCall ? uploadStream : undefined })
+            }, onRefreshSession, promptImages.filter(f=>f.dataUrl), assistantId, userMessageId, attachments, design ? { layoutPrompt: design.prompt, received:delivery?received:undefined } : { received:delivery?received:undefined, onRestart: voiceCall ? undefined : setRestarting, visibleVmIds: visibleIds, voiceLanguage, voiceVmName, stream: voiceCall ? uploadStream : undefined })
             if (design && !controller.signal.aborted && currentAccountScope.current === accountScope) reply.message = await design.apply(reply.message)
             if (needsDesktop(reply, promptImages.length)) {
                 const stillActive = () => !controller.signal.aborted && currentAccountScope.current === accountScope
@@ -1058,6 +1129,15 @@ export function HomeScreen({
             const destination = reply.artifacts?.find(item => item.type === 'app_navigation')
             if (destination && visibleRef.current && !controller.signal.aborted && selectedConversationRef.current === conversation.id) onDestination(destination.data.destination)
         } catch (cause) {
+            if ((cause as {duplicate?:boolean})?.duplicate) {setWorkspaceRevision(value=>value+1);return}
+            if (delivery && !confirmed) {
+                if(currentAccountScope.current===accountScope) {
+                    setWorkspaceError('Message queued on this device.')
+                    if (selectedConversationRef.current===delivery.chat)
+                        void saveMessages(aiMessagesRef.current.filter(m=>m.id!==delivery?.answer),false)
+                }
+                return
+            }
             const content = controller.signal.aborted ? 'The live response connection ended on this device. Refresh the conversation before sending again.' : cause instanceof Error ? cause.message : 'The AI request failed.'
             if (assistant && conversation) {
                 const interrupted = !controller.signal.aborted && interruptedReply(cause)
@@ -1078,7 +1158,7 @@ export function HomeScreen({
     const nextQueued = waiting[0]
     useEffect(() => {
         if (!nextQueued || busy || workspaceLoading || !workspaceCurrent || contextBlocked || readOnly ||
-            promptImages.length || selectedAgent !== 'hanasand' || call.active || workspaceError) return
+            selectedAgent !== 'hanasand' || call.active || workspaceError) return
         void submitPrompt(true, undefined, undefined, undefined, nextQueued)
     }, [nextQueued, busy, workspaceLoading, workspaceCurrent, contextBlocked, readOnly, promptImages.length, selectedAgent, call.active, workspaceError])
 
@@ -1131,7 +1211,7 @@ export function HomeScreen({
                         if (pendingMessageSync.current.size) void syncPendingMessages().catch(() => setWorkspaceError('Could not sync changes.'))
                         else if (activeConversation?.messages.some(message => message.pending)) setWorkspaceRevision(value => value + 1)
                     }}>
-                        <Text style={{ color: theme.accentAlt, paddingVertical: 6 }}>{pendingMessageSync.current.size ? 'Retry sync' : activeConversation?.messages.some(message => message.pending) ? 'Refresh chat' : 'Dismiss'}</Text>
+                        <Text style={{ color: theme.accentAlt, paddingVertical: 6 }}>{pendingMessageSync.current.size ? 'Retry sync' : waiting.length ? 'Retry' : activeConversation?.messages.some(message => message.pending) ? 'Refresh chat' : 'Dismiss'}</Text>
                     </Pressable>}
                     {(!!latestMessages.length || keyboardVisible) && historyStatus}
                     {readOnly && <Text style={styles.emptyChat}>This shared conversation has reviewer access.</Text>}
@@ -1245,15 +1325,19 @@ export function HomeScreen({
                             </Pressable>
                         </View>}
                         {!!promptImages.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 6 }}>
-                            {promptImages.map((image, index) => <Pressable key={`${image.name}-${index}`} accessibilityRole='button' accessibilityLabel={`Remove ${image.name}`} onPress={() => setPromptImages(current => current.filter((_, itemIndex) => itemIndex !== index))} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 210, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
+                            {promptImages.map((image, index) => <Pressable key={`${image.name}-${index}`} accessibilityRole='button' accessibilityLabel={`Remove ${image.name}`} onPress={() => editImages(promptImages.filter((_, itemIndex) => itemIndex !== index))} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 210, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: theme.surfaceBorder, backgroundColor: theme.surface }}>
                                 <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11, flexShrink: 1 }}>{image.name}</Text><X size={13} color={theme.textMuted} />
                             </Pressable>)}
                         </ScrollView>}
+                        {!!draft.warning && <Text style={{color:theme.textMuted,fontSize:12}}>{draft.warning}</Text>}
                         {(restarting || waiting.length > 0) && <Text accessibilityLiveRegion='polite' style={{color: theme.textMuted, fontSize: 13}}>
                             {[restarting && 'Restarting…', waiting.length > 0 && waiting.length + ' queued'].filter(Boolean).join(' · ')}
                         </Text>}
                         <View onLayout={event => setPromptHeight(event.nativeEvent.layout.height)} style={[styles.promptShell, keyboardVisible && { marginBottom: keyboardHeight }]}>
-                            <Pressable accessibilityRole='button' accessibilityLabel='Attach images' accessibilityState={{ disabled: call.active || busy || selectedAgent !== 'hanasand' }} disabled={call.active || busy || selectedAgent !== 'hanasand'} onPress={() => void pickPromptImages()} style={{ padding: 4, opacity: selectedAgent === 'hanasand' ? 1 : 0.45 }}>
+                            <Pressable accessibilityRole='button' accessibilityLabel='Attach images or files' accessibilityState={{ disabled: call.active || busy || selectedAgent !== 'hanasand' }} disabled={call.active || busy || selectedAgent !== 'hanasand'} onPress={()=>Alert.alert('Attach',undefined,[
+                                {text:'Photos',onPress:()=>void pickPromptImages().catch(()=>setWorkspaceError('Could not save photos.'))},
+                                {text:'Files',onPress:()=>void pickFiles().catch(()=>setWorkspaceError('Could not save files.'))},
+                                {text:'Cancel',style:'cancel'}])} style={{ padding: 4, opacity: selectedAgent === 'hanasand' ? 1 : 0.45 }}>
                                 <ImagePlus color={theme.textMuted} size={17} strokeWidth={2} />
                             </Pressable>
                             <Sparkles color={theme.textMuted} size={15} strokeWidth={2.1} />
@@ -1261,7 +1345,7 @@ export function HomeScreen({
                                 editable={!call.active}
                                 voiceInput={!call.active}
                                 value={call.label || prompt}
-                                onChangeText={setPrompt}
+                                onChangeText={text=>{setPrompt(text);draft.edit(text,promptImages)}}
                                 placeholder={shortcut ? (settings.language === 'nb' ? 'Hva vil du gjøre?' : settings.language === 'es' ? '¿Qué te gustaría hacer?' : 'What would you like to do?') : selectedAgent === 'chatgpt' ? 'Ask ChatGPT…' : 'Ask Hanasand GPT…'}
                                 placeholderTextColor={theme.textSoft}
                                 onFocus={() => setPromptFocused(true)}

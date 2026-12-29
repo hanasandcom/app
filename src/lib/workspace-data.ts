@@ -159,11 +159,11 @@ export type PrivateChatAttachment = { id: string, name: string, type: string, si
 
 /** Chat photos are private CDN files; only the authenticated owner can fetch previews. */
 export async function uploadPrivateChatAttachment(settings: AppSettings, photo: GalleryUploadPhoto, signal?: AbortSignal): Promise<PrivateChatAttachment> {
-    if (!/^(file|content):\/\//.test(photo.uri)) throw new Error('Choose a photo available on this device.')
-    if (!photo.name.trim() || photo.name.length > 255 || /[\r\n\0]/.test(photo.name)) throw new Error('Choose a photo with a valid file name.')
-    if (!Number.isFinite(photo.size) || photo.size <= 0 || photo.size > 20 * 1024 * 1024) throw new Error('Photos must be under 20 MB.')
-    const type = galleryPhotoType(photo.name, photo.type)
-    if (!type?.startsWith('image/')) throw new Error('Choose a supported image.')
+    if (!/^(file|content):\/\//.test(photo.uri)) throw new Error('Choose a file available on this device.')
+    if (!photo.name.trim() || photo.name.length > 255 || /[\r\n\0]/.test(photo.name)) throw new Error('Choose a file with a valid file name.')
+    if (!Number.isFinite(photo.size) || photo.size <= 0 || photo.size > 20 * 1024 * 1024) throw new Error('Files must be under 20 MB.')
+    const type = galleryPhotoType(photo.name, photo.type) || photo.type || 'application/octet-stream'
+    if (!/^[\w.+-]+\/[\w.+-]+$/.test(type)) throw new Error('Choose a supported file.')
     const session = await request(settings, 'cdn', 'auth/session')
     if (session.id !== settings.userId) throw new Error('Sign in again before attaching photos.')
     const form = new FormData()

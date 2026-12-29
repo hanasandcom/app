@@ -538,7 +538,7 @@ export async function runHanasandPrompt(
     assistantMessageId?: string,
     userMessageId?: string,
     attachments: AiPromptAttachment[] = [],
-    options?: { onRestart?: (waiting: boolean) => void; guest?: boolean; layoutPrompt?: string; recoverResponse?: boolean; visibleVmIds?: string[]; voiceLanguage?: string; voiceVmName?: string; stream?: ReturnType<typeof observeAiWorkspace> | null },
+    options?: { received?: () => void; onRestart?: (waiting: boolean) => void; guest?: boolean; layoutPrompt?: string; recoverResponse?: boolean; visibleVmIds?: string[]; voiceLanguage?: string; voiceVmName?: string; stream?: ReturnType<typeof observeAiWorkspace> | null },
 ): Promise<AiRunDetails> {
     const guest = options?.guest === true
     if (guest && (settings.authToken || settings.userId || settings.impersonationToken || refreshSession || options?.stream)) {
@@ -586,6 +586,7 @@ export async function runHanasandPrompt(
                     : prompt
                 socket.send(JSON.stringify({
                     type: 'prompt_request', conversationId, assistantMessageId, clientName: client.name,
+                    ...(options?.received ? {durableSend:true,recoverResponse:true} : {}),
                     ...(options?.visibleVmIds ? { visibleVmIds: options.visibleVmIds } : {}),
                     ...(options?.recoverResponse || options?.layoutPrompt ? { recoverResponse: true } : {}),
                     userMessage: userMessageId ? {
@@ -630,6 +631,14 @@ export async function runHanasandPrompt(
                     }
                     const turnId = body.assistantMessageId ?? body.turnId
                     if (!sent || body.conversationId !== conversationId || (assistantMessageId && turnId && turnId !== assistantMessageId)) return
+                    if (options?.received && turnId === assistantMessageId &&
+                        ['prompt_received','prompt_already_received','prompt_complete'].includes(body.type)) {
+                        options.received()
+                        if (body.type === 'prompt_already_received') {
+                            finish(Object.assign(new Error('Message already received. Refreshing the conversation.'), { duplicate:true }))
+                            return
+                        }
+                    }
                     if ((!assistantMessageId || turnId === assistantMessageId) && (body.type === 'prompt_tool' || (body.type === 'prompt_delta' && body.delta))) {
                         refreshIdleTimeout()
                     }
@@ -704,4 +713,9 @@ export function transcribeCall(settings: AppSettings, pcm: string, signal: Abort
 export function synthesizeCall(settings: AppSettings, text: string, language: string, signal: AbortSignal) {
     return request<{ pcm: string }>(settings, workspaceUrl(settings, 'voice/synthesize'),
         { method: 'POST', body: JSON.stringify({ text, language: language === 'nb' ? 'no' : language }), signal }, 4000)
+}
+
+export function draftRequest(settings:AppSettings,chat:string,suffix:string,body?:unknown) {
+    return request<{revision:string;data:string}>(settings,workspaceUrl(settings,'conversations/'+encodeURIComponent(chat)+'/draft'+suffix),
+        body ? {method:'PUT',body:JSON.stringify(body)} : {method:'GET'})
 }
