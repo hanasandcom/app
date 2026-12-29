@@ -68,7 +68,7 @@ function AccountSubscription({ settings }: { settings: AppSettings }) {
     const now = useVisibleMinute(visible)
     const countdown = (value: string) => periodCountdown(value, now, settings.language)
     const remaining = subscription && countdown(subscription.currentPeriodEnd)
-    const quotaNames: Record<string, string> = { searchesPerDay: 'Daily searches', watchTerms: 'Watch terms', monitoredTargets: 'Monitored targets' }
+    const quotaNames: Record<string, string> = { logBytes: 'Log bytes', aiTokens: 'AI tokens', compute: 'VMs & containers', browser: 'Sandbox runs', checks: 'Load tests', seats: 'Seats', searchesPerDay: 'Daily searches', watchTerms: 'Watch terms', monitoredTargets: 'Monitored targets' }
     const reload = () => setRevision(value => value + 1)
     const refresh = useScreenRefresh(loading, opening, reload, reload)
     const quotas = data?.quotas.filter(q => q.limit !== null || q.remaining !== null || q.used !== null) ?? []
@@ -94,6 +94,10 @@ function AccountSubscription({ settings }: { settings: AppSettings }) {
                         <Text style={{ color: theme.text }}>{opening ? 'Opening…' : 'Manage payments in Stripe'}</Text><ExternalLink size={15} color={theme.textMuted} />
                     </Pressable>}
                 </>}
+                <Pressable accessibilityRole='link' style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                    onPress={() => void openBrowserAsync('https://hanasand.com/subscription?view=analytics').catch(() => setError('Could not open usage history.'))}>
+                    <Text style={{ color: theme.text }}>Usage analytics</Text><ExternalLink size={15} color={theme.textMuted} />
+                </Pressable>
                 {!!quotas.length && <View style={{ height: 1, backgroundColor: theme.surfaceBorderSoft }} />}
                 {quotas.map(quota => <View key={quota.key} style={{ gap: 5 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
