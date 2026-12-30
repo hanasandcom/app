@@ -11,6 +11,7 @@ module.exports = ({ config }) => {
         plugins: [
             ...config.plugins,
             ...(ios || android ? [['expo-notifications', { mode: 'production', defaultChannel: 'services' }]] : []),
+            ...(!ios ? ['./plugins/withoutPushEntitlement'] : []),
         ],
     }
 }
