@@ -16,6 +16,7 @@ async function request(settings: AppSettings, path: string, signal: AbortSignal,
             headers: { Authorization: 'Bearer ' + settings.authToken, id: settings.userId, Accept: 'application/json' },
             ...(verify ? { body: '{}' } : {}),
         })
+        if (path === 'service-console/applications' && [404,405,501].includes(response.status)) return undefined
         if (!response.ok) throw Error('Service read unavailable.')
         return await response.json()
     } finally {
@@ -25,8 +26,13 @@ async function request(settings: AppSettings, path: string, signal: AbortSignal,
 }
 
 export async function loadOverview(settings: AppSettings, signal: AbortSignal) {
-    const paths = ['ai/deployments','service-console','ai/release-controls','ai/git-deployments']
-    const results = await Promise.all(paths.map(path => request(settings, path, signal).catch(() => null)))
+    // The primary route filters both launch owner and actor, and omits the actor field.
+    // Never substitute old launch history for an empty inventory or a denied request.
+    const inventory = request(settings, 'service-console/applications', signal).then(rows =>
+        rows === undefined ? request(settings, 'ai/deployments', signal) : rows)
+    const paths = ['service-console','ai/release-controls','ai/git-deployments']
+    const reads = [inventory, ...paths.map(path => request(settings,path,signal))]
+    const results = await Promise.all(reads.map(read => read.catch(() => null)))
     return overview(settings.userId, results)
 }
 

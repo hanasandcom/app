@@ -8,10 +8,14 @@ const launch = { id:'launch',ownerId:'me',startedBy:'me',vmName:'vm1',serviceNam
 const release = { vm_name:'vm1',service_name:'shop',live:true,status:'current',id:'rel_current',image:'first',deployment_id:'launch',revision:'a'.repeat(40) }
 const old = { ...release,id:'rel_old',image:'previous',status:'superseded',live:false }
 const calls: string[] = []
+let indexStatus = 404
 mock.module('../../lib/api',()=>({
     apiFetch:async (_settings: AppSettings,url: string,init: RequestInit)=>{
         calls.push(init.method+' '+url)
         if (init.method==='POST') return Response.json({ state:'healthy',checkedAt:'2026-02-01',streak:0,restarts:1 })
+        if (url.endsWith('/service-console/applications')) {
+            return Response.json([{...launch,startedBy:undefined}],{status:indexStatus})
+        }
         return Response.json({deployments:[launch]})
     },
 }))
@@ -24,7 +28,8 @@ test('inbound notification links can open a view but never dispatch an action',(
     for (const bad of ['//deployments','deployments/rollback','agent-activity?service=../x','notifications?url=http://bad.test']) {
         expect(serviceLink(bad)).toBeUndefined()
     }
-    expect(releasePath('rel_old')).toBe('/deployments?compare=rel_old#release-controls')
+    expect(releasePath('rel_old','vm1','shop')).toBe('/applications?app=vm1%2Fshop&compare=rel_old#release-controls')
+    expect(releasePath('rel_old','../admin','shop')).toBe('/deployments#release-controls')
     expect(releasePath('../admin')).toBe('/deployments#release-controls')
 })
 test('owner and service boundaries preserve launch failures alongside the active release',()=>{
@@ -49,9 +54,23 @@ test('personal access only, partial failures remain visible, only an explicit pr
     expect(calls).toEqual([])
     const page = await loadOverview(owner,signal)
     expect(page.missing).toContain('Monitoring')
-    expect(calls.length).toBe(4)
+    expect(calls.length).toBe(5)
+    expect(calls[0]).toEndWith('/service-console/applications')
+    expect(calls[4]).toEndWith('/ai/deployments')
     expect(calls.every(c=>c.startsWith('GET '))).toBe(true)
     await expect(verifyService(owner,'../rollback',signal)).rejects.toThrow()
     expect((await verifyService(owner,launch.id,signal)).state).toBe('healthy')
-    expect(calls.slice(4)).toEqual(['POST https://api.hanasand.com/api/service-console/launch/verify'])
+    expect(calls.slice(5)).toEqual(['POST https://api.hanasand.com/api/service-console/launch/verify'])
+})
+
+test('inventory works without startedBy and does not fall back on access denial',async()=>{
+    calls.length=0
+    indexStatus=200
+    const signal = new AbortController().signal
+    const data = await loadOverview(owner,signal)
+    expect(data.services[0]?.canVerify).toBe(true)
+    expect(overview(owner.userId,[[]]).services).toEqual([])
+    indexStatus=403
+    expect((await loadOverview(owner,signal)).missing).toContain('Launches')
+    expect(calls.some(call=>call.endsWith('/ai/deployments'))).toBe(false)
 })

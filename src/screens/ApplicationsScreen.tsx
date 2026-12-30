@@ -114,7 +114,7 @@ function Applications({ settings, alerts, deployment, openWebsite, onOpenVms }: 
                 <View style={row}>
                     {s.canVerify && <PillButton small disabled={!!checking} label={checking===s.id?'Checking…':'Check health'} onPress={()=>void verify(s.id)} />}
                     <PillButton small label='Activity' onPress={()=>openWebsite?.('/agent-activity?service='+s.id)} />
-                    {!!s.prior && <PillButton small label='Review rollback' onPress={()=>openWebsite?.(releasePath(s.prior))} />}
+                    {!!s.prior && <PillButton small label='Review rollback' onPress={()=>openWebsite?.(releasePath(s.prior,s.vm,s.service))} />}
                 </View>
             </GlassCard>)}
             <PillButton label='Review releases on web' onPress={()=>openWebsite?.(releasePath())} />

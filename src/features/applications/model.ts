@@ -18,8 +18,11 @@ const row = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'o
 const number = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0
 const sha = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v) ? v.slice(0, 10) : ''
 
-export function releasePath(release?: string) {
-    return '/deployments' + (id(release) ? '?compare=' + encodeURIComponent(release) : '') + '#release-controls'
+export function releasePath(release?: string, vm?: string, service?: string) {
+    if (id(release) && id(vm) && id(service)) {
+        return '/applications?app=' + encodeURIComponent(vm + '/' + service) + '&compare=' + encodeURIComponent(release) + '#release-controls'
+    }
+    return '/deployments#release-controls'
 }
 
 export type AlertItem = { vm: string, message: string, path: string }
@@ -31,7 +34,9 @@ export function overview(owner: string, results: unknown[]) {
         if (!Array.isArray(value)) { missing.add(label); return [] }
         return value.filter(row)
     }
-    const launches = rows(0, 'deployments', 'Launches').filter(d => d.ownerId === owner && id(d.id) && id(d.vmName) && id(d.serviceName))
+    const indexed = Array.isArray(results[0])
+    const inventory = indexed ? (results[0] as unknown[]).filter(row) : rows(0, 'deployments', 'Launches')
+    const launches = inventory.filter(d => d.ownerId === owner && id(d.id) && id(d.vmName) && id(d.serviceName))
         .sort((a,b) => Date.parse(text(b.createdAt)) - Date.parse(text(a.createdAt)))
     const recovery = rows(1, 'recovery', 'Monitoring')
     const releases = rows(2, 'releases', 'Releases')
@@ -71,7 +76,7 @@ export function overview(owner: string, results: unknown[]) {
         const failed = d.status === 'failed' || d.status === 'blocked'
         if (failed) notify(d.vmName, text(d.serviceName) + ' · Launch ' + text(d.status), '/deployments')
         return [{ key, id: text(d.id), vm: text(d.vmName), service: text(d.serviceName), status: text(d.status), failed,
-            launched: text(d.createdAt), canVerify: d.accessPolicy === 'owner_only' && d.status === 'running' && d.startedBy === owner,
+            launched: text(d.createdAt), canVerify: d.accessPolicy === 'owner_only' && d.status === 'running' && (indexed || d.startedBy === owner),
             revision: sha(active?.revision), environment: text(active?.environment), repo: text(active?.repo), branch: text(active?.branch),
             prior: text(prior?.id), policy: monitor ? { enabled: monitor.enabled === true, outcome: text(monitor.outcome),
                 checked: text(monitor.last_check), failures: number(monitor.failures), restarts: number(monitor.restarts) } : null }]
