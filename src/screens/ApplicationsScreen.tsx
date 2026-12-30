@@ -1,3 +1,4 @@
+import { ServiceActions } from '../features/applications/ServiceActions'
 import { PushConsent } from '../features/applications/PushConsent'
 import { useEffect, useRef, useState } from 'react'
 import { AppState, View } from 'react-native'
@@ -34,6 +35,9 @@ function Applications({ settings, alerts, deployment, openWebsite, onOpenVms }: 
     const [busy,setBusy] = useState(false)
     const [checking,setChecking] = useState('')
     const [checked,setChecked] = useState<{ id: string; message: string }>()
+    const [receipt,setReceipt] = useState('')
+    const [pinned,setPinned] = useState(deployment)
+    const [opened,setOpened] = useState('')
     const [onlyAlerts,filter] = useState(alerts)
     const probe = useRef<AbortController | null>(null)
     useEffect(() => {
@@ -81,7 +85,7 @@ function Applications({ settings, alerts, deployment, openWebsite, onOpenVms }: 
 
     const row = { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 }
     const meta = { color: theme.textMuted, fontSize: 13, lineHeight: 20 }
-    const list = [...(data?.services || [])].sort((a,b) => Number(b.id === deployment) - Number(a.id === deployment))
+    const list = [...(data?.services || [])].sort((a,b) => Number(b.id === pinned) - Number(a.id === pinned))
     const issues = data?.alerts || []
     return <Screen title={onlyAlerts ? 'Service alerts' : 'Applications'} subtitle='Personal workspace · Updates every minute'
         refreshing={busy} onRefresh={() => setRefresh(n=>n+1)}>
@@ -90,6 +94,7 @@ function Applications({ settings, alerts, deployment, openWebsite, onOpenVms }: 
             <PillButton small label={'Alerts · '+issues.length} tone={onlyAlerts?'accent':'default'} onPress={()=>filter(true)} />
             <PillButton small label='Machines' onPress={onOpenVms} />
         </View>
+        {!!receipt && <InlineNotice tone='info' message={receipt} />}
         {!!data?.missing.length && <InlineNotice message={'Unavailable · '+data.missing.join(', ') + '. Pull down to retry.'} />}
         {!data && <InlineNotice tone='info' message='Checking deployments and recovery…' />}
         {onlyAlerts ? <>
@@ -97,6 +102,8 @@ function Applications({ settings, alerts, deployment, openWebsite, onOpenVms }: 
             {data && !issues.length && !data.missing.length && <InlineNotice tone='success' message='No service alerts.' />}
             {issues.map((item,index)=><GlassCard key={item.vm+index}>
                 <SectionTitle title={item.vm} body={item.message} />
+                {item.deployment && list.some(s=>s.id===item.deployment) && <PillButton small label='Open service controls'
+                    onPress={()=>{setPinned(item.deployment); setOpened(item.deployment || ''); filter(false)}} />}
                 <PillButton small label={item.path==='/vms'?'View machines':'Review on web'}
                     onPress={()=>item.path==='/vms'?onOpenVms():openWebsite?.(item.path)} />
             </GlassCard>)}
@@ -116,8 +123,12 @@ function Applications({ settings, alerts, deployment, openWebsite, onOpenVms }: 
                 <View style={row}>
                     {s.canVerify && <PillButton small disabled={!!checking} label={checking===s.id?'Checking…':'Check health'} onPress={()=>void verify(s.id)} />}
                     <PillButton small label='Activity' onPress={()=>openWebsite?.('/agent-activity?service='+s.id)} />
-                    {!!s.prior && <PillButton small label='Review rollback' onPress={()=>openWebsite?.(releasePath(s.prior,s.vm,s.service))} />}
+                    <PillButton small label={opened===s.id?'Close controls':'Manage service'} onPress={()=>setOpened(opened===s.id?'':s.id)} />
+                    {!!s.prior && !s.plans.length && <PillButton small label='Review rollback on web' onPress={()=>openWebsite?.(releasePath(s.prior,s.vm,s.service))} />}
                 </View>
+                {opened===s.id && focused && foreground && <ServiceActions key={JSON.stringify([s.id,s.plans])}
+                    service={s} settings={settings} onStart={()=>setReceipt(s.key+' · Change requested. Check deployment history if interrupted.')}
+                    onResult={message=>{setReceipt(message); setOpened(''); setRefresh(n=>n+1)}} />}
             </GlassCard>)}
             <PillButton label='Review releases on web' onPress={()=>openWebsite?.(releasePath())} />
             <Text style={meta}>The browser may ask you to sign in. Check the account and machine before confirming any release change.</Text>

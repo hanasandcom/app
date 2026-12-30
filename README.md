@@ -110,3 +110,9 @@ The Applications screen refreshes service alerts while open. Background alerts r
 - For iOS, configure the app identifier, App Store provisioning profile and Expo APNs key for Push Notifications. Set `HANASAND_IOS_PUSH=1` only for the provisioned iOS build.
 - For Android, configure Expo FCM credentials and set `GOOGLE_SERVICES_JSON` to the matching Firebase configuration file available during prebuild. Set `HANASAND_ANDROID_PUSH=1` only for the Android build.
 - On a supported build, open Applications → Alerts to enable a 30-day registration. The lock screen contains a generic reminder. Tapping opens the signed-in service inbox. Turn alerts off in that same screen before switching accounts.
+
+### Native service controls
+
+Open Applications in your personal workspace and select Manage service. Launch history shows up to 50 recent deployments. Sample container displays CPU, memory, restarts and log counts for supported private deployments. Investigate requests a six-hour evidence summary and optional AI assessment. VM domains lists the machine’s HTTP routes. Managers can check HTTPS, inspect custom domain records and confirm a DNS check that can activate or suspend routing. Use the web dashboard to add or remove routes.
+
+Current guarded releases can offer a rollback to a retained image or production approval of a pending Git revision. Review the machine, service and exact revision, then enter the displayed confirmation. The app rechecks the release before submitting once. After an interruption, refresh deployment history and health before taking another action. A rollback leaves volumes, databases and the Git checkout unchanged.
