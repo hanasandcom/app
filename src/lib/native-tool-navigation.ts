@@ -1,6 +1,7 @@
 import type { RootTabParamList } from '../types'
 
 const tools: Record<string, RootTabParamList['Tools']['tool']> = {
+    '/applications': 'applications', '/notifications': 'service-alerts',
     '/timeline': 'timeline', '/deployments': 'deployments', '/infrastructure': 'infrastructure',
     '/sandbox': 'sandbox',
     '/scanner': 'security-scanner',

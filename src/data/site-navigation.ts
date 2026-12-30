@@ -87,6 +87,10 @@ function getDashboardNavigation(access: NavigationAccess): NavigationItem[] {
                 link('System', '/system'),
                 link('Containers', '/system/containers'),
             ]),
+            group('Delivery', [
+                link('Applications', '/applications'),
+                link('Notifications', '/notifications'),
+            ]),
             group('Compute', [
                 link('Virtual Machines', '/vms', hasVMs),
                 link('Host Updates', '/system/updates', isAdmin),

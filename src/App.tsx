@@ -5,7 +5,8 @@ import { useWidgets } from './lib/widget-store'
 import { widgetPage } from './lib/widgets'
 import { caseWebsitePath, monitoringCaseInWorkspace, websitePageUrl, type WebsiteCaseRef } from './lib/workspace-links'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef } from '@react-navigation/native'
+import { serviceLink } from './features/applications/model'
+import { getStateFromPath, NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef } from '@react-navigation/native'
 import { MorphingTabBar } from './components/MorphingTabBar'
 import { tabBarCollapseChange } from './lib/tab-bar-scroll'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
@@ -661,6 +662,10 @@ export default function App() {
                                 onStateChange={() => { previousScrollOffset.current = null; setTabBarCollapsed(false); setActiveRouteName(navigation.getCurrentRoute()?.name || '') }}
                                 linking={{
                                     prefixes: ['hanasand://'],
+                                    getStateFromPath(path, options) {
+                                        const params = serviceLink(path)
+                                        return params ? { routes: [{ name: 'Tools', params }] } : getStateFromPath(path, options)
+                                    },
                                     config: {
                                         screens: {
                                             Home: 'home',
@@ -741,6 +746,7 @@ export default function App() {
                                             onOpenCase={openCase}
                                             onViewAiLogs={service => navigation.navigate('WorkspacePage', { path: '/logs', title: 'Logs', service, handoff: ++navigationHandoff.current })}
                                             onResume={id=>{setResumeChat(id);navigation.navigate('Home')}}
+                                            onApplications={() => navigation.navigate('Tools', { tool: 'applications', query: undefined })}
                                             onWebsite={openWebsite}
                                             onOpenVms={openVms}
                                             onOpenHealthCheck={openHealthCheck}

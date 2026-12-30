@@ -16,10 +16,11 @@ type Props = {
     onOpenVms: () => void
     onViewAiLogs: (service?: string) => void
     onResume?: (id: string) => void
+    onApplications?: () => void
     onWebsite?: (path: string) => void
 }
 const row = { flexDirection:'row' as const, flexWrap:'wrap' as const, gap:8 }
-export function OperationsScreen({settings,tool,onOpenVms,onViewAiLogs,onResume,onWebsite}: Props) {
+export function OperationsScreen({settings,tool,onOpenVms,onViewAiLogs,onResume,onApplications,onWebsite}: Props) {
     const theme = useAppTheme()
     const muted = {color:theme.textMuted,fontSize:13}
     const text = {color:theme.text,fontWeight:'600' as const}
@@ -65,6 +66,7 @@ export function OperationsScreen({settings,tool,onOpenVms,onViewAiLogs,onResume,
     const filtered = records.filter(r=>filter==='All'||filter===r.kind)
     const names = [...new Set(hosts.map(vm=>vm.primary_host || 'Unassigned'))].sort()
     return <Screen title={labels[tool]} {...refresh}>
+        {tool==='deployments' && onApplications && <PillButton label='Application health and alerts' onPress={onApplications}/>}
         {tool==='timeline' && <View style={row}>{['All','Chat','Deploy','Event'].map(item=>
             <PillButton key={item} label={item} small tone={filter===item?'accent':'default'} onPress={()=>{setFilter(item); setLimit(12)}}/>)}</View>}
         {loading && <ActivityIndicator accessibilityLabel='Loading activity' color={theme.accent}/>}
