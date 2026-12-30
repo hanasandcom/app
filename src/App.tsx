@@ -115,8 +115,10 @@ export default function App() {
         setBubbleVisible(false)
         setIntelSearch({ query: '', id: 0 })
         setQuickPrompt('')
+        setResumeChat('')
     }, [chatScope, !!settings.authToken])
     useEffect(() => { if (activeRouteName === 'Home') setChatMounted(true) }, [activeRouteName])
+    const [resumeChat,setResumeChat] = useState('')
     const [quickPrompt, setQuickPrompt] = useState('')
     const genericPressDim = useRef(new Animated.Value(0)).current
     const genericPressBlur = useRef(new Animated.Value(0)).current
@@ -738,6 +740,8 @@ export default function App() {
                                             onConfigureDelivery={() => navigation.navigate('Tools', { tool: 'integrations' })}
                                             onOpenCase={openCase}
                                             onViewAiLogs={service => navigation.navigate('WorkspacePage', { path: '/logs', title: 'Logs', service, handoff: ++navigationHandoff.current })}
+                                            onResume={id=>{setResumeChat(id);navigation.navigate('Home')}}
+                                            onWebsite={openWebsite}
                                             onOpenVms={openVms}
                                             onOpenHealthCheck={openHealthCheck}
                                             onOpenIntelligenceCases={() => openWebsite('/cases')}
@@ -786,7 +790,7 @@ export default function App() {
                                     opacity: genericPressMounted ? genericPressDim : 1,
                                     transform: [{ scale: genericPressMounted ? genericPressScale : 1 }],
                                 }]}>
-                                <HomeScreen newChatRequest={newChatRequest} widgetCall={widgetCall} consumeWidgetCall={() => setWidgetCall(0)} settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
+                                <HomeScreen resumeChat={resumeChat} onResumed={()=>setResumeChat('')} newChatRequest={newChatRequest} widgetCall={widgetCall} consumeWidgetCall={() => setWidgetCall(0)} settings={settings} aiMessages={aiMessages} onSaveAiMessages={handleSaveAiMessages}
                                     visible={genericPressOpen || activeRouteName === 'Home'} shortcut={genericPressMounted}
                                     routeItems={menuSource} onOpenRoute={item => { minimizeChat(); openPage(item) }}
                                     onClose={dismissGenericPress} onNavigate={navigateFromChat} onDestination={openAssistantDestination}

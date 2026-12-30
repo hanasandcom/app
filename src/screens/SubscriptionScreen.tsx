@@ -1,4 +1,5 @@
 import { CalendarX, RefreshCw, CreditCard, X, ExternalLink } from 'lucide-react-native'
+import { MobileUsage } from './MobileUsage'
 import { IconAction, Metric } from '../components/CompactControls'
 import { useVisibleMinute } from '../hooks/useVisibleMinute'
 import { useVisibleSignal } from '../hooks/useVisibleRequests'
@@ -18,6 +19,7 @@ function AccountSubscription({ settings }: { settings: AppSettings }) {
     const theme = useAppTheme()
     const [data, setData] = useState<Awaited<ReturnType<typeof loadAccountSubscription>> | null>(null)
     const [loading, setLoading] = useState(false)
+    const [mode,setMode] = useState('Overview')
     const [billing, setBilling] = useState(false)
     const [opening, setOpening] = useState(false)
     const [error, setError] = useState('')
@@ -94,12 +96,9 @@ function AccountSubscription({ settings }: { settings: AppSettings }) {
                         <Text style={{ color: theme.text }}>{opening ? 'Opening…' : 'Manage payments in Stripe'}</Text><ExternalLink size={15} color={theme.textMuted} />
                     </Pressable>}
                 </>}
-                <Pressable accessibilityRole='link' style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 }}
-                    onPress={() => void openBrowserAsync('https://hanasand.com/subscription?view=analytics').catch(() => setError('Could not open usage history.'))}>
-                    <Text style={{ color: theme.text }}>Usage analytics</Text><ExternalLink size={15} color={theme.textMuted} />
-                </Pressable>
-                {!!quotas.length && <View style={{ height: 1, backgroundColor: theme.surfaceBorderSoft }} />}
-                {quotas.map(quota => <View key={quota.key} style={{ gap: 5 }}>
+                <MobileUsage mode={mode} setMode={setMode} settings={settings} data={data} visible={visible} quotaNames={quotaNames} reload={reload}/>
+                {mode==='Overview' && !!quotas.length && <View style={{ height: 1, backgroundColor: theme.surfaceBorderSoft }} />}
+                {mode==='Overview' && quotas.map(quota => <View key={quota.key} style={{ gap: 5 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
                         <Text style={{ color: theme.text, fontWeight: '600' }}>{quotaNames[quota.key] || label(quota.key)}</Text>
                         <Text style={text}>{quota.remaining !== null ? quota.remaining.toLocaleString() + ' left' : quota.used !== null ? quota.used.toLocaleString() + ' used' : 'Limit ' + quota.limit?.toLocaleString()}</Text>

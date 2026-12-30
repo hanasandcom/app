@@ -10,6 +10,8 @@ mock.module('lucide-react-native', () => ({ Timer: () => null, Clock: () => null
 mock.module('./api', () => ({ apiFetch: async (settings: AppSettings, url: string, init: RequestInit) => { requests.push({ settings, url, init }); return response() } }))
 mock.module('@react-navigation/native', () => ({ useIsFocused: () => true }))
 mock.module('react-native', () => ({ ActivityIndicator: () => null, useWindowDimensions: () => ({ height: 800 }), Animated: {}, AppState: {}, BackHandler: {}, Pressable: () => null, Text: () => null, TextInput: () => null, View: () => null }))
+mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 0 }) }))
+mock.module('../components/LocalizedText', () => ({ Text: () => null }))
 mock.module('../components/VoiceTextInput', () => ({ VoiceTextInput: () => null }))
 mock.module('../screens/PublicStatusScreen', () => ({ PublicStatusScreen: () => null }))
 mock.module('../components/ui', () => ({ GlassCard: () => null, InlineNotice: () => null, PillButton: () => null, Screen: () => null, SectionTitle: () => null }))

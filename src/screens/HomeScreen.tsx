@@ -179,7 +179,7 @@ type TipState = { userId: string; historySeen: boolean; newChatSeen: boolean }
 const seenTips = new Map<string, TipState>()
 
 export function HomeScreen({
-    newChatRequest, widgetCall, consumeWidgetCall,
+    resumeChat, onResumed, newChatRequest, widgetCall, consumeWidgetCall,
     settings,
     onSaveAiMessages,
     onRefreshSession,
@@ -190,6 +190,8 @@ export function HomeScreen({
     onOpenMailMessage,
 }: {
     settings: AppSettings
+    resumeChat?: string
+    onResumed?: () => void
     newChatRequest?: number
     widgetCall?: number
     consumeWidgetCall?: () => void
@@ -288,7 +290,7 @@ export function HomeScreen({
     }
     const draft=useMobileDraft(settings,workspaceScope,workspaceCurrent && !workspaceLoading && activeConversationId
         ? (conversationPersisted?activeConversationId:'new') : '', (text,files)=>{setPrompt(text);setPromptImages(files)})
-    function editImages(files:AiPromptImage[]) {
+    function editImages(files: AiPromptImage[]) {
         setPromptImages(files)
         draft.edit(prompt,files)
     }
@@ -734,6 +736,32 @@ export function HomeScreen({
         Keyboard.dismiss()
         startNewConversation()
     }
+    const resuming = useRef('')
+    useEffect(()=>{
+        if (!resumeChat || !isFocused) return
+        if (busy || call.active || promptImages.length || prompt || dictating) {
+            resuming.current = ''
+            onResumed?.()
+            Alert.alert('Resume chat','Finish your current draft or call before switching chats.')
+            return
+        }
+        if (resuming.current !== resumeChat) {
+            resuming.current = resumeChat
+            setWorkspaceLoading(true)
+            setWorkspaceRevision(value=>value+1)
+            return
+        }
+        if (workspaceLoading) return
+        resuming.current = ''
+        onResumed?.()
+        if (historyLoadFailed || !conversations.some(c=>c.id===resumeChat && !c.archivedAt)) {
+            Alert.alert('Resume chat','This conversation is unavailable.')
+            return
+        }
+        setSelectedAgent('hanasand')
+        selectConversation(resumeChat)
+        recordActivity(resumeChat)
+    }, [resumeChat,isFocused,workspaceLoading,busy,call.active,promptImages.length,prompt,dictating])
     const previousNewChat = useRef(newChatRequest)
     useEffect(() => {
         if (previousNewChat.current === newChatRequest) return
@@ -938,7 +966,7 @@ export function HomeScreen({
     }
     const canQueue = busy && selectedAgent === 'hanasand' && !promptImages.length && !!activeConversationId && !call.active
     const waiting = outbox.filter(item => item.scope === workspaceScope && item.chat === activeConversationId)
-    function journal(text:string,chat:string,images:AiPromptImage[]) {
+    function journal(text: string,chat: string,images: AiPromptImage[]) {
         const send=record({scope:workspaceScope,chat,text,images:copyFiles(images),fresh:!persistedConversationIds.current.has(chat),
             id:randomUUID(),answer:randomUUID(),created:Date.now()})
         setOutbox(items=>[...items,send])
@@ -1130,7 +1158,7 @@ export function HomeScreen({
             const destination = reply.artifacts?.find(item => item.type === 'app_navigation')
             if (destination && visibleRef.current && !controller.signal.aborted && selectedConversationRef.current === conversation.id) onDestination(destination.data.destination)
         } catch (cause) {
-            if ((cause as {duplicate?:boolean})?.duplicate) {setWorkspaceRevision(value=>value+1);return}
+            if ((cause as {duplicate?: boolean})?.duplicate) {setWorkspaceRevision(value=>value+1);return}
             if (delivery && !confirmed) {
                 if(currentAccountScope.current===accountScope) {
                     setWorkspaceError('Message queued on this device.')
@@ -1271,7 +1299,7 @@ export function HomeScreen({
                                                 </Pressable> : message.pending && (!message.content.trim() || !!message.toolProgressLabel)
                                                 ? <ThinkingIndicator label={message.toolProgressLabel || undefined} />
                                                 : message.role === 'assistant' ? <AgentMessage message={message} nb={settings.language === 'nb'} />
-                                                : message.content.trim() ? <MarkdownView chat source={message.content} fontSize={13} compact /> : null}
+                                                    : message.content.trim() ? <MarkdownView chat source={message.content} fontSize={13} compact /> : null}
                                             {browsers.filter(row => row.assistantMessageId === message.id && row.conversationId === activeConversationId).map(row =>
                                                 <LiveBrowser key={row.toolId + ':' + row.browser.id} row={row} theme={theme} norwegian={settings.language === 'nb'} send={event => observer.current?.input(event)} />)}
                                             {message.role === 'user' && <ChatPhotos settings={settings} message={message} />}

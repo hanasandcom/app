@@ -35,6 +35,7 @@ function getDashboardNavigation(access: NavigationAccess): NavigationItem[] {
     const link = (label: string, href: string, visible = true): NavigationItem => ({ label, href, visible })
     const group = (label: string, items: NavigationItem[], visible = true): NavigationItem => ({ label, items, visible })
     const sections = [
+        group('Operations', [link('Timeline','/timeline'),link('Deployments','/deployments'),link('Infrastructure','/infrastructure')]),
         group('Security & intelligence', [
             group('Investigations', [
                 link('Cases', '/cases'),
@@ -214,7 +215,7 @@ const definitions: WorkspacePageDefinition[] = [
         const realtime = path === '/logs/realtime'
         const sections: WorkspaceSection[] = [{
             label: realtime ? 'Recent logs' : dashboard ? 'Recent events' : 'Logs',
-            endpoint: `logs/search?hours=24&hql=Logs%20%7C%20take%20${realtime ? 100 : 200}&paginate=1${realtime ? "&severity=high%2Ccritical" : ""}`,
+            endpoint: `logs/search?hours=24&hql=Logs%20%7C%20take%20${realtime ? 100 : 200}&paginate=1${realtime ? '&severity=high%2Ccritical' : ''}`,
             listPath: 'rows', titlePath: 'normalized.message|id', fields: logFields, searchParam: 'search',
             cursorPath: 'next_cursor', cursorParam: 'cursor',
         }]

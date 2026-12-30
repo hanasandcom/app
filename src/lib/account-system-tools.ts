@@ -1,5 +1,6 @@
 import { infrastructureRead } from './infrastructure-read'
 import type { AppSettings } from '../types'
+import { thresholds } from './mobile-usage'
 import { accountRequest } from './profile-api'
 
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -20,10 +21,24 @@ export async function loadAccountSubscription(settings: AppSettings, signal: Abo
     if (payload.subscription !== null && (!payload.subscription || typeof payload.subscription !== 'object' || Array.isArray(payload.subscription))) throw new Error('Subscription information is unavailable. Try again.')
     const subscription = object(payload.subscription)
     return {
+        alertThreshold: typeof payload.alertThreshold === 'number' && thresholds.includes(payload.alertThreshold) ? payload.alertThreshold : null,
+        alerts: rows(payload.billingAlerts).map(row => ({ id: text(row.id), key: text(row.key), threshold: count(row.threshold), used: count(row.used), limit: count(row.limit), time: text(row.time) })),
+        runs: Array.isArray(payload.runs) ? rows(payload.runs).map(row => {
+            const input = count(row.input), output = count(row.output)
+            return { day: text(row.day), hour: text(row.hour), member: text(row.member), project: text(row.project), model: text(row.model), platform: text(row.platform),
+                tokens: input === null || output === null ? null : input + output, cost: count(row.cost) }
+        }) : null,
         subscription: payload.subscription === null ? null : { planId: text(subscription.planId), status: text(subscription.status), currentPeriodStart: text(subscription.currentPeriodStart), currentPeriodEnd: text(subscription.currentPeriodEnd), cancelAtPeriodEnd: subscription.cancelAtPeriodEnd === true },
         entitlements: rows(payload.entitlements).map(row => ({ planId: text(row.planId), features: strings(row.features) })),
         quotas: rows(payload.quotas).map(row => ({ key: text(row.key), limit: count(row.limit), used: count(row.used), remaining: count(row.remaining), resetsAt: text(row.resetsAt) })),
     }
+}
+export async function saveUsageThreshold(settings: AppSettings, alertThreshold: number, signal: AbortSignal) {
+    if (settings.impersonationToken || settings.impersonatingUserId) throw new Error('Return to your own account to manage alerts.')
+    if (!thresholds.includes(alertThreshold)) throw new Error('Choose an available alert threshold.')
+    const payload = object(await accountRequest<unknown>(settings, 'billing/checkout-limit', { method: 'POST', signal, body: JSON.stringify({ alertThreshold }) }))
+    if (payload.alertThreshold !== alertThreshold) throw new Error('Could not confirm the new threshold.')
+    return alertThreshold
 }
 export async function createAccountBillingPortal(settings: AppSettings, signal: AbortSignal) {
     if (settings.impersonationToken) throw new Error('Return to your own account to manage billing.')

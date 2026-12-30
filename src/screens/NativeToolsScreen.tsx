@@ -1,3 +1,5 @@
+import { OperationsScreen } from './OperationsScreen'
+import { accountToolKey } from '../lib/account-system-tools'
 import { StudioScreen } from './StudioScreen'
 import { FindingsScreen } from './FindingsScreen'
 import { UserManagementScreen } from './UserManagementScreen'
@@ -36,7 +38,8 @@ import { TiSourcesScreen } from './TiSourcesScreen'
 import { SandboxScreen } from './SandboxScreen'
 import { SecurityScannerScreen } from './SecurityScannerScreen'
 
-export function NativeToolsScreen({ settings, tool, canEditStudio, onSelectOrganization, onConfigureDelivery, onOpenCase, onViewAiLogs, onOpenVms, onOpenHealthCheck, onOpenIntelligenceCases, onOpenActor, onOpenApiJson, initialQuery, initialCaseId }: {
+export function NativeToolsScreen({ settings, tool, onResume, onWebsite, canEditStudio, onSelectOrganization, onConfigureDelivery, onOpenCase, onViewAiLogs, onOpenVms, onOpenHealthCheck, onOpenIntelligenceCases, onOpenActor, onOpenApiJson, initialQuery, initialCaseId }: {
+    onResume?: (id: string) => void; onWebsite?: (path: string) => void
     settings: AppSettings; canEditStudio?: boolean; tool: RootTabParamList['Tools']['tool']
     onSelectOrganization: (id: string) => void; onConfigureDelivery: () => void
     onOpenCase: (ref: WebsiteCaseRef) => void; onViewAiLogs: (containerName?: string) => void; onOpenVms: () => void
@@ -45,6 +48,10 @@ export function NativeToolsScreen({ settings, tool, canEditStudio, onSelectOrgan
     onOpenApiJson: () => void; initialQuery?: string; initialCaseId?: string
 }) {
     switch (tool) {
+        case 'timeline':
+        case 'deployments':
+        case 'infrastructure': return <OperationsScreen key={accountToolKey(settings)+tool} settings={settings} tool={tool} onResume={onResume}
+            onWebsite={onWebsite} onOpenVms={onOpenVms} onViewAiLogs={onViewAiLogs}/>
         case 'monitoring-cases': return <CasesScreen settings={settings} initialCaseId={initialCaseId} onOpenHealth={onOpenHealthCheck} onOpenIntelligence={onOpenIntelligenceCases} />
         case 'system-overview': return <SystemScreen settings={settings} mode='overview' onOpenLogs={onViewAiLogs} onOpenVms={onOpenVms} />
         case 'system-containers': return <SystemScreen settings={settings} mode='containers' onOpenLogs={onViewAiLogs} onOpenVms={onOpenVms} />

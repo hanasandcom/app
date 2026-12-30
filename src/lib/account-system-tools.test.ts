@@ -106,3 +106,27 @@ it('recovers host access after a gateway restart without retrying authorization 
     await expect(tools.loadHostAccess(settings, signal())).rejects.toThrow('denied')
     expect(calls.length).toBe(3)
 })
+
+it('changes just the usage threshold and rejects unapproved values or impersonation',async()=>{
+    response = {alertThreshold:90}
+    expect(await tools.saveUsageThreshold(settings,90,signal())).toBe(90)
+    expect(calls[0].path).toBe('billing/checkout-limit')
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({alertThreshold:90})
+    await expect(tools.saveUsageThreshold(settings,999,signal())).rejects.toThrow()
+    await expect(tools.saveUsageThreshold({...settings,impersonatingUserId:'test'},80,signal())).rejects.toThrow()
+    expect(calls.length).toBe(1)
+})
+
+it('groups real readings across midnight and keeps absent token readings distinct',async()=>{
+    const {usageBuckets} = await import('./mobile-usage')
+    const item = {day:'2026-12-29',hour:'2026-12-29T23:00:00Z',input:5,output:8,cost:0.02,platform:'mobile',model:'one',member:'You',project:'app'}
+    response = {subscription:null,runs:[item,{...item,platform:'web'},{...item,input:null},{...item,hour:null,day:'2026-12-24'}]}
+    const data = await tools.loadAccountSubscription(settings,signal())
+    const now = Date.parse('2026-12-30T02:30:00Z')
+    const daily = usageBuckets(data.runs!,'platform','24h',now)
+    expect(daily.total).toBe(26)
+    expect(daily.groups.length).toBe(2)
+    expect(daily.partial).toBe(true)
+    expect(daily.bars[20].tokens).toBe(26)
+    expect(usageBuckets(data.runs!,'project','7d',now).total).toBe(39)
+})

@@ -420,3 +420,13 @@ it('keeps service filters local to the requested log search', () => {
     expect(new URL(filtered.endpoint, 'https://example.org').searchParams.get('service')).toBe(service)
     expect(workspacePageDefinition('/logs/search')!.sections[0].endpoint).not.toContain('service=')
 })
+
+it('keeps the operations shortcuts native on the local and synced menus',()=>{
+    for (const key of ['timeline','deployments','infrastructure'] as const) {
+        const path = '/'+key
+        expect(nativeToolForPath(path)).toBe(key)
+        for (const source of [siteNavigation('test'),siteNavigationFromSections('test',[{label:key,href:path}])]) {
+            expect(leaves(source).find(item=>item.path===path)?.tab).toBe('Tools')
+        }
+    }
+})

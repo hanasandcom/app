@@ -19,6 +19,7 @@ import { useAppTheme } from '../theme/context'
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs'
 
 const icons: Record<string, typeof Menu> = {
+    '/timeline': History, '/deployments': Layers, '/infrastructure': Network,
     '/ti': Newspaper, '/images': Images, '/mail': Mail, '/vms': Server, '/cases': Briefcase, '/findings': Radar,
     '/watchlists': Bell, '/logs': ChartLine, '/logs/realtime': Radio, '/logs/errors': CircleAlert,
     '/system': Monitor, '/system/containers': Boxes, '/ti/activity': Activity, '/findings/actors': Users,

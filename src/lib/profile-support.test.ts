@@ -158,6 +158,7 @@ test('ticket paths accept UUID versions1–8 instead of artificially rejecting v
 // list/conversation/composer rendering. GUI coverage uses the100-ticket fixture.
 mock.module('lucide-react-native', () => ({ ChevronLeft: 'ChevronLeft', RotateCw: 'RotateCw', Plus: 'Plus', Search: 'Search', X: 'X' }))
 mock.module('expo-crypto', () => ({ randomUUID: () => id }))
+mock.module('../components/LocalizedText', () => ({ Text: 'Text', TextInput: 'TextInput' }))
 mock.module('../components/VoiceTextInput', () => ({ VoiceTextInput: () => null }))
 mock.module('../components/ui', () => ({ GlassCard: 'GlassCard', InlineNotice: 'InlineNotice', PillButton: 'PillButton', SectionTitle: 'SectionTitle' }))
 mock.module('../theme/context', () => ({ useAppTheme: () => ({}) }))

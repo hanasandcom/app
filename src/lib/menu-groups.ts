@@ -8,6 +8,7 @@ const layout = [
     ['Everyday', '/ti', '/images', '/mail', '/vms'],
     ['Investigations', '/cases', '/findings', '/watchlists'],
     ['Logs', '/logs', '/logs/realtime', '/logs/errors'],
+    ['Operations', '/timeline', '/deployments', '/infrastructure'],
     ['Infrastructure', '/system', '/system/containers', '/traffic/blocklist'],
     ['Intelligence', '/ti/activity', '/findings/actors', '/ti/sources'],
     ['Traffic', '/traffic', '/traffic/recent', '/traffic/map'],
