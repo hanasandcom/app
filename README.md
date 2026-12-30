@@ -102,3 +102,11 @@ See Expo's [build profiles](https://docs.expo.dev/build/eas-json/) and [programm
 ## macOS client
 
 The native macOS app has its own Swift package, setup, screenshots, and update packaging instructions in the [`desktop` repository](https://github.com/hanasandcom/desktop), also available on [Forgejo](https://git.hanasand.com/hanasandcom/desktop).
+
+### Service alert builds
+
+The Applications screen refreshes service alerts while open. Background alerts require an explicit build flag and device consent. Leave both flags unset for local builds without push credentials.
+
+- For iOS, configure the app identifier, App Store provisioning profile and Expo APNs key for Push Notifications. Set `HANASAND_IOS_PUSH=1` only for the provisioned iOS build.
+- For Android, configure Expo FCM credentials and set `GOOGLE_SERVICES_JSON` to the matching Firebase configuration file available during prebuild. Set `HANASAND_ANDROID_PUSH=1` only for the Android build.
+- On a supported build, open Applications → Alerts to enable a 30-day registration. The lock screen contains a generic reminder. Tapping opens the signed-in service inbox. Turn alerts off in that same screen before switching accounts.

@@ -1,3 +1,4 @@
+import { PushConsent } from '../features/applications/PushConsent'
 import { useEffect, useRef, useState } from 'react'
 import { AppState, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
@@ -92,6 +93,7 @@ function Applications({ settings, alerts, deployment, openWebsite, onOpenVms }: 
         {!!data?.missing.length && <InlineNotice message={'Unavailable · '+data.missing.join(', ') + '. Pull down to retry.'} />}
         {!data && <InlineNotice tone='info' message='Checking deployments and recovery…' />}
         {onlyAlerts ? <>
+            <PushConsent settings={settings} />
             {data && !issues.length && !data.missing.length && <InlineNotice tone='success' message='No service alerts.' />}
             {issues.map((item,index)=><GlassCard key={item.vm+index}>
                 <SectionTitle title={item.vm} body={item.message} />

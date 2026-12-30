@@ -5,7 +5,8 @@ import { useWidgets } from './lib/widget-store'
 import { widgetPage } from './lib/widgets'
 import { caseWebsitePath, monitoringCaseInWorkspace, websitePageUrl, type WebsiteCaseRef } from './lib/workspace-links'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { serviceLink } from './features/applications/model'
+import { disablePush, listenPush } from './features/applications/push'
+import { personal, serviceLink } from './features/applications/model'
 import { getStateFromPath, NavigationContainer, DarkTheme, DefaultTheme, useNavigationContainerRef } from '@react-navigation/native'
 import { MorphingTabBar } from './components/MorphingTabBar'
 import { tabBarCollapseChange } from './lib/tab-bar-scroll'
@@ -118,6 +119,14 @@ export default function App() {
         setQuickPrompt('')
         setResumeChat('')
     }, [chatScope, !!settings.authToken])
+    useEffect(() => {
+        if (!authBootstrapReady || !activeRouteName || !personal(settings)) return
+        return listenPush(settings, () => {
+            if (navigation.isReady() && currentSettings.current === settings) {
+                navigation.navigate('Tools', { tool:'service-alerts', handoffId:++navigationHandoff.current })
+            }
+        })
+    }, [authBootstrapReady, !!activeRouteName, settings, navigation])
     useEffect(() => { if (activeRouteName === 'Home') setChatMounted(true) }, [activeRouteName])
     const [resumeChat,setResumeChat] = useState('')
     const [quickPrompt, setQuickPrompt] = useState('')
@@ -483,6 +492,7 @@ export default function App() {
         try {
             await saveSettings(next)
             await Promise.allSettled([
+                disablePush(previous),
                 clearPersistedMailList(previous.userId, previous.impersonatingUserId || '', `${previous.apiBaseUrl}/${previous.selectedOrganizationId || ''}`),
                 clearRecentGalleryCache(previous),
             ])
